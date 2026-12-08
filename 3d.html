@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en" data-renderer="3d">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#06100c" />
+    <title>NH-48 Express 3D: Wakad to Radha Chowk</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d6e3f'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-family='sans-serif' font-weight='800' font-size='22' fill='%23fff'%3E3D%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800;1,900&family=Overpass:wght@400;500;600;700;800&family=Overpass+Mono:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+      <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
+      <div id="countdown-banner" class="countdown-banner hidden" aria-live="assertive">
+        <div class="start-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+        <span id="countdown-value" class="countdown-value">3</span>
+      </div>
+
+      <section id="loading-screen" class="loading-overlay" aria-live="polite">
+        <div class="loading-card">
+          <div class="gantry-sign loading-sign">
+            <div class="board-heading">
+              <span class="route-shield">NH 48</span>
+              <span class="board-region">Pune Express</span>
+            </div>
+            <div class="loading-dest">
+              <span lang="mr">राधा चौक</span>
+              <strong>Radha Chowk</strong>
+            </div>
+          </div>
+          <div class="loading-meta">
+            <p id="loading-status" class="loading-status">Loading 3D assets…</p>
+            <span id="loading-pct" class="loading-pct">0%</span>
+          </div>
+          <div class="loading-track">
+            <div id="loading-bar" class="loading-fill" style="width: 8%"></div>
+          </div>
+          <p class="loading-tip">Tip: a near miss adds time to the clock. A scrape costs body.</p>
+        </div>
+      </section>
+
+      <section id="start-screen" class="overlay hidden" aria-labelledby="route-title">
+        <div class="route-board">
+          <header class="gantry-sign">
+            <div class="board-heading">
+              <span class="route-shield">NH 48</span>
+              <span class="board-region">Pune Express · 3D</span>
+              <a href="/" class="view-switch-link">2D view <span aria-hidden="true">↗</span></a>
+            </div>
+
+            <div class="board-destinations">
+              <div class="board-origin"><span class="origin-tag">From</span> <span lang="mr">वाकड</span> <span>Wakad</span></div>
+              <div class="board-destination">
+                <svg class="board-arrow" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 44V8M10 21 24 7l14 14" /></svg>
+                <h1 id="route-title"><span lang="mr">राधा चौक</span> <span class="dest-en">Radha Chowk</span></h1>
+                <span class="board-km"><strong>3.2</strong> km</span>
+              </div>
+              <p class="board-distance">Mula Bridge · Metro Line 3 · Balewadi Service Road</p>
+              <p id="menu-best" class="board-best hidden"></p>
+            </div>
+          </header>
+
+          <div class="board-body">
+            <div class="mode-tabs" role="tablist" aria-label="Game mode">
+              <button id="tab-solo" class="mode-tab active" type="button" role="tab" aria-selected="true">Solo drive</button>
+              <button id="tab-lan" class="mode-tab" type="button" role="tab" aria-selected="false">LAN race <span class="tab-pill">2-4P</span></button>
+            </div>
+
+            <div id="lan-panel" class="lan-panel hidden">
+              <div id="lan-setup" class="lan-setup">
+                <div class="lan-field">
+                  <label for="lan-name" class="section-label">Driver name</label>
+                  <input id="lan-name" class="dark-input" type="text" maxlength="16" placeholder="Your name (optional)" autocomplete="off" />
+                </div>
+
+                <button id="lan-host" type="button" class="primary-btn">
+                  <span class="btn-label">Host a LAN room</span> <span class="btn-arrow" aria-hidden="true">→</span>
+                </button>
+
+                <div class="lan-divider"><span>or join with a code</span></div>
+
+                <form id="lan-join" class="lan-join-row">
+                  <input
+                    id="lan-code"
+                    class="dark-input code-input"
+                    aria-label="5-letter room code"
+                    placeholder="CODE"
+                    minlength="5"
+                    maxlength="5"
+                    required
+                    autocomplete="off"
+                    autocapitalize="characters"
+                  />
+                  <button type="submit" class="dark-btn dark-btn-accent">Join room</button>
+                </form>
+                <p id="lan-error" class="lan-feedback hidden" role="alert"></p>
+              </div>
+
+              <div id="lan-room" class="lan-room hidden">
+                <div class="room-code-bar">
+                  <div class="room-plate" aria-label="Room code">
+                    <span class="plate-ind" aria-hidden="true"><i></i>IND</span>
+                    <span id="lan-room-code" class="room-code-value">-----</span>
+                  </div>
+                  <button id="lan-copy" type="button" class="dark-btn dark-btn-accent">Copy invite link</button>
+                </div>
+
+                <div id="lan-address" class="lan-address hidden"></div>
+
+                <div class="roster-header">
+                  <span class="section-label">Starting grid</span>
+                  <span id="lan-count" class="roster-count">1 / 4</span>
+                </div>
+                <ul id="lan-roster" class="lan-roster" aria-live="polite"></ul>
+
+                <p id="lan-status" class="lan-status" role="status">Waiting for players to join…</p>
+
+                <div id="lan-actions" class="lan-actions">
+                  <button id="lan-start" type="button" class="primary-btn">Start race <span aria-hidden="true">→</span></button>
+                  <button id="lan-ready" type="button" class="dark-btn dark-btn-accent hidden">Ready up</button>
+                  <button id="lan-leave" type="button" class="dark-btn">Leave</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="board-options">
+              <div id="vehicle-label" class="section-label">Vehicle</div>
+              <div class="segmented-row vehicle-row" id="vehicle-buttons" role="group" aria-labelledby="vehicle-label">
+                <button class="seg-btn vehicle-btn active" type="button" data-car="swift" aria-pressed="true">Swift<small>Hatch</small></button>
+                <button class="seg-btn vehicle-btn" type="button" data-car="creta" aria-pressed="false">Creta<small>SUV</small></button>
+                <button class="seg-btn vehicle-btn" type="button" data-car="fortuner" aria-pressed="false">Fortuner<small>4x4</small></button>
+                <button class="seg-btn vehicle-btn" type="button" data-car="i20" aria-pressed="false">i20 WRC<small>Rally</small></button>
+                <button class="seg-btn vehicle-btn" type="button" data-car="pulsar" aria-pressed="false">Pulsar<small>Bike</small></button>
+              </div>
+              <div class="car-specs-card" aria-live="polite">
+                <div class="car-specs-head">
+                  <strong id="spec-name">Maruti Swift</strong>
+                  <div class="spec-tags">
+                    <span id="spec-drive" class="spec-badge">FWD</span>
+                    <span id="spec-mass" class="spec-mass">920 kg</span>
+                  </div>
+                </div>
+                <div class="car-spec-bars">
+                  <div class="car-spec-row">
+                    <span>Top speed</span>
+                    <div class="spec-track"><div id="bar-speed" class="spec-fill"></div></div>
+                    <strong id="val-speed">164 km/h</strong>
+                  </div>
+                  <div class="car-spec-row">
+                    <span>Braking</span>
+                    <div class="spec-track"><div id="bar-brake" class="spec-fill"></div></div>
+                    <strong id="val-brake">1.08 G</strong>
+                  </div>
+                  <div class="car-spec-row">
+                    <span>Grip</span>
+                    <div class="spec-track"><div id="bar-grip" class="spec-fill"></div></div>
+                    <strong id="val-grip">1.06 μ</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="board-options">
+              <div id="traffic-label" class="section-label">Pune traffic</div>
+              <div class="segmented-row diff-row" id="difficulty-buttons" role="group" aria-labelledby="traffic-label">
+                <button class="seg-btn" type="button" data-difficulty="light" aria-pressed="false">6:30 AM<small>Light</small></button>
+                <button class="seg-btn active" type="button" data-difficulty="moderate" aria-pressed="true">2:00 PM<small>Moderate</small></button>
+                <button class="seg-btn" type="button" data-difficulty="heavy" aria-pressed="false">5:30 PM<small>Rush hour</small></button>
+              </div>
+            </div>
+
+            <div id="solo-actions">
+              <button id="start-btn" type="button" class="primary-btn">Start 3D drive <span aria-hidden="true">→</span></button>
+            </div>
+
+            <footer class="board-footer">
+              <details class="drive-controls">
+                <summary>Controls</summary>
+                <div class="controls-grid">
+                  <div><kbd>W</kbd><kbd>↑</kbd> Throttle</div>
+                  <div><kbd>S</kbd><kbd>↓</kbd> Brake</div>
+                  <div><kbd>A</kbd><kbd>D</kbd> Steer</div>
+                  <div><kbd>Space</kbd> Handbrake</div>
+                  <div><kbd>C</kbd> Camera</div>
+                  <div><kbd>F</kbd> Dipper</div>
+                  <div><kbd>H</kbd> Horn</div>
+                  <div><kbd>R</kbd> Restart</div>
+                </div>
+                <p class="touch-help">Tilt the phone or hold an arrow to steer. Auto gas keeps you accelerating; Brake and Drift sit under your thumbs.</p>
+              </details>
+            </footer>
+          </div>
+        </div>
+      </section>
+
+      <div id="hud" class="hidden">
+        <div class="hud-top">
+          <div class="hud-left">
+            <div id="clock-chip" class="metric-chip clock-chip">
+              <span class="metric-label">CLOCK</span>
+              <strong id="hud-clock" class="hud-num">02:35.0</strong>
+            </div>
+            <div id="lan-race" class="lan-race hidden">
+              <div id="lan-standings" class="lan-standings"></div>
+              <button type="button" class="dark-btn" id="lan-quit">Leave race</button>
+            </div>
+          </div>
+
+          <section class="navigation-strip" aria-label="Route to Radha Chowk">
+            <span class="route-shield">NH 48</span>
+            <div class="navigation-main">
+              <div class="navigation-line">
+                <span class="nav-dest"><span lang="mr">राधा चौक</span> Radha Chowk</span>
+                <strong><span id="hud-dist">3.20</span><small>km</small></strong>
+              </div>
+              <div class="route-bar" aria-hidden="true">
+                <div id="route-fill" class="route-fill"></div>
+                <span id="lm-0" class="route-marker"></span>
+                <span id="lm-1" class="route-marker"></span>
+                <span id="lm-2" class="route-marker"></span>
+                <span id="lm-3" class="route-marker"></span>
+              </div>
+              <div id="landmark-notice" class="landmark-notice hidden" role="status"></div>
+            </div>
+          </section>
+
+          <div class="hud-right">
+            <div class="metric-chip score-chip">
+              <span class="metric-label">SCORE</span>
+              <strong id="hud-score" class="hud-num">0</strong>
+              <span id="hud-combo" class="combo-badge hidden">×2</span>
+            </div>
+          </div>
+
+          <div id="toast-banner" class="toast-banner hidden" role="status"></div>
+        </div>
+
+        <div class="hud-bottom">
+          <div class="drive-tools">
+            <div class="camera-hint">
+              <span><kbd>C</kbd> Camera</span>
+              <span><kbd>Space</kbd> Drift</span>
+              <span><kbd>H</kbd> Horn</span>
+              <span><kbd>F</kbd> Dipper</span>
+              <span><kbd>R</kbd> Restart</span>
+            </div>
+          </div>
+
+          <section class="speedo-cluster" aria-label="Instrument cluster">
+            <div id="speed-dial" class="speed-dial">
+              <div class="dial-ring" aria-hidden="true"></div>
+              <div class="dial-scale" aria-hidden="true"><span>0</span><span id="dial-mid">80</span><span id="dial-max">164</span></div>
+              <div class="speed-box">
+                <div id="hud-speed" class="speed-val">0</div>
+                <div class="speed-unit">km/h</div>
+              </div>
+            </div>
+            <div class="cluster-lower">
+              <div class="gear-box"><span class="gear-label">Gear</span><span id="hud-gear" class="gear-val">1</span></div>
+              <div class="rpm-box">
+                <span class="gear-label">RPM</span>
+                <div class="rpm-bar-wrap"><div id="hud-rpm" class="rpm-bar-fill"></div></div>
+              </div>
+            </div>
+            <div class="integrity-row" aria-label="Body integrity">
+              <span class="gear-label">Body</span>
+              <div id="hud-integrity" class="integrity-pips">
+                <span class="integrity-pip active"></span>
+                <span class="integrity-pip active"></span>
+                <span class="integrity-pip active"></span>
+              </div>
+              <span id="hud-body-pct" class="body-pct">100%</span>
+              <span id="hud-draft-tag" class="draft-tag hidden">DRAFT</span>
+            </div>
+          </section>
+        </div>
+
+        <div id="touch-controls" class="touch-controls" role="group" aria-label="Mobile driving controls">
+          <div class="touch-corner touch-corner-left">
+            <button type="button" class="touch-pill" data-drive="horn" aria-label="Horn">Horn</button>
+            <button type="button" class="touch-pill" data-drive="dipper" aria-label="Dipper">Dip</button>
+            <button type="button" class="touch-pedal touch-brake" data-drive="brake">Brake</button>
+          </div>
+
+          <div class="touch-center-bar">
+            <div id="tilt-indicator" class="tilt-indicator hidden" aria-hidden="true">
+              <div id="tilt-dot" class="tilt-dot"></div>
+            </div>
+            <div id="touch-steer-fallback" class="touch-steer-fallback hidden" role="group" aria-label="Touch steering">
+              <button type="button" data-drive="left" aria-label="Steer left">‹</button>
+              <button type="button" data-drive="right" aria-label="Steer right">›</button>
+            </div>
+            <button id="touch-tilt-btn" type="button" class="touch-mode-chip">Tilt: Off</button>
+          </div>
+
+          <div class="touch-corner touch-corner-right">
+            <button id="touch-auto" type="button" class="touch-pill" aria-pressed="true">Auto</button>
+            <button type="button" class="touch-pill" data-drive="handbrake">Drift</button>
+            <button id="touch-gas" type="button" class="touch-pedal touch-gas" data-drive="throttle">Gas</button>
+          </div>
+        </div>
+      </div>
+
+      <section id="end-screen" class="overlay hidden" aria-labelledby="end-title">
+        <div class="trip-receipt">
+          <header class="receipt-heading">
+            <span class="route-shield">NH 48</span>
+            <span class="receipt-kicker">Trip summary</span>
+            <span id="end-badge" class="receipt-status">Complete</span>
+            <button id="end-collapse" type="button" class="receipt-collapse hidden" aria-expanded="true">Watch race</button>
+          </header>
+          <h1 id="end-title">Radha Chowk reached</h1>
+          <p id="end-subtitle" class="receipt-note"></p>
+          <p id="lan-winner" class="lan-winner hidden"></p>
+          <div id="lan-results" class="lan-results-list hidden"></div>
+          <dl class="receipt-stats">
+            <div class="stat-hero"><dt>Score</dt><dd id="stat-score">--</dd></div>
+            <div><dt>Time</dt><dd id="stat-time">--</dd></div>
+            <div><dt>Top speed</dt><dd id="stat-topspeed">--</dd></div>
+            <div><dt>Near misses</dt><dd id="stat-nearmiss">--</dd></div>
+            <div><dt>Distance</dt><dd id="stat-dist">--</dd></div>
+          </dl>
+          <div class="end-actions">
+            <button id="restart-btn" type="button" class="primary-btn">Drive again <span aria-hidden="true">→</span></button>
+            <button id="lobby-btn" type="button" class="secondary-btn hidden">Back to LAN lobby</button>
+            <button id="menu-btn" type="button" class="secondary-btn">Back to route board</button>
+          </div>
+        </div>
+      </section>
+
+      <nav id="spectate-bar" class="spectate-bar hidden" aria-label="Spectate racers">
+        <span class="spectate-label"><span class="live-dot" aria-hidden="true"></span>Watch <kbd>←</kbd><kbd>→</kbd></span>
+        <div id="spectate-list" class="spectate-list"></div>
+        <button id="spectate-results" type="button" class="spectate-results" aria-pressed="true">Results</button>
+      </nav>
+    </div>
+    <script type="module" src="/src/topdown/main2d.ts"></script>
+  </body>
+</html>
