@@ -553,38 +553,146 @@ export function createRoadworkBarrierTexture(): THREE.CanvasTexture {
  * Crisp architectural facade textures for Wakad, Balewadi, Mhalunge & Baner high-rises + IT glass towers
  */
 export function createPuneTowerFacadeTexture(variant: 'residential' | 'it_glass'): THREE.CanvasTexture {
-  const [canvas, ctx] = createCanvas(256, 512);
+  const [canvas, ctx] = createCanvas(512, 512);
   if (variant === 'it_glass') {
-    ctx.fillStyle = '#4f6d82';
-    ctx.fillRect(0, 0, 256, 512);
-    // Bright sunlit glass-and-aluminum Pune IT tower curtain wall catching 5:30 PM golden sky
+    // Sleek Hinjewadi / Baner IT glass curtain wall with vertical aluminum fins & sunset reflections
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, 512);
+    bgGrad.addColorStop(0, '#46647a');
+    bgGrad.addColorStop(0.55, '#3b566b');
+    bgGrad.addColorStop(1, '#263847');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Horizontal floor spandrel bands + glass panes
     for (let y = 0; y < 512; y += 32) {
-      ctx.fillStyle = '#8fa4b3';
-      ctx.fillRect(0, y, 256, 6);
-      ctx.fillStyle = '#3c586e';
-      ctx.fillRect(0, y + 6, 256, 24);
-      for (let x = 6; x < 256; x += 32) {
-        // Reflective sky-blue & warm sunset-gold window panes
-        ctx.fillStyle = (x + y) % 96 === 0 ? '#e3bd8a' : (x * 3 + y) % 64 === 0 ? '#84adc8' : '#58829e';
-        ctx.fillRect(x, y + 8, 22, 19);
+      // Brushed aluminum floor spandrel
+      ctx.fillStyle = '#7e95a6';
+      ctx.fillRect(0, y, 512, 5);
+      ctx.fillStyle = '#2c4152';
+      ctx.fillRect(0, y + 5, 512, 2);
+
+      for (let x = 0; x < 512; x += 32) {
+        // Glass pane gradient catching 5:30 PM sky & warm sunset
+        const h = (x * 7 + y * 13) % 19;
+        const pGrad = ctx.createLinearGradient(x, y + 7, x, y + 30);
+        if (h === 0 || h === 7) {
+          // Warm golden sunset reflection / lit office interior
+          pGrad.addColorStop(0, '#e8c48e');
+          pGrad.addColorStop(1, '#9c7d56');
+        } else if (h % 3 === 0) {
+          pGrad.addColorStop(0, '#88b3ce');
+          pGrad.addColorStop(1, '#4b738f');
+        } else {
+          pGrad.addColorStop(0, '#628aa6');
+          pGrad.addColorStop(1, '#345269');
+        }
+        ctx.fillStyle = pGrad;
+        ctx.fillRect(x + 3, y + 8, 26, 22);
+
+        // Subtle diagonal sky reflection sheen
+        ctx.fillStyle = 'rgba(255, 245, 225, 0.08)';
+        ctx.fillRect(x + 3, y + 8, 26, 7);
+
+        // Vertical aluminum mullion
+        ctx.fillStyle = '#9db1c0';
+        ctx.fillRect(x, y, 3, 32);
+      }
+    }
+
+    // Stronger structural vertical fins every 4 bays
+    for (let x = 0; x < 512; x += 128) {
+      ctx.fillStyle = '#b4c5d1';
+      ctx.fillRect(x, 0, 6, 512);
+      ctx.fillStyle = 'rgba(12, 20, 28, 0.35)';
+      ctx.fillRect(x + 6, 0, 5, 512);
+    }
+  } else {
+    // Modern West Pune residential tower (stucco + vertical accent columns + recessed glass balconies)
+    ctx.fillStyle = '#ded5c7';
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle plaster texture & vertical accent bands
+    ctx.fillStyle = '#c8bfb0';
+    ctx.fillRect(0, 0, 20, 512);
+    ctx.fillRect(246, 0, 20, 512);
+    ctx.fillRect(492, 0, 20, 512);
+    // Warm terracotta / slate accent strip down center column
+    ctx.fillStyle = '#8b6f5c';
+    ctx.fillRect(252, 0, 8, 512);
+
+    for (let y = 8; y < 504; y += 36) {
+      // Concrete slab projection & shadow under slab
+      ctx.fillStyle = '#bfb4a2';
+      ctx.fillRect(0, y + 26, 512, 5);
+      ctx.fillStyle = 'rgba(24, 22, 20, 0.22)';
+      ctx.fillRect(0, y + 31, 512, 3);
+
+      for (const x of [30, 128, 284, 382]) {
+        // Deep shadowed balcony recess
+        ctx.fillStyle = '#2d343d';
+        ctx.fillRect(x, y, 86, 24);
+        // Warm afternoon lit room inside ~28% of flats
+        const hash = (x * 11 + y * 5) % 11;
+        if (hash === 0 || hash === 4 || hash === 8) {
+          ctx.fillStyle = '#f5cf86';
+          ctx.fillRect(x + 12, y + 4, 28, 13);
+        } else {
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(x + 10, y + 4, 30, 13);
+        }
+        // Tinted balcony glass railing + top handrail
+        ctx.fillStyle = 'rgba(130, 165, 185, 0.65)';
+        ctx.fillRect(x + 2, y + 14, 82, 9);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(x + 1, y + 13, 84, 2);
+        // Tiny white AC outdoor unit on alternating balconies
+        if (hash % 2 === 0) {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(x + 68, y + 6, 12, 8);
+        }
+      }
+    }
+  }
+
+  // Subtle ambient occlusion gradient near bottom edge for grounding
+  const ao = ctx.createLinearGradient(0, 440, 0, 512);
+  ao.addColorStop(0, 'rgba(10, 14, 18, 0)');
+  ao.addColorStop(1, 'rgba(10, 14, 18, 0.32)');
+  ctx.fillStyle = ao;
+  ctx.fillRect(0, 440, 512, 72);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Companion emissive mask so select office & apartment windows glow warmly at 5:30 PM golden hour (zero extra lights!)
+ */
+export function createPuneTowerEmissiveTexture(variant: 'residential' | 'it_glass'): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(256, 256);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 256, 256);
+  if (variant === 'it_glass') {
+    for (let y = 0; y < 256; y += 16) {
+      for (let x = 0; x < 256; x += 16) {
+        const h = (x * 7 + y * 13) % 19;
+        if (h === 0 || h === 7) {
+          ctx.fillStyle = '#ffcf80';
+          ctx.fillRect(x + 2, y + 4, 12, 10);
+        }
       }
     }
   } else {
-    // Modern Pune residential apartment tower (cream/sandstone facade + recessed balcony grids)
-    ctx.fillStyle = '#ddd4c6';
-    ctx.fillRect(0, 0, 256, 512);
-    for (let y = 10; y < 502; y += 36) {
-      ctx.fillStyle = '#b9ad9b';
-      ctx.fillRect(0, y + 26, 256, 4);
-      for (let x = 14; x < 242; x += 60) {
-        // Recessed shadowed balcony + warm afternoon interior hint
-        ctx.fillStyle = '#3c434d';
-        ctx.fillRect(x, y, 42, 22);
-        ctx.fillStyle = '#7c8b99';
-        ctx.fillRect(x + 2, y + 14, 38, 7);
-        if ((x * 7 + y * 3) % 5 === 0) {
-          ctx.fillStyle = '#f5d08a';
-          ctx.fillRect(x + 6, y + 3, 12, 9);
+    for (let y = 4; y < 252; y += 18) {
+      for (const x of [15, 64, 142, 191]) {
+        const hash = (x * 11 + y * 5) % 11;
+        if (hash === 0 || hash === 4 || hash === 8) {
+          ctx.fillStyle = '#ffc973';
+          ctx.fillRect(x + 6, y + 2, 14, 7);
         }
       }
     }
@@ -593,6 +701,5 @@ export function createPuneTowerFacadeTexture(variant: 'residential' | 'it_glass'
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
   return tex;
 }

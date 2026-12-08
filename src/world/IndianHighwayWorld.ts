@@ -10,6 +10,7 @@ import {
   createGantrySignTexture,
   createHazardSignTexture,
   createIndianKerbTexture,
+  createPuneTowerEmissiveTexture,
   createPuneTowerFacadeTexture,
   createRoadsideSignTexture,
   createRoadworkBarrierTexture,
@@ -648,15 +649,40 @@ export class IndianHighwayWorld {
     // West Pune High-Rise Residential Towers (Wakad, Balewadi, Baner) & IT Glass Towers (Hinjewadi/Baner)
     const resTex = createPuneTowerFacadeTexture('residential');
     resTex.repeat.set(1, 2);
+    const resEmissive = createPuneTowerEmissiveTexture('residential');
+    resEmissive.repeat.set(1, 2);
+
     const itTex = createPuneTowerFacadeTexture('it_glass');
     itTex.repeat.set(1, 2);
+    const itEmissive = createPuneTowerEmissiveTexture('it_glass');
+    itEmissive.repeat.set(1, 2);
 
-    const resMat = new THREE.MeshStandardMaterial({ map: resTex, roughness: 0.72, metalness: 0.12 });
-    const itMat = new THREE.MeshStandardMaterial({ map: itTex, roughness: 0.24, metalness: 0.62, envMapIntensity: 1.5 });
+    const resMat = new THREE.MeshStandardMaterial({
+      map: resTex,
+      emissive: 0xffc870,
+      emissiveMap: resEmissive,
+      emissiveIntensity: 0.45,
+      roughness: 0.72,
+      metalness: 0.1,
+    });
+    const itMat = new THREE.MeshStandardMaterial({
+      map: itTex,
+      emissive: 0xffd088,
+      emissiveMap: itEmissive,
+      emissiveIntensity: 0.55,
+      roughness: 0.2,
+      metalness: 0.68,
+      envMapIntensity: 1.6,
+    });
     const roofCapMat = new THREE.MeshStandardMaterial({ color: 0x475569, map: assets.concrete, roughness: 0.85 });
+    const podiumMat = new THREE.MeshStandardMaterial({ color: 0x52525b, map: assets.concrete, roughness: 0.82, metalness: 0.08 });
+    const tankMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.15 });
 
     const towerGeo = new THREE.BoxGeometry(1, 1, 1);
-    const capGeo = new THREE.BoxGeometry(1.04, 1.2, 1.04);
+    const capGeo = new THREE.BoxGeometry(1.04, 1.1, 1.04);
+    const bulkheadGeo = new THREE.BoxGeometry(0.36, 2.8, 0.34);
+    const podiumGeo = new THREE.BoxGeometry(1.12, 4.4, 1.12);
+    const tankGeo = new THREE.CylinderGeometry(0.95, 0.95, 1.75, 10);
 
     let seed = 4812;
     const rand = () => {
@@ -715,12 +741,16 @@ export class IndianHighwayWorld {
       }
     }
 
-    const buildTowerBatch = (slots: TowerSlot[], mat: THREE.Material) => {
+    const buildTowerBatch = (slots: TowerSlot[], mat: THREE.Material, addSintexTanks: boolean) => {
       if (!slots.length) return;
       const bodies = new THREE.InstancedMesh(towerGeo, mat, slots.length);
+      const podiums = new THREE.InstancedMesh(podiumGeo, podiumMat, slots.length);
       const caps = new THREE.InstancedMesh(capGeo, roofCapMat, slots.length);
+      const bulkheads = new THREE.InstancedMesh(bulkheadGeo, roofCapMat, slots.length);
+      const tanks = addSintexTanks ? new THREE.InstancedMesh(tankGeo, tankMat, slots.length) : null;
       const c = new THREE.Color();
       slots.forEach((t, i) => {
+        // Main tower shaft
         dummy.position.set(t.x, t.y, t.z);
         dummy.rotation.set(0, t.yaw, 0);
         dummy.scale.set(t.w, t.h, t.d);
@@ -729,27 +759,81 @@ export class IndianHighwayWorld {
         c.setHex(t.tint);
         bodies.setColorAt(i, c);
 
+        // Wider commercial/stilt podium base so towers look grounded
+        dummy.position.set(t.x, t.y - t.h * 0.5 + 2.1, t.z);
+        dummy.scale.set(t.w, 1, t.d);
+        dummy.updateMatrix();
+        podiums.setMatrixAt(i, dummy.matrix);
+
+        // Parapet roof rim
         dummy.position.set(t.x, t.y + t.h * 0.5 + 0.45, t.z);
         dummy.scale.set(t.w, 1, t.d);
         dummy.updateMatrix();
         caps.setMatrixAt(i, dummy.matrix);
+
+        // Off-center rooftop elevator bulkhead / penthouse
+        const bx = (i % 2 === 0 ? 1 : -1) * t.w * 0.16;
+        const bz = (i % 3 === 0 ? 1 : -1) * t.d * 0.14;
+        dummy.position.set(t.x + bx, t.y + t.h * 0.5 + 2.1, t.z + bz);
+        dummy.scale.set(t.w, 1, t.d);
+        dummy.updateMatrix();
+        bulkheads.setMatrixAt(i, dummy.matrix);
+
+        // Iconic Pune rooftop water tank on residential buildings
+        if (tanks) {
+          dummy.position.set(t.x - bx * 1.1, t.y + t.h * 0.5 + 1.65, t.z - bz);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          tanks.setMatrixAt(i, dummy.matrix);
+        }
       });
-      bodies.matrixAutoUpdate = false;
-      caps.matrixAutoUpdate = false;
-      bodies.computeBoundingSphere();
-      caps.computeBoundingSphere();
-      this.scene.add(bodies, caps);
+      for (const m of [bodies, podiums, caps, bulkheads]) {
+        m.matrixAutoUpdate = false;
+        m.computeBoundingSphere();
+      }
+      this.scene.add(bodies, podiums, caps, bulkheads);
+      if (tanks) {
+        tanks.matrixAutoUpdate = false;
+        tanks.computeBoundingSphere();
+        this.scene.add(tanks);
+      }
     };
 
-    buildTowerBatch(resTowers, resMat);
-    buildTowerBatch(itTowers, itMat);
+    buildTowerBatch(resTowers, resMat, true);
+    buildTowerBatch(itTowers, itMat, false);
+
+    // Distant Baner / Sahyadri Western Ghats hill ridge silhouette in the far fog (1 draw call!)
+    const ridgeGeo = new THREE.CylinderGeometry(720, 760, 95, 72, 1, true);
+    const rPos = ridgeGeo.attributes.position;
+    for (let i = 0; i < rPos.count; i++) {
+      const y = rPos.getY(i);
+      if (y > 0) {
+        const ang = Math.atan2(rPos.getZ(i), rPos.getX(i));
+        const undul = Math.sin(ang * 5) * 24 + Math.cos(ang * 11 + 1.2) * 14 + Math.sin(ang * 17) * 7;
+        rPos.setY(i, y + undul);
+      }
+    }
+    ridgeGeo.computeVertexNormals();
+    const ridgeMat = new THREE.MeshStandardMaterial({
+      color: 0x8d8276,
+      roughness: 0.96,
+      metalness: 0.0,
+      side: THREE.BackSide,
+    });
+    const ridge = new THREE.Mesh(ridgeGeo, ridgeMat);
+    ridge.position.set(0, 12, -ROAD_LENGTH * 0.5);
+    ridge.matrixAutoUpdate = false;
+    ridge.updateMatrix();
+    this.scene.add(ridge);
   }
 
   private buildStreetlightsAndMilestones(): void {
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.7, roughness: 0.35 });
     const bulbMat = new THREE.MeshStandardMaterial({
-      color: 0xc0baaa,
-      roughness: 0.5,
+      color: 0xfff3d6,
+      emissive: 0xffcc70,
+      emissiveIntensity: 2.0,
+      roughness: 0.25,
     });
 
     const poleSpacing = 52;
@@ -901,6 +985,51 @@ export class IndianHighwayWorld {
         }
       }
     }
+
+    // 1b. NHAI Green Anti-Glare Paddles + Reflective Cat's-Eye Road Studs + Pune Bougainvillea Blooms (3 instanced draw calls total!)
+    const paddleGeo = new THREE.BoxGeometry(0.06, 0.78, 0.22);
+    const paddleMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.55, metalness: 0.1 });
+    const paddleStep = 6.0;
+    const paddleCount = Math.floor((ROAD_LENGTH - 60) / paddleStep);
+    const paddles = new THREE.InstancedMesh(paddleGeo, paddleMat, paddleCount);
+    let pi = 0;
+    for (let s = 25; s < ROAD_LENGTH - 35 && pi < paddleCount; s += paddleStep) {
+      if (Math.abs(s - 890) < 10) continue;
+      const sample = this.road.sampleAtS(s);
+      dummy.position.copy(sample.position);
+      dummy.position.y += 0.82;
+      dummy.rotation.set(0, sample.yaw + 0.32, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      paddles.setMatrixAt(pi++, dummy.matrix);
+    }
+    paddles.count = pi;
+    paddles.matrixAutoUpdate = false;
+    paddles.computeBoundingSphere();
+    this.scene.add(paddles);
+
+    // Reflective amber/red cat's-eye studs along median edges (massive speed feel, 1 draw call!)
+    const studGeo = new THREE.BoxGeometry(0.14, 0.045, 0.14);
+    const studMat = new THREE.MeshBasicMaterial({ color: 0xffc83d });
+    const studStep = 14;
+    const studCount = Math.floor((ROAD_LENGTH - 40) / studStep) * 2;
+    const studs = new THREE.InstancedMesh(studGeo, studMat, studCount);
+    let si = 0;
+    for (let s = 20; s < ROAD_LENGTH - 20 && si + 1 < studCount; s += studStep) {
+      const sample = this.road.sampleAtS(s);
+      dummy.rotation.set(0, sample.yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      for (const offset of [-(MEDIAN_HALF_WIDTH + 0.18), -OUTER_ASPHALT_OFFSET + 0.35]) {
+        dummy.position.copy(sample.position).addScaledVector(sample.right, offset);
+        dummy.position.y += 0.025;
+        dummy.updateMatrix();
+        studs.setMatrixAt(si++, dummy.matrix);
+      }
+    }
+    studs.count = si;
+    studs.matrixAutoUpdate = false;
+    studs.computeBoundingSphere();
+    this.scene.add(studs);
 
     // 2. Yellow-and-black reflective curve chevron signs (>>>) along sweeping bends
     const chevTex = createChevronSignTexture();
