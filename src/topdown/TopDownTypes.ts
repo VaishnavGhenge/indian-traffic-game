@@ -17,6 +17,118 @@ export type TDPlayerRideId = 'swift' | 'fortuner' | 'creta' | 'i20' | 'pulsar';
 export type TDDifficulty = 'light' | 'moderate' | 'heavy';
 export type TDGameState = 'menu' | 'playing' | 'finished' | 'crashed';
 
+export interface TDPersonality {
+  /** Preferred lane indices (0=slow, 1=mid, 2=fast) */
+  preferredLanes: readonly number[];
+  /** Following time headway in seconds (lower = closer tailgating) */
+  headway: number;
+  /** Longitudinal acceleration (m/s^2) */
+  accel: number;
+  /** Braking deceleration (m/s^2) */
+  brake: number;
+  /** Peak lateral cornering accel during lane change (m/s^2) */
+  maxLat: number;
+  /** Blinker warning time before steering into new lane (sec) */
+  signalSec: number;
+  /** Base cooldown between lane-change decisions (sec) */
+  laneCooldown: number;
+  /** Probability [0..1] of yielding left when player honks or flashes dipper */
+  yieldToHorn: number;
+  /** Subtle in-lane lateral drift amplitude in meters (0 = laser straight) */
+  laneWander: number;
+  /** Proactive overtaking when ahead is slower than baseSpeed - threshold (m/s) */
+  overtakeTriggerMs: number;
+  /** Probability [0..1] of actually remembering to use an indicator before changing lanes! */
+  blinkerChance: number;
+  /** Persistent off-center lane-line straddling bias (m) — classic Pune driving */
+  laneStraddle: number;
+  /** Slows briefly near Pune bus stops / slip-ramps (PMPML buses & autos) */
+  curbStopper?: boolean;
+  /** Likes lane-splitting gaps aggressively (Pulsar) vs cautiously (Activa/Splendor) */
+  splitAggression?: number;
+}
+
+export const TD_PERSONALITIES: Record<TDVehicleKind, TDPersonality> = {
+  // Zippy everyday Pune commuter: nimble, polite to dipper/horn, usually signals
+  swift: {
+    preferredLanes: [1, 2], headway: 0.56, accel: 3.4, brake: 8.2, maxLat: 7.2,
+    signalSec: 0.48, laneCooldown: 2.0, yieldToHorn: 0.85, laneWander: 0.08, overtakeTriggerMs: 2.8,
+    blinkerChance: 0.65, laneStraddle: 0.14,
+  },
+  // Fast-lane king: hugs Lane 2, tailgates, rarely yields to horns, often cuts without blinking
+  fortuner: {
+    preferredLanes: [2, 1], headway: 0.36, accel: 4.4, brake: 8.2, maxLat: 6.8,
+    signalSec: 0.28, laneCooldown: 1.4, yieldToHorn: 0.2, laneWander: 0.05, overtakeTriggerMs: 1.8,
+    blinkerChance: 0.35, laneStraddle: 0.18,
+  },
+  // Impatient urban SUV: actively hunts open lanes (including undertaking left!), skips blinker half the time
+  creta: {
+    preferredLanes: [1, 2], headway: 0.44, accel: 3.9, brake: 8.2, maxLat: 7.0,
+    signalSec: 0.36, laneCooldown: 1.6, yieldToHorn: 0.5, laneWander: 0.08, overtakeTriggerMs: 2.1,
+    blinkerChance: 0.48, laneStraddle: 0.16,
+  },
+  // Sporty highway weaver: fast acceleration, undertakes & weaves eagerly, rarely blinks
+  i20: {
+    preferredLanes: [2, 1], headway: 0.35, accel: 5.1, brake: 9.2, maxLat: 8.4,
+    signalSec: 0.24, laneCooldown: 1.15, yieldToHorn: 0.35, laneWander: 0.04, overtakeTriggerMs: 1.5,
+    blinkerChance: 0.3, laneStraddle: 0.12,
+  },
+  // Cautious left-lane drifter: wide gap, slow accel, wanders & straddles lane lines, yields fast on horn
+  nano: {
+    preferredLanes: [0, 1], headway: 0.92, accel: 1.9, brake: 7.4, maxLat: 5.8,
+    signalSec: 0.8, laneCooldown: 3.4, yieldToHorn: 0.95, laneWander: 0.24, overtakeTriggerMs: 5.0,
+    blinkerChance: 0.72, laneStraddle: 0.38,
+  },
+  // Classic Pune Auto Rickshaw: snappy no-blinker darts, straddles lines, dips onto shoulder, stops abruptly at slip-ramps
+  auto: {
+    preferredLanes: [0], headway: 0.38, accel: 3.3, brake: 8.8, maxLat: 8.8,
+    signalSec: 0.14, laneCooldown: 1.35, yieldToHorn: 0.72, laneWander: 0.28, overtakeTriggerMs: 2.0,
+    blinkerChance: 0.22, laneStraddle: 0.44, curbStopper: true,
+  },
+  // Bajaj Pulsar: aggressive no-blinker lane-splitter, tight gaps, fast flicks left or right
+  pulsar: {
+    preferredLanes: [1, 2], headway: 0.15, accel: 5.3, brake: 9.2, maxLat: 10.8,
+    signalSec: 0.08, laneCooldown: 0.5, yieldToHorn: 0.3, laneWander: 0.08, overtakeTriggerMs: 1.0,
+    blinkerChance: 0.25, laneStraddle: 0.18, splitAggression: 1.0,
+  },
+  // Hero Splendor: steady commuter bike, rides shoulder & split-01, forgets indicator often
+  splendor: {
+    preferredLanes: [0, 1], headway: 0.25, accel: 3.6, brake: 8.2, maxLat: 8.8,
+    signalSec: 0.18, laneCooldown: 1.05, yieldToHorn: 0.68, laneWander: 0.16, overtakeTriggerMs: 2.1,
+    blinkerChance: 0.32, laneStraddle: 0.26, splitAggression: 0.55,
+  },
+  // Honda Activa: shoulder & wrong-side service-road drifter, wanders in-lane, rarely signals
+  activa: {
+    preferredLanes: [0], headway: 0.26, accel: 3.1, brake: 8.0, maxLat: 8.4,
+    signalSec: 0.14, laneCooldown: 1.15, yieldToHorn: 0.6, laneWander: 0.32, overtakeTriggerMs: 2.2,
+    blinkerChance: 0.18, laneStraddle: 0.38, splitAggression: 0.48,
+  },
+  // PMPML Bus: unstoppable red/green giant, ignores horns, cuts across for bus stops creating traffic waves
+  pmpml_bus: {
+    preferredLanes: [0, 1], headway: 1.0, accel: 1.55, brake: 6.4, maxLat: 3.5,
+    signalSec: 0.72, laneCooldown: 3.8, yieldToHorn: 0.0, laneWander: 0.12, overtakeTriggerMs: 3.8,
+    blinkerChance: 0.45, laneStraddle: 0.28, curbStopper: true,
+  },
+  // Shivneri Volvo: expressway clipper in mid/fast lanes, ignores horns, decisive overtakes
+  shivneri_bus: {
+    preferredLanes: [1, 2], headway: 0.82, accel: 2.2, brake: 6.8, maxLat: 4.2,
+    signalSec: 0.62, laneCooldown: 3.0, yieldToHorn: 0.05, laneWander: 0.06, overtakeTriggerMs: 2.8,
+    blinkerChance: 0.68, laneStraddle: 0.12,
+  },
+  // Tata Cargo Truck: slow heavy crawler, ignores horns, straddles lines & occasional slow "elephant race" into Lane 1
+  tata_truck: {
+    preferredLanes: [0, 1], headway: 1.15, accel: 1.35, brake: 5.8, maxLat: 3.2,
+    signalSec: 0.95, laneCooldown: 4.5, yieldToHorn: 0.0, laneWander: 0.1, overtakeTriggerMs: 3.2,
+    blinkerChance: 0.38, laneStraddle: 0.36,
+  },
+  // Concrete Mixer: heaviest slow crawler, hugs Lane 0, never yields
+  cement_mixer: {
+    preferredLanes: [0], headway: 1.32, accel: 1.15, brake: 5.4, maxLat: 2.8,
+    signalSec: 1.1, laneCooldown: 5.5, yieldToHorn: 0.0, laneWander: 0.08, overtakeTriggerMs: 4.8,
+    blinkerChance: 0.35, laneStraddle: 0.3,
+  },
+};
+
 export interface TDVehicleSpec {
   kind: TDVehicleKind;
   name: string;
