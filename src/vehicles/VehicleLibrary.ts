@@ -159,7 +159,7 @@ export class VehicleLibrary {
       }),
       (async () => {
         try {
-          const gltf = await this.gltfLoader.loadAsync('/models/rider-soldier.glb');
+          const gltf = await this.gltfLoader.loadAsync('/models/rider-rpm.glb');
           gltf.scene.traverse((obj) => {
             if ((obj as THREE.Mesh).isMesh) {
               const m = obj as THREE.Mesh;
@@ -170,7 +170,7 @@ export class VehicleLibrary {
           });
           this.riderTemplate = gltf.scene;
         } catch (error) {
-          console.warn('Failed to load /models/rider-soldier.glb, using fallback rider', error);
+          console.warn('Failed to load /models/rider-rpm.glb, using fallback rider', error);
         }
         onProgress?.(Math.round((++loaded / total) * 95), `Preparing traffic · ${loaded}/${total}`);
       })(),
@@ -1232,21 +1232,36 @@ export class VehicleLibrary {
       this.riderHelmetCache.set(hHex, hMat);
     }
 
-    // Use detailed Mixamo-rigged 3D humanoid rider (public/models/rider-soldier.glb) posed on the bike/scooter!
+    // Use realistic casual 3D man avatar (public/models/rider-rpm.glb) posed on the bike/scooter!
     if (this.riderTemplate) {
       const riderWrapper = new THREE.Group();
       const riderRoot = new THREE.Group();
       const man = cloneSkeleton(this.riderTemplate);
+      // Dress the rider cleanly: riding jacket (per-rider color), dark denim jeans, dark boots!
+      man.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          if (m.name === 'Wolf3D_Outfit_Top') {
+            m.material = jMat;
+          } else if (m.name === 'Wolf3D_Outfit_Bottom') {
+            m.material = this.riderPantsMat;
+          } else if (m.name === 'Wolf3D_Outfit_Footwear') {
+            m.material = this.riderBagMat;
+          } else if (m.name === 'Wolf3D_Headwear') {
+            m.visible = false;
+          }
+        }
+      });
       riderRoot.add(man);
 
-      // Already faces -Z forward (-X left, +X right) at real human scale (~1.72m)
-      riderRoot.scale.setScalar(isSportBike ? 0.94 : 0.91);
-      riderRoot.position.set(0, isSportBike ? -0.19 : -0.24, isSportBike ? 0.25 : 0.22);
+      // Avatar faces +Z by default -> rotate PI to face -Z (bike forward), scale to natural ~1.68m height
+      riderRoot.rotation.y = Math.PI;
+      riderRoot.scale.setScalar(isSportBike ? 0.9 : 0.87);
+      riderRoot.position.set(0, isSportBike ? -0.11 : -0.16, isSportBike ? 0.25 : 0.22);
       riderWrapper.add(riderRoot);
       riderWrapper.updateMatrixWorld(true);
 
-      const findBone = (name: string) =>
-        man.getObjectByName(name) || man.getObjectByName(name.replace(':', ''));
+      const findBone = (name: string) => man.getObjectByName(name);
 
       const aimBone = (boneName: string, childName: string, targetDir: THREE.Vector3) => {
         const bone = findBone(boneName);
@@ -1268,35 +1283,48 @@ export class VehicleLibrary {
       };
 
       if (isSportBike) {
-        // Sport bike riding posture (Pulsar): leaning forward, knees gripping tank, boots on pegs, hands on grips
-        aimBone('mixamorig:Spine1', 'mixamorig:Neck', new THREE.Vector3(0, 0.85, -0.52));
-        aimBone('mixamorig:Head', 'mixamorig:HeadTop_End', new THREE.Vector3(0, 0.96, -0.26));
-        aimBone('mixamorig:LeftUpLeg', 'mixamorig:LeftLeg', new THREE.Vector3(-0.34, -0.42, -0.84));
-        aimBone('mixamorig:LeftLeg', 'mixamorig:LeftFoot', new THREE.Vector3(-0.08, -0.86, 0.5));
-        aimBone('mixamorig:RightUpLeg', 'mixamorig:RightLeg', new THREE.Vector3(0.34, -0.42, -0.84));
-        aimBone('mixamorig:RightLeg', 'mixamorig:RightFoot', new THREE.Vector3(0.08, -0.86, 0.5));
-        aimBone('mixamorig:LeftArm', 'mixamorig:LeftForeArm', new THREE.Vector3(-0.26, -0.56, -0.78));
-        aimBone('mixamorig:LeftForeArm', 'mixamorig:LeftHand', new THREE.Vector3(-0.04, -0.24, -0.97));
-        aimBone('mixamorig:RightArm', 'mixamorig:RightForeArm', new THREE.Vector3(0.26, -0.56, -0.78));
-        aimBone('mixamorig:RightForeArm', 'mixamorig:RightHand', new THREE.Vector3(0.04, -0.24, -0.97));
+        // Sport bike riding posture (Pulsar): leaning forward, knees gripping tank, feet on pegs, hands on grips
+        aimBone('Spine1', 'Neck', new THREE.Vector3(0, 0.85, -0.52));
+        aimBone('Head', 'HeadTop_End', new THREE.Vector3(0, 0.96, -0.22));
+        aimBone('LeftUpLeg', 'LeftLeg', new THREE.Vector3(-0.34, -0.42, -0.84));
+        aimBone('LeftLeg', 'LeftFoot', new THREE.Vector3(-0.08, -0.86, 0.5));
+        aimBone('RightUpLeg', 'RightLeg', new THREE.Vector3(0.34, -0.42, -0.84));
+        aimBone('RightLeg', 'RightFoot', new THREE.Vector3(0.08, -0.86, 0.5));
+        aimBone('LeftArm', 'LeftForeArm', new THREE.Vector3(-0.24, -0.56, -0.79));
+        aimBone('LeftForeArm', 'LeftHand', new THREE.Vector3(-0.04, -0.22, -0.97));
+        aimBone('RightArm', 'RightForeArm', new THREE.Vector3(0.24, -0.56, -0.79));
+        aimBone('RightForeArm', 'RightHand', new THREE.Vector3(0.04, -0.22, -0.97));
       } else {
         // Upright scooter commuter posture (Activa): knees forward on floorboard, upright torso, hands on grips
-        aimBone('mixamorig:Spine1', 'mixamorig:Neck', new THREE.Vector3(0, 0.98, -0.18));
-        aimBone('mixamorig:Head', 'mixamorig:HeadTop_End', new THREE.Vector3(0, 0.99, -0.1));
-        aimBone('mixamorig:LeftUpLeg', 'mixamorig:LeftLeg', new THREE.Vector3(-0.14, -0.24, -0.96));
-        aimBone('mixamorig:LeftLeg', 'mixamorig:LeftFoot', new THREE.Vector3(-0.04, -0.98, 0.18));
-        aimBone('mixamorig:RightUpLeg', 'mixamorig:RightLeg', new THREE.Vector3(0.14, -0.24, -0.96));
-        aimBone('mixamorig:RightLeg', 'mixamorig:RightFoot', new THREE.Vector3(0.04, -0.98, 0.18));
-        aimBone('mixamorig:LeftArm', 'mixamorig:LeftForeArm', new THREE.Vector3(-0.24, -0.58, -0.78));
-        aimBone('mixamorig:LeftForeArm', 'mixamorig:LeftHand', new THREE.Vector3(-0.04, -0.2, -0.98));
-        aimBone('mixamorig:RightArm', 'mixamorig:RightForeArm', new THREE.Vector3(0.24, -0.58, -0.78));
-        aimBone('mixamorig:RightForeArm', 'mixamorig:RightHand', new THREE.Vector3(0.04, -0.2, -0.98));
+        aimBone('Spine1', 'Neck', new THREE.Vector3(0, 0.98, -0.18));
+        aimBone('Head', 'HeadTop_End', new THREE.Vector3(0, 0.99, -0.08));
+        aimBone('LeftUpLeg', 'LeftLeg', new THREE.Vector3(-0.14, -0.24, -0.96));
+        aimBone('LeftLeg', 'LeftFoot', new THREE.Vector3(-0.04, -0.98, 0.18));
+        aimBone('RightUpLeg', 'RightLeg', new THREE.Vector3(0.14, -0.24, -0.96));
+        aimBone('RightLeg', 'RightFoot', new THREE.Vector3(0.04, -0.98, 0.18));
+        aimBone('LeftArm', 'LeftForeArm', new THREE.Vector3(-0.22, -0.58, -0.78));
+        aimBone('LeftForeArm', 'LeftHand', new THREE.Vector3(-0.04, -0.18, -0.98));
+        aimBone('RightArm', 'RightForeArm', new THREE.Vector3(0.22, -0.58, -0.78));
+        aimBone('RightForeArm', 'RightHand', new THREE.Vector3(0.04, -0.18, -0.98));
+      }
+
+      const spineBone = findBone('Spine1');
+      const headBone = findBone('Head');
+
+      // Attach a sleek glossy full-face helmet directly to the Head bone
+      if (headBone && this.riderGeoCache) {
+        const helmetGrp = new THREE.Group();
+        const helmet = new THREE.Mesh(this.riderGeoCache.helmet, hMat);
+        const visor = new THREE.Mesh(this.riderGeoCache.visor, this.riderVisorMat);
+        // Head bone is inside riderRoot (rotated PI around Y), so visor faces +Z in local Head space
+        visor.rotation.y = Math.PI;
+        helmetGrp.add(helmet, visor);
+        helmetGrp.scale.setScalar(1.06);
+        helmetGrp.position.set(0, 0.11, 0.01);
+        headBone.add(helmetGrp);
       }
 
       bodyGroup.add(riderWrapper);
-
-      const spineBone = findBone('mixamorig:Spine1');
-      const headBone = findBone('mixamorig:Head');
       const baseSpineQ = spineBone ? spineBone.quaternion.clone() : null;
       const baseHeadQ = headBone ? headBone.quaternion.clone() : null;
       const leanAxis = new THREE.Vector3(0, 0, 1);
@@ -1310,7 +1338,7 @@ export class VehicleLibrary {
         riderWrapper.rotation.z = leanRad * 0.22;
         if (spineBone && baseSpineQ) {
           qLean.setFromAxisAngle(leanAxis, leanRad * 0.16);
-          qTuck.setFromAxisAngle(tuckAxis, isSportBike ? tuckNorm * 0.16 : tuckNorm * 0.05);
+          qTuck.setFromAxisAngle(tuckAxis, isSportBike ? tuckNorm * 0.15 : tuckNorm * 0.05);
           spineBone.quaternion.copy(baseSpineQ).multiply(qTuck).multiply(qLean);
         }
         if (headBone && baseHeadQ) {
