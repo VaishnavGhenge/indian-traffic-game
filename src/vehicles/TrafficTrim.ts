@@ -1,3 +1,4 @@
+import { commuter } from '../world/Commuter';
 import * as T from 'three';
 import type { VehicleInstance } from './VehicleLibrary';
 import type { TDAgent } from '../topdown/TopDownSim';
@@ -34,7 +35,7 @@ function finish(color: number, text = '') {
 
 // Applied once when a vehicle enters the visual pool. Accessories stay within
 // its existing footprint and follow the body through suspension and LOD changes.
-export function dressTraffic(instance: VehicleInstance, agent: TDAgent) {
+export function dressTraffic(instance: VehicleInstance, agent: TDAgent, person?: T.Group | null) {
   const body = instance.bodyGroup;
   const block = (
     color: number,
@@ -70,7 +71,22 @@ export function dressTraffic(instance: VehicleInstance, agent: TDAgent) {
     block(0xb82d1a, 0, y, 0.631, 0.481, 0.392, 0.387);
     block(0x2d3039, 0, y + 0.2, 0.631, 0.489, 0.042, 0.404);
     block(0xffe4ae, 0, y, 0.831, 0.451, 0.067, 0.012);
-  } else if (agent.kind === 'auto' && agent.id % 3 !== 0) {
+  } else if (agent.kind === 'auto') {
+    if (person) {
+      const driver = commuter(person, agent.id + 1, true, true).root;
+      driver.position.set(0, 0.721, -0.216);
+      instance.interiorMeshes.push(driver);
+      body.add(driver);
+    }
+    if (agent.id % 3 === 0) return;
+    if (person) {
+      const passenger = commuter(person, agent.id, true).root;
+      passenger.position.set(-0.247, 0.849, 0.679);
+      instance.interiorMeshes.push(passenger);
+      body.add(passenger);
+      instance.root.userData.passenger = passenger;
+      return;
+    }
     const passenger = new T.Group();
     passenger.position.set(-0.263, 0.77, 0.676);
     for (const [x, y, z, w, h, d, c] of [

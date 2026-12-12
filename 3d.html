@@ -51,6 +51,32 @@
       </section>
 
       <section id="start-screen" class="overlay hidden" aria-labelledby="route-title">
+        <div class="car-specs-card" aria-live="polite">
+          <div class="car-specs-head">
+            <strong id="spec-name">Maruti Swift</strong>
+            <div class="spec-tags">
+              <span id="spec-drive" class="spec-badge">FWD</span>
+              <span id="spec-mass" class="spec-mass">920 kg</span>
+            </div>
+          </div>
+          <div class="car-spec-bars">
+            <div class="car-spec-row">
+              <span>Top speed</span>
+              <div class="spec-track"><div id="bar-speed" class="spec-fill"></div></div>
+              <strong id="val-speed">164 km/h</strong>
+            </div>
+            <div class="car-spec-row">
+              <span>Braking</span>
+              <div class="spec-track"><div id="bar-brake" class="spec-fill"></div></div>
+              <strong id="val-brake">1.08 G</strong>
+            </div>
+            <div class="car-spec-row">
+              <span>Grip</span>
+              <div class="spec-track"><div id="bar-grip" class="spec-fill"></div></div>
+              <strong id="val-grip">1.06 μ</strong>
+            </div>
+          </div>
+        </div>
         <div class="route-board">
           <header class="gantry-sign">
             <div class="board-heading">
@@ -61,17 +87,13 @@
                   <option value="high">High</option><option value="ultra">Ultra</option>
                 </select>
               </label>
-              <a href="/" class="view-switch-link">2D view <span aria-hidden="true">↗</span></a>
+              <a href="/" class="view-switch-link">2.5D view <span aria-hidden="true">↗</span></a>
+              <a href="/openworld.html" class="view-switch-link">Open world <span aria-hidden="true">↗</span></a>
             </div>
 
             <div class="board-destinations">
-              <div class="board-origin"><span class="origin-tag">From</span> <span lang="mr">वाकड</span> <span>Wakad</span></div>
-              <div class="board-destination">
-                <svg class="board-arrow" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 44V8M10 21 24 7l14 14" /></svg>
-                <h1 id="route-title"><span lang="mr">राधा चौक</span> <span class="dest-en">Radha Chowk</span></h1>
-                <span class="board-km"><strong>3.2</strong> km</span>
-              </div>
-              <p class="board-distance">Mula Bridge · Metro Line 3 · Balewadi Service Road</p>
+              <div class="route-origin">Pune &nbsp; / &nbsp; Wakad <span>→</span> 3.2 km</div>
+              <h1 id="route-title">Radha Chowk</h1>
               <p id="menu-best" class="board-best hidden"></p>
             </div>
           </header>
@@ -149,32 +171,7 @@
                 <button class="seg-btn vehicle-btn" type="button" data-car="i20" aria-pressed="false">i20 WRC<small>Rally</small></button>
                 <button class="seg-btn vehicle-btn" type="button" data-car="pulsar" aria-pressed="false">Pulsar<small>Bike</small></button>
               </div>
-              <div class="car-specs-card" aria-live="polite">
-                <div class="car-specs-head">
-                  <strong id="spec-name">Maruti Swift</strong>
-                  <div class="spec-tags">
-                    <span id="spec-drive" class="spec-badge">FWD</span>
-                    <span id="spec-mass" class="spec-mass">920 kg</span>
-                  </div>
-                </div>
-                <div class="car-spec-bars">
-                  <div class="car-spec-row">
-                    <span>Top speed</span>
-                    <div class="spec-track"><div id="bar-speed" class="spec-fill"></div></div>
-                    <strong id="val-speed">164 km/h</strong>
-                  </div>
-                  <div class="car-spec-row">
-                    <span>Braking</span>
-                    <div class="spec-track"><div id="bar-brake" class="spec-fill"></div></div>
-                    <strong id="val-brake">1.08 G</strong>
-                  </div>
-                  <div class="car-spec-row">
-                    <span>Grip</span>
-                    <div class="spec-track"><div id="bar-grip" class="spec-fill"></div></div>
-                    <strong id="val-grip">1.06 μ</strong>
-                  </div>
-                </div>
-              </div>
+
             </div>
 
             <div class="board-options">
@@ -187,12 +184,13 @@
             </div>
 
             <div id="solo-actions">
+              <div class="section-label">Conditions</div>
               <div id="weather-options" class="segmented-row" role="group" aria-label="Conditions">
-                <button class="seg-btn" data-weather="day" aria-pressed="false">☀ Day</button>
-                <button class="seg-btn active" data-weather="sunset" aria-pressed="true">◒ Sunset</button>
-                <button class="seg-btn" data-weather="rain" aria-pressed="false">☂ Rainy night</button>
+                <button class="seg-btn" data-weather="day" aria-pressed="false">Day</button>
+                <button class="seg-btn active" data-weather="sunset" aria-pressed="true">Sunset</button>
+                <button class="seg-btn" data-weather="rain" aria-pressed="false">Rainy night</button>
               </div>
-              <p class="drive-goal">Wakad to Radha Chowk · No timer or damage limit</p>
+              <p class="drive-goal">Explore at your own pace · No timer or damage limit</p>
               <button id="start-btn" type="button" class="primary-btn">Start free drive <span aria-hidden="true">→</span></button>
             </div>
 
@@ -223,6 +221,7 @@
         <div class="pause-card">
           <span class="route-shield">NH 48</span>
           <h1>Drive paused</h1>
+          <p class="pause-info" id="pause-info"></p>
           <button id="resume-drive" class="primary-btn">Resume →</button>
           <div class="car-options">
           <button id="headlights" class="secondary-btn">Lights · Auto</button>
@@ -234,8 +233,8 @@
       <div id="hud" class="hidden">
         <div id="pass-meter" aria-label="Clean passes toward boost"><span>Boost</span><i></i><i></i><i></i></div>
         <div id="signals" role="group" aria-label="Turn signals">
-          <button data-signal="-1" aria-pressed="false" aria-label="Left indicator" title="Left indicator (Q)">⬅</button>
-          <button data-signal="1" aria-pressed="false" aria-label="Right indicator" title="Right indicator (E)">➡</button>
+          <button data-signal="-1" aria-pressed="false" aria-label="Left indicator" title="Left indicator (Q)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12 12 3v5h10v8H12v5Z"/></svg></button>
+          <button data-signal="1" aria-pressed="false" aria-label="Right indicator" title="Right indicator (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12 12 3v5H2v8h10v5Z"/></svg></button>
         </div>
         <button id="camera-drive" aria-label="Change camera" title="Camera (C)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg>
@@ -341,7 +340,7 @@
               <button class="touch-pill" data-drive="handbrake">Drift</button>
             </div>
             <div class="drive-row pedals">
-              <button class="touch-pedal touch-brake" data-drive="brake">Brake</button>
+              <button class="touch-pedal touch-brake" data-drive="brake">Brake<small>Hold for reverse</small></button>
               <button id="touch-gas" class="touch-pedal touch-gas" data-drive="throttle">Gas</button>
             </div>
           </div>

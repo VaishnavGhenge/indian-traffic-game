@@ -455,7 +455,7 @@ function setModeTab(tab: 'solo' | 'timed' | 'lan'): void {
   renderer.setWeather(isLan ? 'day' : weather);
   startBtn.firstChild!.textContent = tab === 'solo' ? 'Start free drive ' : 'Start time trial ';
   document.querySelector('.drive-goal')!.textContent = tab === 'solo'
-    ? 'Wakad to Radha Chowk · No timer or damage limit'
+    ? 'Explore at your own pace · No timer or damage limit'
     : 'Beat the clock · 3 clean passes earn a boost';
   tabLan.classList.toggle('active', isLan);
   tabLan.setAttribute('aria-selected', String(isLan));
@@ -1301,6 +1301,9 @@ function setPaused(value: boolean): void {
     sound.stopEngine();
     roadAudio.stop();
     sound.setHorn(false);
+    const remaining = Math.max(0, Number(hudDist.textContent));
+    document.getElementById('pause-info')!.textContent =
+      `${specName.textContent} · ${remaining.toFixed(2)} km to Radha Chowk`;
     document.getElementById('resume-drive')?.focus();
   }
 }

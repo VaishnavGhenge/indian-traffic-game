@@ -25,7 +25,7 @@ export function buildLocalVehicle(key: string) {
   function add(geo: T.BufferGeometry, color: number, x = 0, y = 0, z = 0) {
     const g = geo.index ? geo.toNonIndexed() : geo;
     g.translate(x, y, z);
-    const batch = color === paint || color === glass ? color : 0;
+    const batch = [paint, glass, steel, 0x364c43].includes(color) ? color : 0;
     if (!batch) {
       const rgb = new T.Color(color);
       const attr = new T.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3);
@@ -226,17 +226,8 @@ export function buildLocalVehicle(key: string) {
       rod(steel, [s * 0.54, 1.078, -0.965], [s * 0.625, 1.22, -0.931], 0.012);
       box(dark, s * 0.624, 1.24, -0.924, 0.086, 0.143, 0.061, 0.027);
     }
-    // Seated driver visible through the open side.
-    box(0xe7cca1, 0, 0.933, -0.221, 0.407, 0.568, 0.271, 0.113);
-    add(new T.SphereGeometry(0.123, 16, 12).scale(0.86, 1.23, 1), 0x875438, 0, 1.34, -0.276);
-    add(new T.SphereGeometry(0.123, 16, 10).scale(0.95, 0.72, 1.07), dark, 0, 1.418, -0.268);
+    // Occupants attach to moving autos separately so parked cabs remain empty.
     rod(dark, [-0.27, 0.919, -0.663], [0.27, 0.919, -0.663], 0.025);
-    for (const s of sides) {
-      rod(0xe7cca1, [s * 0.165, 1.123, -0.229], [s * 0.224, 0.937, -0.392], 0.069);
-      rod(0x875438, [s * 0.224, 0.937, -0.392], [s * 0.218, 0.917, -0.664], 0.047);
-      rod(0x453934, [s * 0.107, 0.648, -0.215], [s * 0.134, 0.689, -0.554], 0.079);
-      rod(0x453934, [s * 0.134, 0.689, -0.554], [s * 0.134, 0.414, -0.608], 0.071);
-    }
   } else {
     const long = key === 'tata-truck-wb';
     const end = long ? 3.825 : 2.925;
@@ -307,7 +298,18 @@ export function buildLocalVehicle(key: string) {
     sign('HORN   OK   PLEASE', 0, 1.944, end - 0.019, width - 0.35, 0.539, '#0b4553', '#ffe598');
     sign('MH 14 BT 7082', 0, 0.953, end - 0.012, 0.514, 0.145, '#ffbf19', 'black');
     // Canvas load, folded edges and crossed ropes.
-    box(0x364c43, 0, 2.835, centre, width - 0.139, 0.505, span - 0.121, 0.187);
+    const cover = new RoundedBoxGeometry(width - 0.139, 0.505, span - 0.121, 9, 0.187);
+    const pos = cover.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i),
+        z = pos.getZ(i),
+        y = pos.getY(i);
+      const tension = Math.abs(Math.sin((z / (span - 0.46) + 0.5) * Math.PI * 4));
+      pos.setY(i, y + tension * (0.046 + 0.017 * Math.sin(x * 9 + z * 19)) - 0.028);
+      pos.setX(i, x * (1 + 0.018 * tension * Math.cos(y * 23 + z * 18)));
+    }
+    cover.computeVertexNormals();
+    add(cover, 0x364c43, 0, 2.835, centre);
     for (let i = 0; i < 5; i++) {
       const z = start + 0.23 + ((span - 0.46) * i) / 4;
       rod(0xb5956c, [-x + 0.16, 3.095, z], [x - 0.16, 3.095, z], 0.017);
@@ -321,11 +323,12 @@ export function buildLocalVehicle(key: string) {
   for (const [batch, geometries] of parts) {
     const mat = new T.MeshStandardMaterial({
       vertexColors: batch === 0,
-      color: batch === glass ? glass : 0xffffff,
-      roughness: batch === glass ? 0.15 : 0.54,
-      metalness: batch === glass ? 0.45 : 0.18,
+      color: batch > 0 ? batch : 0xffffff,
+      roughness: batch === steel ? 0.32 : batch === glass ? 0.085 : batch === 0x364c43 ? 0.95 : 0.59,
+      metalness: batch === steel ? 0.82 : batch === glass ? 0.32 : 0.07,
     });
     if (batch === paint) mat.name = 'body_paint';
+    if (batch === glass) mat.envMapIntensity = 1.6;
     const mesh = new T.Mesh(mergeGeometries(geometries), mat);
     mesh.castShadow = mesh.receiveShadow = true;
     root.add(mesh);

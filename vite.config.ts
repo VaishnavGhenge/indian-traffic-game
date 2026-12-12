@@ -19,6 +19,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         '3d': resolve(__dirname, '3d.html'),
+        openworld: resolve(__dirname, 'openworld.html'),
       },
     },
   },

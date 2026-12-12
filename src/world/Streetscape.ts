@@ -1,3 +1,5 @@
+import { PavementCrowd } from './Commuter';
+import { Frontages } from './Facades';
 import * as T from 'three';
 import type { RoadCurve } from './RoadCurve';
 import { buildLocalVehicle } from '../vehicles/LocalVehicles';
@@ -126,6 +128,9 @@ class Batch {
 }
 
 export class Streetscape {
+  private frontage: Frontages;
+  private walls: T.MeshStandardMaterial;
+  crowd?: PavementCrowd;
   private crown = makeCanopy();
   private signs = stores.map((_, i) => fascia(i));
   private blocks: { s: number; group: T.Group; parked: T.Group; walkers: T.InstancedMesh; count: number }[] =
@@ -137,7 +142,14 @@ export class Streetscape {
   constructor(
     private scene: T.Scene,
     private road: RoadCurve,
+    atlas: T.Texture,
+    concrete: T.Texture,
   ) {
+    this.frontage = new Frontages(atlas);
+    const plaster = concrete.clone();
+    plaster.repeat.set(2, 2);
+    plaster.needsUpdate = true;
+    this.walls = new T.MeshStandardMaterial({ map: plaster, roughness: 0.89, color: 0xffffff });
     this.landmarks();
     const vehicles = ['indian-scooter', 'auto-rickshaw'].map((key) => buildLocalVehicle(key));
     vehicles[0].traverse((node) => {
@@ -147,6 +159,7 @@ export class Streetscape {
     for (let start = 0; start < 3200; start += 80) this.plant(start);
   }
   setNight(night: boolean) {
+    this.frontage.setNight(night);
     for (const material of this.signs) material.emissiveIntensity = night ? 1.3 : 0.24;
   }
   private shopRow(s: number, index: number, vehicle: T.Group) {
@@ -162,6 +175,7 @@ export class Streetscape {
       const mesh = new T.Mesh(pane, mat);
       mesh.position.set(x, y, z);
       mesh.rotation.y = angle;
+      mesh.receiveShadow = true;
       mesh.scale.set(w, h, 1);
       group.add(mesh);
     }
@@ -191,8 +205,9 @@ export class Streetscape {
           k = (index * 3 + j) % 8;
         const trim = [0xad4021, 0x0f8169, 0x25579e, 0xcf6725, 0x8f4445, 0x649644, 0x1560a1, 0xbd2844][k];
         b(iron, x, 1.74, 1.64, 6.34, 3.17, 0.22);
-        b(glass, x, 1.76, 1.78, 5.92, 2.83, 0.08);
-        for (let col = -2; col <= 2; col++) b(stone, x + col * 1.45, 1.73, 1.86, 0.062, 2.94, 0.08);
+        if (k !== 2 && k !== 6)
+          board(this.frontage.shops[k === 0 || k === 3 ? 1 : 0], x, 1.746, 1.77, 6.25, 3.12);
+        for (const side of [-1, 1]) b(iron, x + side * 3.13, 1.7, 1.89, 0.11, 3.12, 0.22);
         b(stone, x, 3.98, 1.79, 6.73, 1.31, 0.28);
         board(this.signs[k], x, 3.98, 1.94, 6.64, 1.25);
         for (let n = 0; n < 14; n++) {
@@ -203,42 +218,40 @@ export class Streetscape {
         if (k === 2 || k === 6) {
           for (let t = 0; t < 16; t++) b(0x829092, x, 0.32 + t * 0.158, 1.943, 5.72, 0.144, 0.11);
         } else {
-          b(trim, x - 0.6, 0.71, 2.44, 3.9, 1.1, 0.93);
-          b(stone, x - 0.6, 1.28, 2.44, 4, 0.104, 1);
-          for (let n = 0; n < 9; n++)
-            b(
-              [ochre, 0x8db144, 0xd04a2c][n % 3],
-              x - 2 + n * 0.38,
-              1.49,
-              2.51,
-              0.32,
-              0.23 + this.random() * 0.37,
-              0.46,
-            );
+          // Low, projecting plinth and steel trim in front of each shop.
+          b(0x706759, x, 0.23, 2.11, 6.1, 0.16, 1.0);
+          b(0xb5aba1, x, 0.327, 2.56, 6.1, 0.045, 0.102);
         }
         for (let f = 0; f < floors; f++) {
           const y = 6.07 + 3 * f;
-          b(glass, x, y, 1.62, 4.36, 2.15, 0.16);
-          b(stone, x, y, 1.75, 0.1, 2.19, 0.1);
+          board(this.frontage.flats[((index + j) % 2) * 4 + ((f + j) % 4)], x, y + 0.04, 1.607, 6.73, 2.99);
+          b(stone, x + 3.26, y, 1.91, 0.19, 3, 0.68);
           b(stone, x, y - 1.08, 2.05, 6.72, 0.22, 1.44);
           b(iron, x, y - 0.06, 2.74, 6.64, 0.07, 0.06);
           for (let n = -5; n <= 5; n++) b(iron, x + n * 0.61, y - 0.54, 2.74, 0.046, 0.95, 0.055);
           b(stone, x + 2.69, y + 0.39, 1.93, 0.85, 0.69, 0.54);
           b(iron, x + 2.69, y + 0.39, 2.213, 0.58, 0.5, 0.04);
-          b(trim, x - 1.3, y - 0.43, 2.8, 1.32, 0.83, 0.04);
+          b(iron, x + 3.02, y, 1.69, 0.065, 3, 0.065);
         }
       }
       // Projecting sign readable along the direction of travel.
       b(iron, -10.21, 4.52, 2.66, 0.21, 1.31, 4.08);
       board(this.signs[(index * 3) % 8], -10.327, 4.52, 2.66, 4, 1.26, -Math.PI / 2);
       for (let f = 0; f < floors; f++) {
-        for (let j = 0; j < 2; j++) {
-          b(glass, -10.34, 6 + f * 3, -2.52 + j * 2.54, 0.14, 1.63, 1.49);
-          b(stone, -10.5, 5.13 + f * 3, -2.52 + j * 2.54, 0.44, 0.17, 1.76);
-        }
+        for (const side of [-1, 1])
+          board(
+            this.frontage.flats[4 + ((f + index) % 4)],
+            side * 10.32,
+            5.98 + f * 3,
+            -1.21,
+            5.59,
+            3,
+            (side * Math.PI) / 2,
+          );
       }
     }
-    boxes.bake(group, cube).castShadow = true;
+    boxes.bake(group, cube, this.walls).castShadow = true;
+    group.traverse((o) => o.layers.enable(2));
     const parked = vehicle.clone();
     parked.position.set(-6.6, 0.16, 4.12);
     parked.rotation.y = -1.35;
@@ -473,6 +486,7 @@ export class Streetscape {
       item.group.visible = d > -85 && d < range + 40;
       if (item.group.children[0]) item.group.children[0].castShadow = range > 200 && Math.abs(d) < 85;
     }
+    this.crowd?.begin();
     for (const block of this.blocks) {
       const { group, walkers, parked, count } = block;
       const d = block.s - s;
@@ -481,11 +495,16 @@ export class Streetscape {
       parked.visible = d < range * 0.41;
       walkers.visible = d < range * 0.46;
       if (!walkers.visible) continue;
+      if (this.crowd && Math.abs(d) < (range > 200 ? 43 : 23)) {
+        walkers.visible = false;
+        this.crowd.place(group, count, time);
+        continue;
+      }
       const obj = this.pose;
       for (let i = 0; i < count; i++) {
         const phase = time * 0.001 + i * 3.4;
-        const x = i === 0 ? Math.sin(phase * 0.19) * 7.4 : -4.42 + i * 3.3;
-        const z = i === 0 ? 5.04 : 3.26;
+        const x = i === 0 ? 7 - Math.abs(((phase * 1.26) % 28) - 14) : -4.42 + i * 3.3;
+        const z = i === 0 ? 5.17 : 3.37;
         const stride = i === 0 ? Math.cos(phase * 0.19) * Math.sin(phase * 6) * 0.6 : 0;
         const y = 0.15 + stride * stride * 0.09;
         function part(id: number, dx: number, dy: number, dz: number, w: number, h: number, angle = 0) {
@@ -508,5 +527,6 @@ export class Streetscape {
       }
       walkers.instanceMatrix.needsUpdate = true;
     }
+    this.crowd?.end();
   }
 }

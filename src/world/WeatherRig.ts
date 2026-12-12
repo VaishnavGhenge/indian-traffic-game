@@ -55,6 +55,7 @@ export class WeatherRig {
   private mode: Weather = 'day';
 
   constructor(private scene: THREE.Scene, private world: IndianHighwayWorld) {
+    this.sky.layers.enable(2);
     scene.add(this.sky, this.headlight, this.headlight.target, ...this.lamps);
     const geo = new THREE.BufferGeometry();
     for (let i = 0; i < this.rain.length; i += 6) {

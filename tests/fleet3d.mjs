@@ -70,6 +70,7 @@ try {
       ['medium', 'sunset', 211],
       ['high', 'rain', 1480],
       ['ultra', 'day', 3109],
+      ['low', 'day', 211],
     ]) {
       renderer.setQuality(level);
       renderer.setWeather(weather);
@@ -78,6 +79,18 @@ try {
       renderer.render(sim, 0.016, 1000);
       const gl = renderer.renderer.getContext();
       if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) throw Error('WebGL failure at ' + s);
+      const panels = [...renderer.reflections.panels];
+      const local = level === 'high' || level === 'ultra';
+      if (!panels.length || panels.some((mat) => !!mat.envMap !== local))
+        throw Error('Incorrect car reflections on ' + level);
+      if (s === 211) {
+        const crowd = renderer.world.district.crowd;
+        if (!crowd?.used) throw Error('Missing nearby pedestrians');
+        for (const { root } of crowd.pool.slice(0, crowd.used)) {
+          const head = root.getObjectByName('Head');
+          if (!head?.matrixWorld.elements.every(Number.isFinite)) throw Error('Invalid pedestrian rig');
+        }
+      }
       const blocks = renderer.world.district.blocks;
       for (const { group, walkers } of blocks) {
         if (group.visible && walkers.visible && !walkers.instanceMatrix.array.every(Number.isFinite))

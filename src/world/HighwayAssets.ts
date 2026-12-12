@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 export interface HighwayAssets {
+  facades: THREE.Texture;
   asphalt: THREE.Texture;
   asphaltNormal: THREE.Texture;
   asphaltRough: THREE.Texture;
@@ -26,7 +27,8 @@ export async function loadHighwayAssets(renderer: THREE.WebGLRenderer): Promise<
     return texture;
   }
 
-  const [asphalt, asphaltNormal, asphaltRough, gravel, dryField, concrete, treeA, treeB, grass] = await Promise.all([
+  const [facades, asphalt, asphaltNormal, asphaltRough, gravel, dryField, concrete, treeA, treeB, grass] = await Promise.all([
+    textures.loadAsync('/textures/pune-facades.jpg'),
     loadTexture('asphalt'),
     loadTexture('asphalt-normal', THREE.NoColorSpace),
     loadTexture('asphalt-rough', THREE.NoColorSpace),
@@ -38,5 +40,5 @@ export async function loadHighwayAssets(renderer: THREE.WebGLRenderer): Promise<
     models.loadAsync('/models/bermuda-grass.glb'),
   ]);
 
-  return { asphalt, asphaltNormal, asphaltRough, gravel, dryField, concrete, broadleaf: [treeA.scene, treeB.scene], grass: grass.scene };
+  return { facades, asphalt, asphaltNormal, asphaltRough, gravel, dryField, concrete, broadleaf: [treeA.scene, treeB.scene], grass: grass.scene };
 }

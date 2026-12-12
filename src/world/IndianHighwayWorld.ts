@@ -1,3 +1,5 @@
+import { PavementCrowd } from './Commuter';
+import { facadeTile } from './Facades';
 import { Streetscape, nearShops } from './Streetscape';
 import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
@@ -69,10 +71,13 @@ export class IndianHighwayWorld {
     this.scene.add(this.sunLight.target);
 
     this.scene.add(this.hemi);
+    this.hemi.layers.enable(2);
+    this.sunLight.layers.enable(2);
   }
 
   setWeather(mode: 'day' | 'sunset' | 'rain'): void {
     this.district?.setNight(mode === 'rain');
+    for(const material of this.towerMaterials)material.emissiveIntensity=mode==='day'?0:mode==='rain'?.76:.12;
     this.metro?.setWeather(mode);
     const night = mode === 'rain';
     const day = mode === 'day';
@@ -103,7 +108,11 @@ export class IndianHighwayWorld {
     }
   }
 
+  private towerMaterials: THREE.MeshStandardMaterial[] = [];
   private district?: Streetscape;
+  setPeople(template: THREE.Group | null){
+    if(this.district && template)this.district.crowd=new PavementCrowd(template);
+  }
 
   async init(): Promise<void> {
     const [assets] = await Promise.all([loadHighwayAssets(this.renderer), this.loadSky()]);
@@ -117,7 +126,7 @@ export class IndianHighwayWorld {
     this.buildRoadsideVegetation(assets);
     await document.fonts.load('700 54px "Noto Sans Devanagari"', 'वाकड बाणेर बालेवाडी राधा चौक मुळा नदी पुणे फूड कोर्ट म्हाळुंगे');
     this.buildLandmarks(assets);
-    this.district = new Streetscape(this.scene, this.road);
+    this.district = new Streetscape(this.scene, this.road, assets.facades, assets.concrete);
   }
 
   isHittingRoadworkBarrier(s: number, lateral: number, halfWidth: number, halfLength: number): boolean {
@@ -280,6 +289,7 @@ export class IndianHighwayWorld {
       2.9
     );
     const fwdMesh = new THREE.Mesh(fwdGeo, roadMat);
+    fwdMesh.layers.enable(2);
     fwdMesh.receiveShadow = true;
     this.scene.add(fwdMesh);
 
@@ -294,6 +304,7 @@ export class IndianHighwayWorld {
       2.9
     );
     const oppMesh = new THREE.Mesh(oppGeo, roadMat);
+    oppMesh.layers.enable(2);
     oppMesh.receiveShadow = true;
     this.scene.add(oppMesh);
 
@@ -707,13 +718,13 @@ export class IndianHighwayWorld {
     }
 
     // West Pune High-Rise Residential Towers (Wakad, Balewadi, Baner) & IT Glass Towers (Hinjewadi/Baner)
-    const resTex = createPuneTowerFacadeTexture('residential');
-    resTex.repeat.set(1, 2);
+    const resTex = facadeTile(assets.facades,.504,.002,.492,.495);
+    resTex.repeat.set(2, 2);
     const resEmissive = createPuneTowerEmissiveTexture('residential');
     resEmissive.repeat.set(1, 2);
 
-    const itTex = createPuneTowerFacadeTexture('it_glass');
-    itTex.repeat.set(1, 2);
+    const itTex = facadeTile(assets.facades,.002,.509,.494,.487);
+    itTex.repeat.set(2, 2);
     const itEmissive = createPuneTowerEmissiveTexture('it_glass');
     itEmissive.repeat.set(1, 2);
 
@@ -731,9 +742,10 @@ export class IndianHighwayWorld {
       emissiveMap: itEmissive,
       emissiveIntensity: 0.55,
       roughness: 0.2,
-      metalness: 0.68,
-      envMapIntensity: 1.6,
+      metalness: 0.31,
+      envMapIntensity: 1.15,
     });
+    this.towerMaterials.push(resMat,itMat);
     const roofCapMat = new THREE.MeshStandardMaterial({ color: 0x475569, map: assets.concrete, roughness: 0.85 });
     const podiumMat = new THREE.MeshStandardMaterial({ color: 0x52525b, map: assets.concrete, roughness: 0.82, metalness: 0.08 });
     const tankMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.15 });
@@ -810,6 +822,7 @@ export class IndianHighwayWorld {
       const caps = new THREE.InstancedMesh(capGeo, roofCapMat, slots.length);
       const bulkheads = new THREE.InstancedMesh(bulkheadGeo, roofCapMat, slots.length);
       const tanks = addSintexTanks ? new THREE.InstancedMesh(tankGeo, tankMat, slots.length) : null;
+      for(const part of [bodies,podiums,caps,bulkheads])part.layers.enable(2);
       const c = new THREE.Color();
       slots.forEach((t, i) => {
         // Main tower shaft

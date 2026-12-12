@@ -72,6 +72,7 @@ const INDIAN_CAR_COLORS = [
 export class VehicleLibrary {
   private gltfLoader: GLTFLoader;
   private templates: Map<string, THREE.Group> = new Map();
+  get personModel(){return this.riderTemplate;}
   private riderTemplate: THREE.Group | null = null;
   private paintMatCache: Map<string, THREE.MeshStandardMaterial> = new Map();
   private readonly plateTexture = createMaharashtraPlateTexture();
@@ -656,7 +657,7 @@ export class VehicleLibrary {
           ) {
             changed = true;
             const keepMapColor = materialName === 'ag_rw_i20_wrc_2017_body';
-            const cacheKey = `${templateKey}:clearcoat:${materialName}:${keepMapColor ? 'livery' : paintHex}`;
+            const cacheKey = `${templateKey}:clearcoat:${isPlayer}:${materialName}:${keepMapColor ? 'livery' : paintHex}`;
             let cached = this.paintMatCache.get(cacheKey);
             if (!cached) {
               cached = new THREE.MeshPhysicalMaterial({
@@ -665,12 +666,13 @@ export class VehicleLibrary {
                 normalMap: m.normalMap,
                 roughnessMap: m.roughnessMap,
                 aoMap: m.aoMap,
-                metalness: keepMapColor ? 0.35 : 0.56,
+                metalness: keepMapColor ? .24 : .38,
                 roughness: 0.2,
                 clearcoat: 1.0,
-                clearcoatRoughness: 0.045,
-                envMapIntensity: 1.75,
+                clearcoatRoughness: .104,
+                envMapIntensity: 1.21,
               });
+              if(isPlayer) cached.userData.bodyFinish='paint';
               this.paintMatCache.set(cacheKey, cached);
             }
             return cached;
@@ -690,19 +692,21 @@ export class VehicleLibrary {
             changed = true;
             const isHeadlightLens = materialName.includes('headlight_glass') || materialName === 'glass_light';
             const isTransparentCabin = isPlayer && (templateKey === 'suzuki-swift' || templateKey === 'hyundai-i20');
-            const cacheKey = `${templateKey}:glass:${isHeadlightLens}:${isTransparentCabin}`;
+            const cacheKey = `${templateKey}:glass:${isPlayer}:${isHeadlightLens}:${isTransparentCabin}`;
             let cached = this.paintMatCache.get(cacheKey);
             if (!cached) {
               cached = new THREE.MeshPhysicalMaterial({
                 color: isHeadlightLens ? 0xeef6ff : 0x0b111a,
-                metalness: 0.18,
-                roughness: 0.04,
+                metalness: 0.08,
+                roughness: 0.074,
                 clearcoat: 1.0,
-                clearcoatRoughness: 0.03,
+                clearcoatRoughness: .057,
                 transparent: isHeadlightLens || isTransparentCabin,
-                opacity: isHeadlightLens ? 0.36 : isTransparentCabin ? 0.62 : 1.0,
+                depthWrite: !(isHeadlightLens || isTransparentCabin),
+                opacity: isHeadlightLens ? 0.36 : isTransparentCabin ? 0.79 : 1.0,
                 envMapIntensity: 2.1,
               });
+              if(isPlayer) cached.userData.bodyFinish='glass';
               this.paintMatCache.set(cacheKey, cached);
             }
             return cached;

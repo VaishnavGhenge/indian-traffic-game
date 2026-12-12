@@ -1,3 +1,4 @@
+import { BodyReflections } from '../vehicles/BodyReflections';
 import { dressTraffic } from '../vehicles/TrafficTrim';
 import { qualityLevels, type GraphicsQuality } from './GraphicsQuality';
 import { WeatherRig, type Weather } from '../world/WeatherRig';
@@ -202,6 +203,7 @@ export class TopDown3DRenderer implements GameRenderer {
       }),
     ]);
     this.weather.set(this.preset);
+    this.world.setPeople(this.vehicles.personModel);
     this.ready = true;
     onProgress?.(100, 'Ready to drive');
   }
@@ -218,7 +220,7 @@ export class TopDown3DRenderer implements GameRenderer {
       return pooled;
     }
     const inst = this.createAgentVisual(agent);
-    dressTraffic(inst,agent);
+    dressTraffic(inst,agent,this.vehicles.personModel);
     this.scene.add(inst.root);
     return inst;
   }
@@ -242,6 +244,7 @@ export class TopDown3DRenderer implements GameRenderer {
     return this.cameraMode;
   }
 
+  private reflections=new BodyReflections();
   private quality = qualityLevels.high;
 
   setQuality(level: GraphicsQuality): void {
@@ -278,6 +281,7 @@ export class TopDown3DRenderer implements GameRenderer {
       inst = this.vehicles.createPlayerCar(rideId);
     }
     this.scene.add(inst.root);
+    this.reflections.bind(inst.root);
     this.playerVisual = inst;
     this.playerRideLoaded = rideId;
     return inst;
@@ -720,12 +724,12 @@ export class TopDown3DRenderer implements GameRenderer {
       this.desiredCamPos.copy(origin);
       this.desiredCamPos.x += Math.sin(angle) * radius;
       this.desiredCamPos.z -= Math.cos(angle) * radius;
-      this.desiredCamPos.y += 1.3 + .22 * Math.cos(nowMs * .00031);
+      this.desiredCamPos.y += (narrow ? 2.25 : 1.3) + .22 * Math.cos(nowMs * .00031);
       this.desiredCamTarget.copy(origin);
       const pan = narrow ? 0 : Math.min(window.innerHeight <= 500 ? 2.14 : 1.64, radius * .27);
       this.desiredCamTarget.x += Math.cos(angle) * pan;
       this.desiredCamTarget.z += Math.sin(angle) * pan;
-      this.desiredCamTarget.y += narrow ? .7 - radius * (window.innerHeight > 700 ? .21 : .30) : .75;
+      this.desiredCamTarget.y += narrow ? .7 - radius * (window.innerHeight > 700 ? .19 : .235) : .75;
     } else if (cockpit) {
       const height = p.rideId === 'fortuner' ? 1.62 : p.rideId === 'creta' ? 1.47 : 1.24;
       this.desiredCamPos.copy(this.camSample.position).addScaledVector(this.camSample.right, p.lateral + .34);
@@ -789,6 +793,7 @@ export class TopDown3DRenderer implements GameRenderer {
       this.camera.position.y += p.bodyPitch * .045 + this.heave * (cockpit ? 1 : .45);
     }
     this.weather.update(this.camera, focus.s, focus.lateral, focus.heading, focus.speed, !watched && p.dipperOn, dt, watched ? running : lights);
+    if(!cockpit && !watched) this.reflections.update(this.renderer,this.scene,playerInst.root.position,this.preset,quality.detail);
     this.renderer.render(this.scene, this.camera);
     if (cockpit) {
       this.cabin ??= new Cockpit();
