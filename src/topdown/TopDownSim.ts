@@ -2,6 +2,7 @@ import {
   TD_DIFFICULTIES,
   TD_DIVIDER_X,
   TD_FORWARD_LANES,
+  TD_MAIN_LEFT_EDGE,
   TD_MEDIAN_HALF,
   TD_METRO_WORK_END,
   TD_METRO_WORK_START,
@@ -17,6 +18,7 @@ import {
   TD_SHOULDER_X,
   TD_SPLIT_01_X,
   TD_SPLIT_12_X,
+  TD_VEHICLE_MASS,
   TD_VEHICLE_SPECS,
   TDDifficulty,
   TDPlayerRideId,
@@ -82,6 +84,10 @@ export interface TDPlayer {
   braking: boolean;
   dipperOn: boolean;
   wheelPhase: number;
+  /** Reverse gear engaged (hold brake at a standstill). vLong goes negative while true. */
+  reverse: boolean;
+  /** Seconds the brake has been held at a standstill, to engage reverse. */
+  reverseHold: number;
 }
 
 export interface TDAgent {
@@ -114,6 +120,19 @@ export interface TDAgent {
   headYaw: number;
   wanderPhase?: number;
   straddleOffset?: number;
+  /** Set while the vehicle is out of control after an impact. The AI is suspended. */
+  wreck?: TDWreck;
+}
+
+export interface TDWreck {
+  vs: number; // road-frame velocity along s (m/s)
+  vlat: number; // road-frame lateral velocity (m/s)
+  yawRate: number;
+  y: number; // height above the road
+  vy: number;
+  roll: number; // rotation about the long axis (rad)
+  rollRate: number;
+  rest: number; // seconds spent stationary
 }
 
 export interface TDSkidMark {
@@ -147,6 +166,8 @@ export interface TDStepResult {
   isDrafting: boolean;
   passEvent: { heavy: boolean; pan: number; relSpeed: number } | null;
   tireScrub: number;
+  /** Vehicles the player knocked out of control this step. */
+  knocks: number;
 }
 
 // Channel indices for forward vehicles
@@ -203,6 +224,12 @@ export class TopDownSim {
   difficulty: TDDifficulty = 'moderate';
   /** Remote players etc. AI traffic brakes for these and won't merge into them. */
   externalObstacles: TDObstacle[] = [];
+  /**
+   * Momentum-based crashes: hit vehicles are knocked out of control, and the
+   * metro work zone has no invisible wall (the 3D sim supplies physical props).
+   * Off by default so the 2D game and the LAN server keep the forgiving model.
+   */
+  protected freeCollisions = false;
   private nextId = 1;
   private trafficGap = 46;
   private recycleTimer = 0;
@@ -249,6 +276,8 @@ export class TopDownSim {
       braking: false,
       dipperOn: false,
       wheelPhase: 0,
+      reverse: false,
+      reverseHold: 0,
     };
   }
 
@@ -266,6 +295,8 @@ export class TopDownSim {
     const startSpeed = rollingStart ? 54 / 3.6 : 0;
     this.player.speed = startSpeed;
     this.player.vLong = startSpeed;
+    this.player.reverse = false;
+    this.player.reverseHold = 0;
     if (rollingStart) {
       const gears = TD_PLAYER_SPECS[this.player.rideId].gearTopKmh;
       const kmh = startSpeed * 3.6;
@@ -327,6 +358,7 @@ export class TopDownSim {
         if (a.wrongSide && !tdHasServiceRoad(s)) continue;
         if (!a.wrongSide && this.oncomingLaneBusy(a, s)) continue;
         a.s = s;
+        a.wreck = undefined;
         a.passWhooshed = false;
         a.nearMissAwarded = !a.wrongSide;
       }
@@ -336,7 +368,8 @@ export class TopDownSim {
   private oncomingLaneBusy(a: TDAgent, s: number): boolean {
     for (let i = 0; i < this.agents.length; i++) {
       const o = this.agents[i];
-      if (o === a || o.direction !== -1 || o.wrongSide || o.lane !== a.lane) continue;
+      if (o === a || o.direction !== -1 || o.wrongSide) continue;
+      if (Math.abs(o.lateral - a.lateral) >= o.halfW + a.halfW + 0.45) continue;
       if (Math.abs(o.s - s) < 30 + o.halfL + a.halfL) return true;
     }
     return false;
@@ -344,31 +377,41 @@ export class TopDownSim {
 
   private respawnForward(a: TDAgent, s: number, fromBehind: boolean): boolean {
     const spec = TD_VEHICLE_SPECS[a.kind];
+    const pers = TD_PERSONALITIES[a.kind];
     const inWork = s > TD_METRO_WORK_START - 140 && s < TD_METRO_WORK_END + 14;
     const onBridge = s > TD_MULA_START - 40 && s < TD_MULA_END + 30;
+    const isNimble = a.kind === 'auto' || a.kind === 'nano' || a.kind === 'swift' || a.kind === 'creta' || a.kind === 'i20';
     const channels = spec.isTwoWheeler
-      ? [CH_SPLIT_01, CH_SPLIT_12, CH_SHOULDER, CH_L0, CH_L1].filter(
-          (c) => !(c === CH_SHOULDER && onBridge) && !(c === CH_SPLIT_12 && inWork)
+      ? [CH_SPLIT_01, CH_SPLIT_12, CH_SHOULDER, CH_L0, CH_L1, CH_L2].filter(
+          (c) => !(c === CH_SHOULDER && onBridge) && !((c === CH_SPLIT_12 || c === CH_L2) && inWork)
         )
-      : [CH_L0, CH_L1, CH_L2].filter((c) => !(c === CH_L2 && inWork));
+      : isNimble
+        ? [CH_L0, CH_L1, CH_L2, CH_SPLIT_01, CH_SPLIT_12, ...(a.kind === 'auto' && !onBridge ? [CH_SHOULDER] : [])].filter(
+            (c) => !((c === CH_L2 || c === CH_SPLIT_12) && inWork)
+          )
+        : [CH_L0, CH_L1, CH_L2].filter((c) => !(c === CH_L2 && inWork));
     // Shuffle so recycled traffic doesn't always pile into the same lane.
     for (let i = channels.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [channels[i], channels[j]] = [channels[j], channels[i]];
     }
-    const minGap = spec.isTwoWheeler ? 12 : Math.max(18, this.trafficGap * (fromBehind ? 0.5 : 0.8));
+    const minGap = spec.isTwoWheeler ? 11 : Math.max(16, this.trafficGap * (fromBehind ? 0.5 : 0.78));
     for (const ch of channels) {
-      const lat = CHANNEL_X[ch];
+      const rawBias = ((Math.random() - 0.5) * 1.4) * pers.laneStraddle;
+      const minLat = (onBridge ? -12.4 : TD_MAIN_LEFT_EDGE) + a.halfW + 0.35;
+      const maxLat = (inWork ? TD_FORWARD_LANES[2] - 2.15 : -TD_MEDIAN_HALF - 0.35) - a.halfW;
+      const lat = clamp(CHANNEL_X[ch] + rawBias, minLat, maxLat);
       let clear = true;
       for (let i = 0; i < this.agents.length && clear; i++) {
         const o = this.agents[i];
         if (o === a || o.direction !== 1) continue;
-        if (Math.abs(o.lateral - lat) < o.halfW + a.halfW + 0.3 && Math.abs(o.s - s) < minGap + o.halfL + a.halfL) {
+        if (Math.abs(o.lateral - lat) < o.halfW + a.halfW + 0.35 && Math.abs(o.s - s) < minGap + o.halfL + a.halfL) {
           clear = false;
         }
       }
       if (!clear) continue;
       a.s = s;
+      a.wreck = undefined;
       a.lane = ch;
       a.targetLane = ch;
       a.pendingLane = ch;
@@ -378,7 +421,7 @@ export class TopDownSim {
       a.signalTimer = 0;
       a.blinker = 0;
       a.braking = false;
-      a.cooldown = 1 + Math.random() * 2;
+      a.cooldown = 0.5 + Math.random() * 1.3;
       a.lean = 0;
       a.headYaw = 0;
       a.nearMissAwarded = false;
@@ -453,10 +496,11 @@ export class TopDownSim {
     this.agents = [];
     const cfg = TD_DIFFICULTIES[difficulty];
 
+    // Authentic Indian NH-48 mix: slow trucks, buses & autos also occupy middle & fast lanes!
     const lanePools: Record<number, TDVehicleKind[]> = {
-      0: ['tata_truck', 'pmpml_bus', 'auto', 'cement_mixer', 'nano', 'auto', 'tata_truck', 'shivneri_bus'],
-      1: ['swift', 'creta', 'nano', 'pmpml_bus', 'shivneri_bus', 'swift', 'creta', 'tata_truck'],
-      2: ['fortuner', 'creta', 'swift', 'i20', 'fortuner', 'creta', 'swift'],
+      0: ['tata_truck', 'pmpml_bus', 'auto', 'cement_mixer', 'nano', 'auto', 'swift', 'tata_truck', 'shivneri_bus'],
+      1: ['swift', 'creta', 'auto', 'tata_truck', 'nano', 'pmpml_bus', 'shivneri_bus', 'swift', 'creta', 'i20'],
+      2: ['fortuner', 'creta', 'swift', 'i20', 'tata_truck', 'auto', 'shivneri_bus', 'fortuner', 'creta', 'swift'],
     };
 
     const jamScale = (s: number) => {
@@ -466,7 +510,7 @@ export class TopDownSim {
       return 1.0;
     };
 
-    // 1. Main highway 4-wheelers, PMPML buses, Shivneri coaches, trucks & autos
+    // 1. Main highway 4-wheelers, PMPML buses, Shivneri coaches, trucks & autos (with organic lane-straddling!)
     const laneLastS = [42, 62, 78];
     const baseGap = difficulty === 'heavy' ? 30 : difficulty === 'moderate' ? 46 : 70;
     this.trafficGap = baseGap;
@@ -476,18 +520,32 @@ export class TopDownSim {
       const kind = pool[(i + Math.floor(Math.random() * pool.length)) % pool.length];
       const gap = Math.max(15, baseGap * jamScale(laneLastS[lane]) * (0.68 + Math.random() * 0.65));
       const s = laneLastS[lane] + gap;
-      if (lane === CH_L2 && s >= TD_METRO_WORK_START - 45 && s <= TD_METRO_WORK_END + 14) {
+      const inWork = s >= TD_METRO_WORK_START - 60 && s <= TD_METRO_WORK_END + 14;
+      if (lane === CH_L2 && inWork) {
         laneLastS[lane] = TD_METRO_WORK_END + 14;
         continue;
       }
       if (s > TD_ROAD_LENGTH - 70) continue;
       laneLastS[lane] = s;
-      this.agents.push(this.spawnAgent(kind, s, lane, TD_FORWARD_LANES[lane], 1));
+      // Autos, Nanos & compact cars frequently spawn straddling white lane lines!
+      const spec = TD_VEHICLE_SPECS[kind];
+      const pers = TD_PERSONALITIES[kind];
+      const onBridge = s > TD_MULA_START - 35 && s < TD_MULA_END + 25;
+      let ch = lane;
+      if (!spec.isHeavy && !inWork && Math.random() < (kind === 'auto' || kind === 'nano' ? 0.45 : 0.25)) {
+        ch = lane === CH_L0 ? CH_SPLIT_01 : lane === CH_L2 ? CH_SPLIT_12 : (Math.random() < 0.5 ? CH_SPLIT_01 : CH_SPLIT_12);
+      }
+      const hw = spec.width * 0.5;
+      const minLat = (onBridge ? -12.4 : TD_MAIN_LEFT_EDGE) + hw + 0.35;
+      const maxLat = (inWork ? TD_FORWARD_LANES[2] - 2.15 : -TD_MEDIAN_HALF - 0.35) - hw;
+      const jitter = (Math.random() - 0.5) * 1.45 * pers.laneStraddle;
+      const spawnLat = clamp(CHANNEL_X[ch] + jitter, minLat, maxLat);
+      this.agents.push(this.spawnAgent(kind, s, ch, spawnLat, 1));
     }
 
-    // 2. Pune Two-Wheeler Swarm (Pulsar, Splendor, Activa)
+    // 2. Pune Two-Wheeler Swarm (Pulsar, Splendor, Activa — mostly splitting white lines & riding shoulder)
     const bikeKinds: TDVehicleKind[] = ['pulsar', 'splendor', 'activa'];
-    const bikeChannels = [CH_SPLIT_01, CH_SPLIT_12, CH_SHOULDER, CH_L0, CH_L1];
+    const bikeChannels = [CH_SPLIT_01, CH_SPLIT_12, CH_SHOULDER, CH_SPLIT_01, CH_SPLIT_12, CH_L0, CH_L1];
     let bikeS = 48;
     for (let i = 0; i < cfg.twoWheelers; i++) {
       bikeS += ((TD_ROAD_LENGTH - 150) / cfg.twoWheelers) * (0.65 + Math.random() * 0.7);
@@ -496,7 +554,8 @@ export class TopDownSim {
       let ch = bikeChannels[i % bikeChannels.length];
       if (ch === CH_SHOULDER && bikeS > TD_MULA_START - 40 && bikeS < TD_MULA_END + 30) ch = CH_SPLIT_01;
       if (ch === CH_SPLIT_12 && bikeS > TD_METRO_WORK_START - 60 && bikeS < TD_METRO_WORK_END + 20) ch = CH_SPLIT_01;
-      this.agents.push(this.spawnAgent(kind, bikeS, ch, CHANNEL_X[ch], 1));
+      const jitter = (Math.random() - 0.5) * 0.85;
+      this.agents.push(this.spawnAgent(kind, bikeS, ch, clamp(CHANNEL_X[ch] + jitter, TD_MAIN_LEFT_EDGE + 0.8, -TD_MEDIAN_HALF - 0.8), 1));
     }
 
     // 3. Left Service-Road Traffic entering through slip-ramps + classic Pune wrong-side Activas!
@@ -512,15 +571,15 @@ export class TopDownSim {
       }
     }
 
-    // Iconic Pune wrong-side Activa riders hugging the outer edge of the Left Service Road!
-    const wrongSideSpots = [390, 1280, 1890, 2520];
-    const wsCount = difficulty === 'heavy' ? 4 : difficulty === 'moderate' ? 2 : 1;
+    // Iconic Pune wrong-side Activa & Splendor riders hugging the outer edge of the Left Service Road!
+    const wrongSideSpots = [340, 1020, 1480, 1890, 2320, 2760];
+    const wsCount = difficulty === 'heavy' ? 6 : difficulty === 'moderate' ? 4 : 2;
     for (let i = 0; i < wsCount; i++) {
       const s = wrongSideSpots[i];
-      this.agents.push(this.spawnAgent('activa', s, CH_SERVICE, TD_SERVICE_OUTER + 1.1, -1, true));
+      this.agents.push(this.spawnAgent(i % 3 === 0 ? 'splendor' : 'activa', s, CH_SERVICE, TD_SERVICE_OUTER + 1.1, -1, true));
     }
 
-    // 4. Oncoming carriageway traffic (Katraj -> Wakad/Mumbai side)
+    // 4. Oncoming carriageway traffic (Katraj -> Wakad/Mumbai side, with organic Indian lane straddling)
     const oppPool: TDVehicleKind[] = ['tata_truck', 'pmpml_bus', 'shivneri_bus', 'cement_mixer', 'swift', 'creta', 'fortuner', 'auto', 'pulsar', 'activa'];
     const oppLast = [90, 150, 210];
     for (let i = 0; i < cfg.oncomingVehicles; i++) {
@@ -529,7 +588,10 @@ export class TopDownSim {
       if (s > TD_ROAD_LENGTH - 50) continue;
       oppLast[lane] = s;
       const kind = oppPool[Math.floor(Math.random() * oppPool.length)];
-      this.agents.push(this.spawnAgent(kind, s, lane, TD_ONCOMING_LANES[lane], -1));
+      const hw = TD_VEHICLE_SPECS[kind].width * 0.5;
+      const oppJitter = (Math.random() - 0.5) * 1.4;
+      const oppLat = clamp(TD_ONCOMING_LANES[lane] + oppJitter, TD_MEDIAN_HALF + hw + 0.4, 14.3 - hw);
+      this.agents.push(this.spawnAgent(kind, s, lane, oppLat, -1));
     }
   }
 
@@ -584,6 +646,7 @@ export class TopDownSim {
     let isDrafting = false;
     let passEvent: { heavy: boolean; pan: number; relSpeed: number } | null = null;
     let tireScrub = 0;
+    let knocks = 0;
 
     p.cameraShake = Math.max(0, p.cameraShake - dt * 2.1);
     if (p.scrapeCooldown > 0) p.scrapeCooldown -= dt;
@@ -609,6 +672,22 @@ export class TopDownSim {
       const handbrake = !!input.handbrake && p.speed > 3;
       p.braking = (input.brake || handbrake) && p.speed > 1;
       p.dipperOn = input.dipper;
+
+      // Reverse gear: hold brake at a standstill to engage, press throttle at a standstill to leave.
+      if (!p.reverse) {
+        if (input.brake && !input.throttle && Math.abs(p.vLong) < 0.4) {
+          p.reverseHold += dt;
+          if (p.reverseHold >= 0.35) {
+            p.reverse = true;
+            p.vLong = Math.min(0, p.vLong);
+          }
+        } else p.reverseHold = 0;
+      } else if (input.throttle && !input.brake && p.vLong > -0.4) {
+        p.reverse = false;
+        p.reverseHold = 0;
+        p.vLong = Math.max(0, p.vLong);
+      }
+      if (p.reverse) p.braking = input.throttle && p.vLong < -0.5;
 
       // Progressive, smooth steering ramp: crisp small lane corrections, fast release return
       const steerRampRate = steerInput !== 0 ? (isBike ? 6.2 : 5.4) : (isBike ? 14.0 : 15.5);
@@ -655,7 +734,19 @@ export class TopDownSim {
         const rollingDrag = (onService ? 0.48 : onShoulder ? 0.55 : 0.26) + (input.throttle ? 0 : 0.55);
 
         let aLong = 0;
-        if (input.brake) {
+        if (p.reverse) {
+          // Reverse: brake pedal drives backwards, throttle pedal brakes. Capped at parking pace.
+          const revMax = (isBike ? 7 : 24) / 3.6;
+          const revAccel = isBike ? 1.4 : 3.4;
+          const drag = Math.sign(p.vLong) * (onService ? 0.48 : onShoulder ? 0.55 : 0.26) + aeroDrag;
+          if (input.brake && !input.throttle) {
+            aLong = -revAccel * surfaceGrip * clamp(1 + p.vLong / revMax, 0, 1) - drag;
+          } else if (input.throttle) {
+            aLong = p.vLong < 0 ? pSpec.brakeDecel * surfaceGrip : 0;
+          } else {
+            aLong = -drag;
+          }
+        } else if (input.brake) {
           // ABS-modulated realistic braking (~0.9-1.25G * surfaceGrip)
           const brakeForce = pSpec.brakeDecel * surfaceGrip * (p.vLong > 2 ? 1 : 0.75);
           aLong = -(brakeForce + aeroDrag + rollingDrag);
@@ -674,7 +765,20 @@ export class TopDownSim {
         const kappa = tdRoadCurvature(p.s);
         const aCentrifugal = -p.vLong * p.vLong * kappa * 0.52;
 
-        if (isBike) {
+        if (p.reverse) {
+          // Low-speed kinematic steering. Steering right swings the tail right, like a real car.
+          p.vLong = clamp(p.vLong + aLong * subDt, -(isBike ? 7 : 24) / 3.6, 0);
+          const maxSteer = isBike ? 0.4 : 0.55;
+          p.steeringAngle = damp(p.steeringAngle, p.steerCmd * maxSteer, 10, subDt);
+          p.yawRate = (p.vLong * Math.tan(p.steeringAngle)) / pSpec.wheelbase;
+          p.vLat = damp(p.vLat, 0, 14, subDt);
+          p.lean = damp(p.lean, 0, 8, subDt);
+          p.leanRate = 0;
+          p.headYaw = damp(p.headYaw, 0, 8, subDt);
+          p.heading = clamp(p.heading + p.yawRate * subDt, -0.48, 0.48);
+          p.absActive = false;
+          lastLatG = 0;
+        } else if (isBike) {
           // === SMOOTH MOTORCYCLE LEAN-ANGLE DYNAMICS (Bajaj Pulsar 220) ===
           const gyroScale = 1 / (1 + Math.pow(p.vLong / 30, 1.4) * 0.65);
           const maxLean = 0.56 * surfaceGrip * (input.brake ? 0.65 : 1.0);
@@ -789,7 +893,7 @@ export class TopDownSim {
         const ds = (p.vLong * cosH - p.vLat * sinH) * subDt;
         const dLat = (p.vLong * sinH + p.vLat * cosH) * subDt;
 
-        p.s += Math.max(0, ds);
+        p.s = Math.max(2, p.s + (p.reverse ? ds : Math.max(0, ds)));
         const desiredLat = p.lateral + dLat;
         const [minLat, maxLat] = this.playerLateralBounds(p.s, p.lateral, p.halfW);
         p.lateral = clamp(desiredLat, minLat, maxLat);
@@ -832,12 +936,16 @@ export class TopDownSim {
 
       p.wallContact = wallTouch;
       p.speed = Math.max(0, p.vLong);
+      if (p.reverse) {
+        p.gear = 1;
+        p.rpmNorm = damp(p.rpmNorm, clamp(0.2 + (-p.vLong / (24 / 3.6)) * 0.55, 0.16, 0.8), 10, dt);
+      }
       p.slipRatio = damp(p.slipRatio, peakSlip, 12, dt);
       p.bodyRoll = damp(p.bodyRoll, clamp(-lastLatG * 0.5 * pSpec.rollFactor, -1, 1), 10, dt);
       p.bodyPitch = damp(p.bodyPitch, clamp(-lastLongAccel / 11, -0.8, 1.0), 9, dt);
 
       // Metro Line 3 barricade closure in Lane 2 (right fast lane)
-      if (p.s + p.halfL > TD_METRO_WORK_START && p.s - p.halfL < TD_METRO_WORK_END) {
+      if (!this.freeCollisions && p.s + p.halfL > TD_METRO_WORK_START && p.s - p.halfL < TD_METRO_WORK_END) {
         const taper = clamp((p.s + p.halfL - TD_METRO_WORK_START) / 26, 0, 1);
         const barEdge = -TD_MEDIAN_HALF - 0.35 + taper * (TD_FORWARD_LANES[2] - 1.75 + TD_MEDIAN_HALF + 0.35);
         if (p.lateral + p.halfW > barEdge) {
@@ -857,7 +965,7 @@ export class TopDownSim {
       }
 
       p.topSpeedKmh = Math.max(p.topSpeedKmh, p.speed * 3.6);
-      p.wheelPhase += (p.speed * dt) / 0.34;
+      p.wheelPhase += (p.vLong * dt) / 0.34;
 
       tireScrub = p.speed > 8 ? p.slipRatio : 0;
       if (tireScrub > 0.32 && Math.hypot(p.s - prevS, p.lateral - prevLat) > 0.08) {
@@ -926,10 +1034,12 @@ export class TopDownSim {
 
       if (!sharedTraffic) {
         const pers = TD_PERSONALITIES[a.kind];
-        if (a.direction === 1) {
+        if (a.wreck) {
+          this.stepWreck(a, dt);
+        } else if (a.direction === 1) {
           const approachingWork = a.s + a.halfL > TD_METRO_WORK_START - 140 && a.s - a.halfL < TD_METRO_WORK_END;
           const onBridge = a.s + a.halfL > TD_MULA_START - 45 && a.s - a.halfL < TD_MULA_END + 25;
-          const needsWorkEscape = approachingWork && (a.lane === CH_L2 || a.targetLane === CH_L2 || (spec.isTwoWheeler && a.lane === CH_SPLIT_12));
+          const needsWorkEscape = approachingWork && (a.lane === CH_L2 || a.targetLane === CH_L2 || a.lane === CH_SPLIT_12 || a.targetLane === CH_SPLIT_12);
           const needsBridgeSvcEscape = a.lane === CH_SERVICE && a.s > TD_MULA_START - 115 && a.s < TD_MULA_START - 14;
           const hurdleEscape = needsWorkEscape || needsBridgeSvcEscape;
 
@@ -1022,19 +1132,25 @@ export class TopDownSim {
           const curbCapMs = nearBusStop && a.lane <= CH_L0 ? (a.kind === 'pmpml_bus' ? 6.2 : 8.0) : Infinity;
           this.advanceAgent(a, dt, stopS - a.halfL, active, curbCapMs);
 
-          // Real Bicycle-Model Steering + authentic Pune off-center lane-line straddling & subtle wander
+          // Real Bicycle-Model Steering + authentic Indian off-center lane-line straddling & organic highway drift
           const prevALat = a.lateral;
-          const straddleSign = ((a.id * 13) % 3) - 1; // -1, 0, or +1 per vehicle
+          const straddleBias = (((a.id * 37) % 200) / 100) - 1; // Continuous [-1, +1] informal lane bias
+          const onHighway = a.lane !== CH_SERVICE && a.targetLane !== CH_SERVICE;
           const straddle =
-            a.lane === a.targetLane && a.lane <= CH_L2 && !approachingWork
-              ? straddleSign * pers.laneStraddle
+            onHighway && a.lane === a.targetLane && !approachingWork
+              ? straddleBias * pers.laneStraddle
               : 0;
           const wander =
-            a.lane === a.targetLane && pers.laneWander > 0 && !approachingWork
-              ? Math.sin(a.s * 0.045 + a.id * 1.9) * pers.laneWander
+            onHighway && a.lane === a.targetLane && pers.laneWander > 0 && !approachingWork
+              ? (Math.sin(a.s * 0.032 + a.id * 1.9) * 0.72 + Math.cos(a.s * 0.068 + a.id * 3.1) * 0.28) * pers.laneWander
               : 0;
-          const safeOffset = clamp(straddle + wander, -0.58, 0.58);
-          this.steerAgent(a, CHANNEL_X[a.targetLane] + safeOffset, dt, active);
+          let targetLat = CHANNEL_X[a.targetLane] + clamp(straddle + wander, -1.25, 1.25);
+          if (onHighway) {
+            const minLat = (onBridge ? -12.4 : TD_MAIN_LEFT_EDGE) + a.halfW + 0.28;
+            const maxLat = (approachingWork ? TD_FORWARD_LANES[2] - 2.1 : -TD_MEDIAN_HALF - 0.28) - a.halfW;
+            targetLat = clamp(targetLat, minLat, maxLat);
+          }
+          this.steerAgent(a, targetLat, dt, active);
           const aLatVel = (a.lateral - prevALat) / Math.max(dt, 0.001);
 
           // Authentic Pune indicator discipline: many autos/bikes/SUVs forget to blink when cutting lanes!
@@ -1090,7 +1206,17 @@ export class TopDownSim {
           const adS = Math.abs(dS);
           const adLat = Math.abs(dLat);
 
-          if (adS < hitL && adLat < hitW) {
+          if (adS < hitL && adLat < hitW && this.freeCollisions && !sharedTraffic) {
+            const hit = this.collidePlayer(a);
+            if (hit.knocked) knocks++;
+            if (hit.dv > 0.6 && p.scrapeCooldown <= 0) {
+              impact = hit.dv > 3.5 || impact === 'crash' ? 'crash' : 'scrape';
+              damagePct = Math.max(damagePct, Math.round(clamp(2 + hit.dv * 2.3, 3, 40)));
+              p.scrapeCooldown = 0.45;
+              p.boostTimer = 0;
+              p.draftCharge = 0;
+            }
+          } else if (adS < hitL && adLat < hitW) {
             if (p.scrapeCooldown > 0) {
               // Grace period after a hit: no damage, but stay solid. Push apart sideways
               // and don't let the player drive through the vehicle ahead.
@@ -1149,7 +1275,261 @@ export class TopDownSim {
       }
     }
 
-    return { impact, damagePct, nearMiss, isDrafting, passEvent, tireScrub };
+    return { impact, damagePct, nearMiss, isDrafting, passEvent, tireScrub, knocks };
+  }
+
+  // ---- Free collisions -------------------------------------------------------
+
+  /** Road-frame velocity (along s, lateral) of a traffic vehicle. */
+  private agentVel(a: TDAgent): [number, number] {
+    if (a.wreck) return [a.wreck.vs, a.wreck.vlat];
+    return [a.direction * a.speed * Math.cos(a.heading), a.direction * a.speed * Math.sin(a.heading)];
+  }
+
+  /** Below these speed changes a driver keeps control and is only shoved. */
+  private knockThreshold(a: TDAgent, dv: number): boolean {
+    const spec = TD_VEHICLE_SPECS[a.kind];
+    if (a.wreck) return true;
+    if (spec.isTwoWheeler) return dv > 1.2;
+    if (spec.isHeavy) return dv > 3;
+    return dv > 2.4;
+  }
+
+  /** Put a vehicle out of control with the given road-frame velocity. Returns true on a fresh knock. */
+  private knock(a: TDAgent, vs: number, vlat: number, yawKick: number, dv: number, dvLat: number): boolean {
+    const fresh = !a.wreck;
+    const w = a.wreck ??= { vs: 0, vlat: 0, yawRate: 0, y: 0, vy: 0, roll: 0, rollRate: 0, rest: 0 };
+    const spec = TD_VEHICLE_SPECS[a.kind];
+    w.vs = vs;
+    w.vlat = vlat;
+    w.rest = 0;
+    w.yawRate = clamp(w.yawRate + yawKick + (Math.random() - 0.5) * dv * 0.08, -7, 7);
+    // Vehicles trip over towards the side they are pushed.
+    const side = Math.sign(vlat) || (Math.random() < 0.5 ? -1 : 1);
+    if (spec.isTwoWheeler) {
+      w.rollRate += side * (2.6 + dv * 0.25);
+      w.vy = Math.max(w.vy, Math.min(3.2, dv * 0.18));
+    } else if (!spec.isHeavy) {
+      // Cars trip and roll from a sideways shove; a rear-end hit only spins them.
+      // Tall, narrow autos go over far more easily than a sedan.
+      const tipDv = a.kind === 'auto' ? 3.5 : a.kind === 'nano' ? 6 : a.kind === 'fortuner' || a.kind === 'creta' ? 7.5 : 9;
+      if (dvLat > tipDv) {
+        w.vy = Math.max(w.vy, Math.min(5.5, 1.2 + (dvLat - tipDv) * 0.35));
+        w.rollRate += side * (dvLat - tipDv * 0.6) * 0.75;
+      } else if (dv > 14) {
+        w.vy = Math.max(w.vy, Math.min(2, (dv - 14) * 0.15));
+      }
+    }
+    a.blinker = 0;
+    a.braking = true;
+    a.steeringAngle = 0;
+    a.lean = 0;
+    a.speed = Math.max(0, vs * a.direction);
+    return fresh;
+  }
+
+  /**
+   * Player against a traffic vehicle: split the overlap by inverse mass, then
+   * exchange an impulse (restitution 0.2) along the shallower overlap axis.
+   * Returns the player's speed change in m/s.
+   */
+  private collidePlayer(a: TDAgent): { dv: number; knocked: boolean } {
+    const p = this.player;
+    const pm = TD_PLAYER_SPECS[p.rideId].massKg;
+    const am = TD_VEHICLE_MASS[a.kind];
+    const ch = Math.cos(p.heading);
+    const sh = Math.sin(p.heading);
+    const pvs = p.vLong * ch - p.vLat * sh;
+    const pvl = p.vLong * sh + p.vLat * ch;
+    const [avs, avl] = this.agentVel(a);
+    const dS = a.s - p.s;
+    const dLat = a.lateral - p.lateral;
+    const penS = p.halfL + a.halfL - Math.abs(dS);
+    const penW = p.halfW + a.halfW - Math.abs(dLat);
+    const alongS = penS < penW;
+    const nS = alongS ? Math.sign(dS) || 1 : 0;
+    const nL = alongS ? 0 : Math.sign(dLat) || 1;
+    const ip = 1 / pm;
+    const ia = 1 / am;
+    const push = (alongS ? penS : penW) + 0.02;
+    const share = ip / (ip + ia);
+    const [minL, maxL] = this.playerLateralBounds(p.s, p.lateral, p.halfW);
+    p.s -= nS * push * share;
+    p.lateral = clamp(p.lateral - nL * push * share, minL, maxL);
+    a.s += nS * push * (1 - share);
+    a.lateral += nL * push * (1 - share);
+
+    const closing = (pvs - avs) * nS + (pvl - avl) * nL;
+    if (closing <= 0) return { dv: 0, knocked: false };
+    const j = 1.2 * closing / (ip + ia);
+    const dvP = j * ip;
+    const dvA = j * ia;
+    const nvs = pvs - dvP * nS;
+    const nvl = pvl - dvP * nL;
+    p.vLong = p.reverse ? Math.min(0, nvs * ch + nvl * sh) : Math.max(0, nvs * ch + nvl * sh);
+    p.vLat = clamp(-nvs * sh + nvl * ch, -8, 8);
+    p.speed = Math.max(0, p.vLong);
+
+    // Off-centre hits spin the struck vehicle: torque = r x F at the contact point.
+    const fs = j * nS;
+    const fl = j * nL;
+    const rS = clamp(-dS / 2, -a.halfL, a.halfL);
+    const rL = clamp(-dLat / 2, -a.halfW, a.halfW);
+    const inertiaA = am * (4 * a.halfL * a.halfL + 4 * a.halfW * a.halfW) / 12;
+    const yawA = (rS * fl - rL * fs) / inertiaA;
+    const rpS = clamp(dS / 2, -p.halfL, p.halfL);
+    const rpL = clamp(dLat / 2, -p.halfW, p.halfW);
+    const inertiaP = pm * (4 * p.halfL * p.halfL + 4 * p.halfW * p.halfW) / 12;
+    const yawP = (rpS * -fl - rpL * -fs) / inertiaP;
+    p.heading = clamp(p.heading + clamp(yawP, -3, 3) * 0.12, -0.45, 0.45);
+    p.cameraShake = Math.max(p.cameraShake, Math.min(0.95, 0.12 + dvP * 0.06));
+    if (dvP > 0.5 || dvA > 1.5) {
+      this.emitSparks(p.s + rpS, p.lateral + rpL, nL ? -nL : dLat > 0 ? -1 : 1,
+        Math.round(clamp(4 + dvP * 1.5, 4, 14)));
+    }
+
+    if (this.knockThreshold(a, dvA)) {
+      return { dv: dvP, knocked: this.knock(a, avs + dvA * nS, avl + dvA * nL, yawA, dvA, Math.abs(dvA * nL)) };
+    }
+    // A firm shove: the driver keeps control but is pushed along.
+    if (nS) a.speed = Math.max(0, a.speed + dvA * nS * a.direction);
+    a.braking = true;
+    return { dv: dvP, knocked: false };
+  }
+
+  /** A knocked vehicle `a` sliding into another vehicle `o`: same impulse model, so pileups chain. */
+  private collideAgents(a: TDAgent, o: TDAgent): void {
+    const dS = o.s - a.s;
+    const dLat = o.lateral - a.lateral;
+    const penS = a.halfL + o.halfL - Math.abs(dS);
+    const penW = a.halfW + o.halfW - Math.abs(dLat);
+    if (penS <= 0 || penW <= 0) return;
+    const alongS = penS < penW;
+    const nS = alongS ? Math.sign(dS) || 1 : 0;
+    const nL = alongS ? 0 : Math.sign(dLat) || 1;
+    const ma = TD_VEHICLE_MASS[a.kind];
+    const mo = TD_VEHICLE_MASS[o.kind];
+    const ia = 1 / ma;
+    const io = 1 / mo;
+    const push = (alongS ? penS : penW) + 0.02;
+    const share = ia / (ia + io);
+    a.s -= nS * push * share;
+    a.lateral -= nL * push * share;
+    o.s += nS * push * (1 - share);
+    o.lateral += nL * push * (1 - share);
+
+    const [avs, avl] = this.agentVel(a);
+    const [ovs, ovl] = this.agentVel(o);
+    const closing = (avs - ovs) * nS + (avl - ovl) * nL;
+    if (closing <= 0.3) return;
+    const j = 1.2 * closing / (ia + io);
+    const w = a.wreck!;
+    w.vs -= j * ia * nS;
+    w.vlat -= j * ia * nL;
+    const fs = j * nS;
+    const fl = j * nL;
+    const inertiaO = mo * (4 * o.halfL * o.halfL + 4 * o.halfW * o.halfW) / 12;
+    const yawO = (clamp(-dS / 2, -o.halfL, o.halfL) * fl - clamp(-dLat / 2, -o.halfW, o.halfW) * fs) / inertiaO;
+    const inertiaA = ma * (4 * a.halfL * a.halfL + 4 * a.halfW * a.halfW) / 12;
+    w.yawRate = clamp(w.yawRate +
+      (clamp(dS / 2, -a.halfL, a.halfL) * -fl - clamp(dLat / 2, -a.halfW, a.halfW) * -fs) / inertiaA, -7, 7);
+    const dvO = j * io;
+    if (this.knockThreshold(o, dvO)) this.knock(o, ovs + dvO * nS, ovl + dvO * nL, yawO, dvO, Math.abs(dvO * nL));
+    else if (nS) {
+      o.speed = Math.max(0, o.speed + dvO * nS * o.direction);
+      o.braking = true;
+    }
+  }
+
+  /** Integrate a knocked vehicle: slide, spin, hop, tip over, hit walls and traffic, then recover. */
+  private stepWreck(a: TDAgent, dt: number): void {
+    const w = a.wreck!;
+    const spec = TD_VEHICLE_SPECS[a.kind];
+    if (w.y > 0 || w.vy > 0) {
+      w.vy -= 9.81 * dt;
+      w.y += w.vy * dt;
+      if (w.y <= 0) {
+        w.y = 0;
+        w.vy = w.vy < -2.5 ? -w.vy * 0.28 : 0;
+        w.yawRate *= 0.75;
+        w.rollRate *= 0.55;
+      }
+    }
+    const grounded = w.y <= 0;
+    const quarter = Math.PI / 2;
+    const righting = w.rest >= 4.5;
+    if (grounded && !righting) {
+      // Tyres skid at about 0.55 g; a vehicle on its side or roof scrapes harder.
+      const onSide = Math.abs(Math.sin(w.roll)) > 0.5 || Math.cos(w.roll) < 0;
+      const v = Math.hypot(w.vs, w.vlat);
+      if (v > 0) {
+        const k = Math.max(0, v - (onSide ? 7 : 5.5) * dt) / v;
+        w.vs *= k;
+        w.vlat *= k;
+      }
+      w.yawRate *= Math.exp(-(onSide ? 3 : 1.8) * dt);
+      // Settle onto the nearest stable face: wheels, side or roof. Bikes lie on a side.
+      const target = spec.isTwoWheeler
+        ? Math.abs(w.roll) < 0.35 && Math.abs(w.rollRate) < 1 ? 0 : (Math.sign(w.roll) || 1) * quarter * 0.94
+        : Math.round(w.roll / quarter) * quarter;
+      if (Math.abs(w.rollRate) < 2.2) {
+        w.rollRate *= Math.exp(-6 * dt);
+        w.roll = damp(w.roll, target, 5, dt);
+      } else {
+        w.rollRate *= Math.exp(-1.5 * dt);
+      }
+    }
+    a.s += w.vs * dt;
+    a.lateral += w.vlat * dt;
+    a.heading += w.yawRate * dt;
+    w.roll += w.rollRate * dt;
+
+    // Guardrails, median and the service-road divider.
+    const effW = Math.abs(Math.sin(a.heading)) * a.halfL + Math.abs(Math.cos(a.heading)) * a.halfW;
+    let [minL, maxL] = this.playerLateralBounds(a.s, a.lateral, effW);
+    if (minL > maxL) minL = maxL = (minL + maxL) / 2;
+    if (a.lateral < minL || a.lateral > maxL) {
+      const into = a.lateral < minL ? -1 : 1;
+      a.lateral = clamp(a.lateral, minL, maxL);
+      if (Math.sign(w.vlat) === into) {
+        w.vlat *= -0.25;
+        w.vs *= 0.85;
+        w.yawRate += into * 0.6 * (Math.sign(w.vs) || 1);
+        if (Math.abs(w.vs) > 6) this.emitSparks(a.s, a.lateral + into * effW, -into, 6);
+      }
+    }
+
+    for (let i = 0; i < this.agents.length; i++) {
+      const o = this.agents[i];
+      if (o === a || (o.direction !== 1 && !o.wrongSide)) continue;
+      if (Math.abs(o.s - a.s) < o.halfL + a.halfL && Math.abs(o.lateral - a.lateral) < o.halfW + a.halfW) {
+        this.collideAgents(a, o);
+      }
+    }
+
+    a.speed = Math.max(0, w.vs * a.direction);
+    a.braking = true;
+    a.wheelPhase += (Math.abs(w.vs) * dt) / 0.34;
+
+    const still = grounded && Math.hypot(w.vs, w.vlat) < 0.25 && Math.abs(w.yawRate) < 0.15;
+    w.rest = still ? w.rest + dt : 0;
+    if (w.rest < 4.5) return;
+    // Back on the wheels, pointed down the road, then rejoin traffic.
+    w.vs = w.vlat = w.yawRate = w.rollRate = 0;
+    a.heading = damp(Math.atan2(Math.sin(a.heading), Math.cos(a.heading)), 0, 2.2, dt);
+    w.roll = damp(Math.atan2(Math.sin(w.roll), Math.cos(w.roll)), 0, 2.2, dt);
+    if (Math.abs(a.heading) > 0.03 || Math.abs(w.roll) > 0.03) return;
+    a.wreck = undefined;
+    a.heading = 0;
+    a.speed = 0;
+    a.cooldown = 1.5;
+    if (a.direction !== 1) return;
+    const channels = a.lateral < TD_DIVIDER_X ? [CH_SERVICE]
+      : spec.isTwoWheeler ? [CH_L0, CH_L1, CH_L2, CH_SHOULDER, CH_SPLIT_01, CH_SPLIT_12]
+      : [CH_L0, CH_L1, CH_L2];
+    let best = channels[0];
+    for (const c of channels) if (Math.abs(CHANNEL_X[c] - a.lateral) < Math.abs(CHANNEL_X[best] - a.lateral)) best = c;
+    a.lane = a.targetLane = a.pendingLane = best;
   }
 
   private advanceAgent(a: TDAgent, dt: number, stopS: number, includePlayer: boolean, curbCapMs = Infinity): void {
@@ -1276,8 +1656,9 @@ export class TopDownSim {
   private isChannelClear(a: TDAgent, ch: number, tightZipper: boolean): boolean {
     const target = CHANNEL_X[ch];
     const isBike = TD_VEHICLE_SPECS[a.kind].isTwoWheeler;
-    const extra = tightZipper ? (isBike ? 0.65 : 1.35) : isBike ? 1.2 : 3.2;
-    const lookT = tightZipper ? 0.55 : 1.4;
+    const isAgile = isBike || a.kind === 'auto' || a.kind === 'i20' || a.kind === 'fortuner';
+    const extra = tightZipper ? (isBike ? 0.55 : 1.05) : isBike ? 0.75 : isAgile ? 1.45 : 2.1;
+    const lookT = tightZipper ? 0.45 : isAgile ? 0.72 : 0.95;
     const blocks = (s: number, lat: number, tLat: number, hw: number, hl: number, spd: number) => {
       const w = a.halfW + hw + 0.24;
       const left = Math.min(a.lateral, target) - w;
@@ -1324,67 +1705,73 @@ export class TopDownSim {
     return { clearDist, blockerSpeed, adjacentCars };
   }
 
-  /** Personality-driven Pune NH-48 lane selection (undertaking, fast-lane hogging, elephant races, shoulder darts) */
+  /** Authentic Indian NH-48 free-form lane selection: lane-line straddling, undertaking left, shoulder darts & spontaneous weaving */
   private pickCarLane(a: TDAgent, onBridge: boolean, approachingWork: boolean): number | undefined {
     const pers = TD_PERSONALITIES[a.kind];
-    if (a.lane === CH_SHOULDER) {
-      return this.isChannelClear(a, CH_L0, false) ? CH_L0 : undefined;
+    if (a.lane === CH_SHOULDER && onBridge) {
+      return this.isChannelClear(a, CH_L0, true) ? CH_L0 : undefined;
     }
 
     const cur = this.scanAhead(a, a.lateral);
-    const blocked = a.braking || (cur.clearDist < 42 && cur.blockerSpeed < a.baseSpeed - pers.overtakeTriggerMs);
+    const blocked = a.braking || (cur.clearDist < 48 && cur.blockerSpeed < a.baseSpeed - pers.overtakeTriggerMs);
 
-    // Unblocked fast SUVs/hatches (Fortuner, i20, Shivneri) naturally gravitate toward their preferred fast lane
+    // Build realistic Indian candidate slots (autos & compact cars actively straddle white lines!)
+    const isCompact = a.kind === 'auto' || a.kind === 'nano' || a.kind === 'swift' || a.kind === 'creta' || a.kind === 'i20';
+    let cands: number[];
+    if (a.kind === 'auto') {
+      cands = [CH_SHOULDER, CH_L0, CH_SPLIT_01, CH_L1, CH_SPLIT_12, CH_L2];
+    } else if (isCompact) {
+      cands = a.kind === 'i20' || a.kind === 'swift'
+        ? [CH_SHOULDER, CH_L0, CH_SPLIT_01, CH_L1, CH_SPLIT_12, CH_L2]
+        : [CH_L0, CH_SPLIT_01, CH_L1, CH_SPLIT_12, CH_L2];
+    } else if (a.kind === 'fortuner' || a.kind === 'shivneri_bus') {
+      cands = [CH_L2, CH_SPLIT_12, CH_L1, CH_L0];
+    } else if (a.kind === 'tata_truck' || a.kind === 'pmpml_bus') {
+      // Trucks & PMPML buses happily drift into middle & fast lanes too
+      cands = [CH_L0, CH_L1, CH_L2];
+    } else {
+      // Concrete mixer sticks to L0/L1
+      cands = [CH_L0, CH_L1];
+    }
+
+    // Even when NOT blocked, Indian drivers spontaneously drift across lines to hunt faster gaps or weave!
     if (!blocked) {
-      if (a.kind === 'fortuner' || a.kind === 'i20' || a.kind === 'shivneri_bus') {
-        const pref = pers.preferredLanes[0];
-        if (a.lane < pref && !(approachingWork && pref === CH_L2)) {
-          const step = a.lane + 1;
-          if (this.isChannelClear(a, step, false) && this.scanAhead(a, CHANNEL_X[step]).clearDist > 38) {
-            return step;
+      const driftRoll = ((a.id * 53 + Math.floor(a.s * 0.08)) % 100) / 100;
+      const restless = a.kind === 'auto' || a.kind === 'i20' || a.kind === 'fortuner' || a.kind === 'creta' || a.kind === 'swift';
+      if (restless && driftRoll < 0.34) {
+        const nearby = cands.filter(
+          (c) => c !== a.lane && Math.abs(CHANNEL_X[c] - a.lateral) <= 4.1
+            && !(approachingWork && (c === CH_L2 || c === CH_SPLIT_12))
+            && !(c === CH_SHOULDER && onBridge)
+        );
+        for (const c of nearby) {
+          if (this.isChannelClear(a, c, false) && this.scanAhead(a, CHANNEL_X[c]).clearDist > cur.clearDist + 3) {
+            return c;
           }
         }
       }
-      // Heavy trucks/mixers slowly drift back to Lane 0 after finishing an "elephant race" overtake
-      if ((a.kind === 'tata_truck' || a.kind === 'cement_mixer') && a.lane > CH_L0) {
-        if (this.isChannelClear(a, a.lane - 1, false) && this.scanAhead(a, CHANNEL_X[a.lane - 1]).clearDist > 34) {
-          return a.lane - 1;
+      // Fast SUVs/coaches naturally push toward right fast lanes if open
+      if ((a.kind === 'fortuner' || a.kind === 'i20' || a.kind === 'shivneri_bus') && a.lane < CH_L2 && !approachingWork) {
+        const step = a.lane === CH_L0 ? CH_SPLIT_01 : a.lane === CH_SPLIT_01 ? CH_L1 : a.lane === CH_L1 ? CH_L2 : CH_L2;
+        if (step !== a.lane && this.isChannelClear(a, step, false) && this.scanAhead(a, CHANNEL_X[step]).clearDist > 34) {
+          return step;
         }
       }
       return undefined;
     }
 
-    // Blocked: pick candidate lanes (including classic Pune undertaking on the left & shoulder darts!)
-    const cands: number[] = [];
-    if (a.kind === 'auto') {
-      if (a.lane === CH_L0 && !onBridge) cands.push(CH_SHOULDER, CH_L1);
-      else if (a.lane === CH_L1) cands.push(CH_L0, CH_L2);
-      else cands.push(CH_L1);
-    } else if (a.kind === 'tata_truck' || a.kind === 'pmpml_bus') {
-      if (a.lane === CH_L0) cands.push(CH_L1);
-      else if (a.lane === CH_L1) cands.push(CH_L0);
-    } else if (a.kind === 'cement_mixer') {
-      return undefined;
-    } else if (a.kind === 'fortuner' || a.kind === 'i20' || a.kind === 'creta' || a.kind === 'shivneri_bus') {
-      // Aggressive vehicles overtake right OR undertake left into whichever lane is faster!
-      if (a.lane < CH_L2) cands.push(a.lane + 1);
-      if (a.lane > CH_L0) cands.push(a.lane - 1);
-      if (a.kind === 'i20' && a.lane === CH_L0 && !onBridge) cands.push(CH_SHOULDER);
-    } else {
-      if (a.lane > CH_L0 && a.kind === 'nano') cands.push(a.lane - 1);
-      if (a.lane < CH_L2) cands.push(a.lane + 1);
-      if (a.lane > CH_L0 && a.kind !== 'nano') cands.push(a.lane - 1);
-    }
-
+    // Blocked: pick ANY nearby lateral slot (including undertaking on the left, shoulder, or straddling a white line!)
     let best: number | undefined;
-    let bestGain = 5;
+    let bestGain = 2.0;
     for (const c of cands) {
-      if (c < 0 || c === CH_SERVICE) continue;
-      if (approachingWork && c === CH_L2) continue;
+      if (c === a.lane || c < 0 || c === CH_SERVICE) continue;
+      if (approachingWork && (c === CH_L2 || c === CH_SPLIT_12)) continue;
       if (c === CH_SHOULDER && onBridge) continue;
+      if (Math.abs(CHANNEL_X[c] - a.lateral) > (a.kind === 'auto' || a.kind === 'i20' ? 4.8 : 4.2)) continue;
       if (!this.isChannelClear(a, c, false)) continue;
       const scan = this.scanAhead(a, CHANNEL_X[c]);
-      const gain = (scan.clearDist - cur.clearDist) + (scan.blockerSpeed - cur.blockerSpeed) * 3.5;
+      const splitBonus = (c === CH_SPLIT_01 || c === CH_SPLIT_12) && isCompact ? 3.5 : 0;
+      const gain = (scan.clearDist - cur.clearDist) + (scan.blockerSpeed - cur.blockerSpeed) * 3.8 + splitBonus - Math.abs(CHANNEL_X[c] - a.lateral) * 0.9;
       if (gain > bestGain) {
         bestGain = gain;
         best = c;
@@ -1395,39 +1782,44 @@ export class TopDownSim {
 
   private pickBikeOvertake(a: TDAgent, onBridge: boolean, approachingWork: boolean): number | undefined {
     const pers = TD_PERSONALITIES[a.kind];
-    const splitAgg = pers.splitAggression ?? 0.65;
+    const splitAgg = pers.splitAggression ?? 0.8;
     const cur = this.scanAhead(a, a.lateral);
-    const blocked = cur.clearDist < 40 && cur.blockerSpeed < a.baseSpeed - pers.overtakeTriggerMs;
-    const onSplit = a.lane === CH_SPLIT_01 || a.lane === CH_SPLIT_12;
+    const blocked = cur.clearDist < 48 && cur.blockerSpeed < a.baseSpeed - pers.overtakeTriggerMs;
 
-    if (!blocked && !onSplit && a.lane !== CH_SHOULDER) return undefined;
-    if (!blocked && (onSplit || a.lane === CH_SHOULDER) && cur.adjacentCars === 0) {
-      const settle = a.lane === CH_SPLIT_12 ? [CH_L2, CH_L1] : a.lane === CH_SPLIT_01 ? [CH_L1, CH_L0] : [CH_L0];
-      for (const ch of settle) {
-        if (approachingWork && ch === CH_L2) continue;
-        if (this.isChannelClear(a, ch, false) && this.scanAhead(a, CHANNEL_X[ch]).clearDist > 36) return ch;
+    const cands = a.kind === 'activa'
+      ? [CH_SHOULDER, CH_L0, CH_SPLIT_01, CH_L1, CH_SPLIT_12]
+      : [CH_SHOULDER, CH_L0, CH_SPLIT_01, CH_L1, CH_SPLIT_12, CH_L2];
+
+    // Indian bikes & scooters NEVER dutifully return to lane centers — they happily cruise on split lines
+    // and weave spontaneously between open pockets!
+    if (!blocked) {
+      const whim = ((a.id * 41 + Math.floor(a.s * 0.11)) % 100) / 100;
+      if (whim < 0.35) {
+        const splits = [CH_SPLIT_01, CH_SPLIT_12, CH_SHOULDER].filter(
+          (c) => c !== a.lane
+            && !(c === CH_SHOULDER && onBridge)
+            && !(approachingWork && c === CH_SPLIT_12)
+            && Math.abs(CHANNEL_X[c] - a.lateral) <= 4.4
+        );
+        for (const ch of splits) {
+          if (this.isChannelClear(a, ch, false) && this.scanAhead(a, CHANNEL_X[ch]).clearDist > 26) return ch;
+        }
       }
       return undefined;
     }
-    if (!blocked) return undefined;
 
-    const cands = a.kind === 'activa'
-      ? [CH_SHOULDER, CH_L0, CH_SPLIT_01, CH_L1]
-      : a.kind === 'splendor'
-        ? [CH_SHOULDER, CH_L0, CH_SPLIT_01, CH_L1, CH_SPLIT_12]
-        : [CH_SHOULDER, CH_L0, CH_SPLIT_01, CH_L1, CH_SPLIT_12, CH_L2];
     let best: number | undefined;
-    let bestScore = 6;
+    let bestScore = 2.0;
     for (const ch of cands) {
       if (ch === a.lane) continue;
       if (ch === CH_SHOULDER && onBridge) continue;
       if (approachingWork && (ch === CH_L2 || ch === CH_SPLIT_12)) continue;
-      if (Math.abs(CHANNEL_X[ch] - a.lateral) > 4.4) continue;
+      if (Math.abs(CHANNEL_X[ch] - a.lateral) > 5.2) continue;
       if (!this.isChannelClear(a, ch, false)) continue;
       const c = this.scanAhead(a, CHANNEL_X[ch]);
-      if (c.clearDist < cur.clearDist + 5 && c.blockerSpeed <= cur.blockerSpeed + 1.2) continue;
-      const gapBonus = (ch === CH_SPLIT_01 || ch === CH_SPLIT_12) && c.adjacentCars > 0 ? 14 * splitAgg : 0;
-      const score = (c.clearDist - cur.clearDist) + (Math.min(a.baseSpeed, c.blockerSpeed) - cur.blockerSpeed) * 4 + gapBonus - Math.abs(CHANNEL_X[ch] - a.lateral) * 2.1;
+      if (c.clearDist < cur.clearDist + 2 && c.blockerSpeed <= cur.blockerSpeed + 0.8) continue;
+      const gapBonus = (ch === CH_SPLIT_01 || ch === CH_SPLIT_12) ? (6 + (c.adjacentCars > 0 ? 14 : 0)) * splitAgg : 0;
+      const score = (c.clearDist - cur.clearDist) + (Math.min(a.baseSpeed, c.blockerSpeed) - cur.blockerSpeed) * 4.2 + gapBonus - Math.abs(CHANNEL_X[ch] - a.lateral) * 1.4;
       if (score > bestScore) {
         bestScore = score;
         best = ch;

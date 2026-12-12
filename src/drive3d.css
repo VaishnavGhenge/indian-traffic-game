@@ -1,0 +1,252 @@
+#pause-panel {
+  z-index: 50;
+  background: #04101ac9;
+  backdrop-filter: blur(8px);
+}
+.pause-card {
+  margin: auto;
+  width: min(340px, 100%);
+  display: grid;
+  gap: 12px;
+  padding: 24px;
+  background: #0b191e;
+  border: 1px solid #ffffff32;
+  border-radius: 18px;
+}
+.pause-card .route-shield { justify-self: start; }
+.pause-card h1 { font: italic 900 2.6rem var(--display); text-transform: uppercase; margin: 0; }
+#pause-drive {
+  position: fixed;
+  right: var(--touch-right-inset, 24px);
+  top: calc(var(--touch-top-inset, 22px) + 84px);
+  width: 44px;
+  height: 44px;
+  background: #061118da;
+  color: white;
+  border: 1px solid #ffffff52;
+  border-radius: 12px;
+  pointer-events: auto;
+  font: bold 20px system-ui;
+}
+.drive-goal {
+  text-align: center;
+  color: #ffdc80;
+  font: 600 .86rem/1.35 var(--body);
+  margin: 0 0 10px;
+}
+#start-screen .board-distance { display: none; }
+#start-screen .route-board { max-width: 448px; }
+#start-screen .board-body {
+  background: linear-gradient(140deg, #11252af7, #050e14f5);
+  border-radius: 14px;
+}
+#start-screen .seg-btn.active { background: #ffcf42; color: #141512; }
+#start-screen .seg-btn.active small { color: #4c4015; }
+#start-screen .car-specs-card { background: #0003; }
+#touch-controls {
+  --pad: clamp(142px, 44vw, 212px);
+  --key: clamp(64px, 10vh, 86px);
+  background: linear-gradient(transparent, #02101b5c);
+}
+.drive-bank { width: var(--pad); display: grid; gap: 7px; }
+.drive-row, #touch-steer-fallback { display: flex; gap: 6px; }
+#touch-controls button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0;
+  height: 44px;
+  border-radius: 13px;
+  background-color: #0a1925db;
+  box-shadow: inset 0 2px #ffffff19, 0 3px 6px #0003;
+  letter-spacing: 0;
+}
+#touch-controls #touch-auto { flex-grow: 1.45; }
+#touch-controls #touch-tilt-btn { font-size: 0.57rem; }
+#touch-controls .pedals button, #touch-steer-fallback button {
+  height: var(--key);
+  border-radius: 17px;
+  border-bottom-width: 4px;
+}
+#touch-controls .touch-brake { background: #8a2026ed !important; color: white !important; }
+#touch-controls .touch-brake.active { background: #ff4139 !important; }
+#touch-controls button:is(.active, [aria-pressed=true]) { background: #ffd042; color: #121820; }
+#tilt-indicator { margin: calc((var(--key) - 8px) / 2) auto; }
+@media (max-height: 760px), (max-width: 480px) {
+  #start-screen .car-spec-bars, #start-screen .board-origin { display: none; }
+  #start-screen .board-destinations { margin-top: 4px; }
+  #start-screen .board-options, #start-screen .mode-tabs { margin-bottom: 10px; }
+  #start-screen .board-body { padding: 14px 12px 10px; }
+  #start-screen .car-specs-head { margin: 0; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  #touch-controls { --pad: clamp(144px, 27vw, 204px); --key: 60px; }
+  #start-screen { padding: 8px; }
+  #start-screen .route-board { margin: auto; flex: 1; max-width: 730px; }
+  #start-screen .gantry-sign { padding: 7px 10px; }
+  #start-screen .board-destinations, #start-screen .section-label:not(label),
+  #start-screen .car-specs-card, #start-screen .board-footer { display: none; }
+  #start-screen .board-body { padding: 10px; }
+  #start-screen .seg-btn, #start-screen .mode-tab, #start-screen #start-btn { min-height: 44px; height: 44px; padding-block: 3px; }
+  #start-screen .drive-goal { margin: 0 0 4px; }
+  #start-screen .board-options, #start-screen .mode-tabs { margin-bottom: 5px; }
+  #hud .hud-top { max-width: 230px; }
+  #hud .toast-banner { font-size: .9rem; }
+  #pause-drive { top: calc(var(--touch-top-inset) + 74px); }
+}
+
+#pass-meter {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  right: var(--touch-right-inset, 24px);
+  top: calc(var(--touch-top-inset, 22px) + 137px);
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #061118dc;
+  font: 700 .65rem var(--mono);
+  text-transform: uppercase;
+}
+#pass-meter i { width: 11px; height: 9px; transform: skew(-16deg); background: #59656a; }
+#pass-meter[data-count="1"] i:first-of-type,
+#pass-meter[data-count="2"] i:nth-of-type(-n+2) { background: #ffd042; }
+#pass-meter[data-count="3"] i { background: #65faff; box-shadow: 0 0 8px #24dfff; }
+#hud.boost-active { box-shadow: inset 0 0 6vw #00eaff55; }
+.touch-active #pass-meter {
+  top: calc(var(--touch-top-inset) + 77px);
+  right: calc(var(--touch-right-inset) + 51px);
+  height: 29px;
+}
+.touch-active #pass-meter span { display: none; }
+@media (max-width: 480px) {
+  .touch-active #pass-meter { top: calc(var(--touch-top-inset) + 135px); right: var(--touch-right-inset); }
+}
+@media (max-width: 360px) and (max-height: 660px) {
+  #start-screen .car-specs-card, #start-screen .board-destination [lang="mr"],
+  #start-screen .board-region { display: none; }
+  #start-screen .board-destination h1 { font-size: 1.6rem; }
+  #start-screen .board-heading { justify-content: space-between; }
+  #start-screen .route-board { margin: auto; }
+  #start-screen .board-footer { margin-top: 6px; padding-top: 6px; }
+}
+
+/* Route setup over the live vehicle preview */
+#start-screen { background: linear-gradient(90deg,#07121cef, #07121c70 35%, transparent 70%); padding: clamp(12px,3vw,42px); }
+#start-screen .route-board { max-width: 416px; }
+#start-screen .gantry-sign {
+  border: 0; background: none; box-shadow: none; padding: 0 5px 15px;
+  text-shadow: 0 2px 10px #06131e;
+}
+#start-screen .board-heading { justify-content: start; }
+#start-screen .board-destinations { margin: 8px 0 0; }
+#start-screen .board-origin, #start-screen .board-arrow, #start-screen .car-spec-bars,
+#start-screen .board-destination [lang], #start-screen .board-body::before { display: none; }
+#start-screen .board-destination { border: 0; padding: 0; margin: 0; align-items: baseline; }
+#start-screen .dest-en { font-size: clamp(2.4rem, 4.6vw, 4rem); }
+#start-screen .board-km { color: #ffda82; }
+#start-screen .board-km strong { font-size: 1.7rem; }
+#start-screen .board-body {
+  background: linear-gradient(130deg,#132434ef,#07101cf5);
+  border: 1px solid #bfdcff44; padding: 16px; border-radius: 18px;
+  box-shadow: 0 16px 56px #0005; backdrop-filter: blur(16px);
+}
+#start-screen .mode-tabs { grid-template-columns: repeat(3,1fr); margin: 0 0 14px; }
+#start-screen .mode-tab { flex: 1; padding: 0; font-size: 1rem; min-height: 44px; }
+#start-screen .mode-tab .tab-pill { display: none; }
+#start-screen .seg-btn { min-height: 44px; padding-inline: 2px; font-size: .96rem; }
+#start-screen .seg-btn.active { background: #ebf4fa; color: #0d1721; border-color: white; box-shadow: none; }
+#start-screen .board-options { margin-bottom: 10px; }
+#start-screen .car-specs-card { margin-top: 8px; padding: 7px; }
+#start-screen .car-specs-head { margin: 0; }
+#start-screen .drive-goal { color: #c4d3df; margin: 14px auto 10px; font-size: .82rem; }
+#start-screen .board-footer { margin-top: 10px; padding-top: 9px; }
+#weather-options { grid-template-columns: 1fr 1fr 1.25fr; }
+#hud.free .clock-chip, #hud.free .score-chip, #hud.free .integrity-row,
+#hud.free #pass-meter, #hud.cabin.free .speedo-cluster, #hud.cabin .drive-tools,
+#end-screen.free .stat-hero, #end-screen.free .receipt-stats > div:has(#stat-nearmiss) { display: none; }
+#hud.cabin .navigation-strip { transform: scale(.86); transform-origin: top center; }
+#hud.free .camera-hint { opacity: .72; }
+#camera-drive {
+  display: grid; place-items: center; width: 44px; height: 44px;
+  position: fixed; top: calc(var(--touch-top-inset,22px) + 84px);
+  right: calc(var(--touch-right-inset,24px) + 50px); pointer-events: auto;
+  border: 1px solid #ffffff52; background: #061118da; color: white; border-radius: 12px;
+}
+#camera-drive svg { width: 22px; }
+.touch-active #pass-meter { top: calc(var(--touch-top-inset) + 137px); right: var(--touch-right-inset); }
+#hud.free:not(.cabin) .speedo-cluster { background-color: #08121cd9; }
+@media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  #start-screen { padding: 10px; background: linear-gradient(0deg, #05111eee 15%, #09131e44 52%, transparent 72%); }
+  #start-screen .route-board { margin: auto auto 0; flex-basis: 100%; }
+  #start-screen .gantry-sign { padding-bottom: 8px; }
+  #start-screen .board-heading { margin-bottom: 4px; }
+  #start-screen .board-destinations, #start-screen .board-footer, #start-screen .car-specs-card,
+  #start-screen .board-options .section-label { display: none; }
+  #start-screen .board-body { padding: 10px; }
+  #start-screen .mode-tabs, #start-screen .board-options { margin-bottom: 7px; }
+  #start-screen .vehicle-btn { font-size: .8rem; }
+  #start-screen .drive-goal { font-size: .73rem; margin: 8px 0; }
+  #start-screen .seg-btn small { display: none; }
+  #start-screen .mode-tab { font-size: .9rem; }
+  #start-screen #start-btn { min-height: 48px; }
+  #hud.cabin .navigation-strip { transform: none; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  #start-screen { padding: 6px; background: linear-gradient(90deg,#07121ce0,transparent); }
+  #start-screen .route-board { flex: 0 0 min(49vw,360px); margin: auto 0; }
+  #start-screen .board-body { padding: 7px; }
+  #start-screen .gantry-sign { padding-bottom: 3px; }
+  #start-screen .mode-tabs, #start-screen .board-options { margin-bottom: 4px; }
+  #start-screen .drive-goal, #start-screen .car-specs-card, #start-screen .board-footer,
+  #start-screen .board-destinations, #start-screen .seg-btn small { display: none; }
+  #start-screen .seg-btn, #start-screen .mode-tab { font-size: .78rem; min-height: 44px; }
+  #start-screen .vehicle-btn { font-size: .72rem; }
+  #start-screen #start-btn { min-height: 44px; margin-top: 5px; }
+  #camera-drive { top: calc(var(--touch-top-inset) + 74px); }
+  .touch-active #pass-meter { top: calc(var(--touch-top-inset) + 123px); }
+}
+
+@media (max-height: 420px) {
+  #pause-panel { padding: 6px; }
+  #pause-panel .pause-card { padding: 10px; gap: 6px; }
+  #pause-panel .route-shield { display: none; }
+  #pause-panel h1 { font-size: 1.6rem; }
+  #pause-panel button { min-height: 44px; padding: 6px; }
+}
+
+.quality-label { display: flex; gap: 6px; align-items: center; font: 700 11px var(--mono); color: white; }
+#graphics-quality { font: 700 12px system-ui; border-radius: 8px; background: #102333; color: white; border: 1px solid #ffffff80; padding: 6px; }
+@media (max-width: 430px), (max-height: 420px) {
+  .quality-label { font-size: 0; gap: 0; }
+  #start-screen .board-heading { gap: 5px; }
+}
+
+.car-options { display: grid; grid-template-columns: 2fr 3fr; gap: 6px; }
+.car-options button { padding: 6px; font-size: .78rem; }
+#signals {
+  position: fixed; display: flex; gap: 6px; pointer-events: auto;
+  left: var(--touch-left-inset,24px); top: calc(var(--touch-top-inset,22px) + 84px);
+}
+#signals button {
+  width: 44px; height: 44px; color: #e2ebf1; background: #061118da;
+  border: 1px solid #ffffff52; border-radius: 12px; font: 22px system-ui; padding: 0;
+}
+#signals button[aria-pressed=true] { border-color: #ffb12d; color: #ffb12d; }
+#signals button.flashing { color: #131a22; background: #ffb12d; }
+@media (max-height: 420px) {
+  #signals { top: calc(var(--touch-top-inset, 8px) + 74px); }
+}
+
+@media (orientation: portrait) {
+  .touch-active #hud .toast-banner {
+    position: fixed; top: calc(var(--touch-top-inset) + 152px);
+    left: 12px; max-width: calc(100vw - 32px);
+  }
+}
+@media (orientation: landscape) {
+  .touch-active #hud .toast-banner {
+    position: fixed; left: calc(var(--touch-left-inset) + 108px);
+    top: calc(var(--touch-top-inset) + 76px);
+    max-width: calc(100vw - 242px);
+  }
+}

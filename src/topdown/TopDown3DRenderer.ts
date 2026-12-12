@@ -1,9 +1,14 @@
+import { dressTraffic } from '../vehicles/TrafficTrim';
+import { qualityLevels, type GraphicsQuality } from './GraphicsQuality';
+import { WeatherRig, type Weather } from '../world/WeatherRig';
+import { Cockpit } from './Cockpit';
 import * as THREE from 'three';
 import { IndianHighwayWorld } from '../world/IndianHighwayWorld';
 import { createRoadSample } from '../world/RoadCurve';
 import { VehicleInstance, VehicleKind, VehicleLibrary, rollTyres } from '../vehicles/VehicleLibrary';
 import type { Racer } from './LanProtocol';
 import type { TDAgent, TopDownSim } from './TopDownSim';
+import type { Drive3DSim } from './Drive3DSim';
 import type { TDPlayerRideId, TDVehicleKind } from './TopDownTypes';
 import { TD_VEHICLE_SPECS } from './TopDownTypes';
 
@@ -11,7 +16,7 @@ export interface GameRenderer {
   resize(): void;
   render(sim: TopDownSim, dt: number, nowMs: number, peers?: readonly Racer[], compact?: boolean): void;
   init?(onProgress?: (pct: number, label: string) => void): Promise<void>;
-  toggleCamera?(): 'chase' | 'hood';
+  toggleCamera?(): 'chase' | 'hood' | 'cockpit';
   /** LAN spectating: follow this peer's car with the chase camera (null = local player). */
   setSpectateTarget?(peerNumber: number | null): void;
 }
@@ -19,8 +24,6 @@ export interface GameRenderer {
 interface AgentVisual {
   inst: VehicleInstance;
   kind: TDVehicleKind;
-  lastS: number;
-  lastHeading: number;
 }
 
 interface PeerVisual {
@@ -28,8 +31,6 @@ interface PeerVisual {
   ride: TDPlayerRideId;
   badge: THREE.Sprite;
   name: string;
-  lastS: number;
-  lastHeading: number;
 }
 
 interface Spark3D {
@@ -71,12 +72,50 @@ export class TopDown3DRenderer implements GameRenderer {
   private readonly vehicles: VehicleLibrary;
 
   private ready = false;
-  private cameraMode: 'chase' | 'hood' = 'chase';
+  private weather: WeatherRig;
+  private cabin?: Cockpit;
+  get wiperPhase(): number { return this.cabin?.wiperPhase ?? 0; }
+  getClosestMetroTrain(s: number, lateral: number) {
+    return this.world.getClosestMetroTrain(s, lateral);
+  }
+  private preset: Weather = 'sunset';
+  private showroom = true;
+  private heave = 0;
+  private heaveRate = 0;
+  private lastAxleS = 0;
+  headlights: boolean | null = null;
+  signal: -1 | 0 | 1 = 0;
+
+  private updateSuspension(s: number, speed: number, wheelbase: number, dt: number): void {
+    if (s < this.lastAxleS || s - this.lastAxleS > 4 || this.showroom) {
+      this.heave = this.heaveRate = 0;
+    } else if (s >= 560 && s < 765) {
+      for (const axle of [0, wheelbase]) {
+        const at = s - 560 - axle;
+        if (at >= 0 && at < 201 && at % 25 < s - this.lastAxleS) {
+          this.heaveRate += Math.min(.54, speed * .017);
+        }
+      }
+    }
+    this.lastAxleS = s;
+    this.heaveRate -= (this.heave * 148 + this.heaveRate * 12) * dt;
+    this.heave += this.heaveRate * dt;
+  }
+
+  setWeather(mode: Weather): void {
+    this.preset = mode;
+    this.weather.set(mode);
+  }
+
+  preview(enabled: boolean): void {
+    this.showroom = enabled;
+    this.camInitialized = false;
+    if (enabled) this.cameraMode = 'chase';
+  }
+  private cameraMode: 'chase' | 'hood' | 'cockpit' = 'chase';
 
   private playerVisual: VehicleInstance | null = null;
   private playerRideLoaded: TDPlayerRideId | null = null;
-  private lastPlayerS = 16;
-  private lastPlayerHeading = 0;
 
   private readonly agentVisuals = new Map<number, AgentVisual>();
   private readonly peerVisuals = new Map<number, PeerVisual>();
@@ -105,6 +144,7 @@ export class TopDown3DRenderer implements GameRenderer {
   private readonly sparkPositions: Float32Array;
   private readonly sparkPoints: THREE.Points;
   private lastSparkSeq = 0;
+  private lastPropsVersion = -1;
 
   // Shared bus materials
   private readonly busGlassMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.14, metalness: 0.35 });
@@ -130,6 +170,7 @@ export class TopDown3DRenderer implements GameRenderer {
 
     this.world = new IndianHighwayWorld(this.scene, this.renderer);
     this.vehicles = new VehicleLibrary();
+    this.weather = new WeatherRig(this.scene, this.world);
 
     // Minimal spark points cloud
     this.sparkPositions = new Float32Array(this.maxSparks * 3);
@@ -160,6 +201,7 @@ export class TopDown3DRenderer implements GameRenderer {
         onProgress?.(Math.min(96, Math.round(10 + pct * 0.86)), label);
       }),
     ]);
+    this.weather.set(this.preset);
     this.ready = true;
     onProgress?.(100, 'Ready to drive');
   }
@@ -176,12 +218,14 @@ export class TopDown3DRenderer implements GameRenderer {
       return pooled;
     }
     const inst = this.createAgentVisual(agent);
+    dressTraffic(inst,agent);
     this.scene.add(inst.root);
     return inst;
   }
 
   private releaseAgentVisual(kind: TDVehicleKind, inst: VehicleInstance): void {
     inst.root.visible = false;
+    inst.root.userData.placed = false;
     let list = this.agentPool.get(kind);
     if (!list) {
       list = [];
@@ -190,10 +234,23 @@ export class TopDown3DRenderer implements GameRenderer {
     list.push(inst);
   }
 
-  toggleCamera(): 'chase' | 'hood' {
-    this.cameraMode = this.cameraMode === 'chase' ? 'hood' : 'chase';
+  toggleCamera(): 'chase' | 'hood' | 'cockpit' {
+    this.cameraMode = this.cameraMode === 'chase'
+      ? (this.playerRideLoaded === 'pulsar' ? 'hood' : 'cockpit')
+      : this.cameraMode === 'cockpit' ? 'hood' : 'chase';
     this.camInitialized = false;
     return this.cameraMode;
+  }
+
+  private quality = qualityLevels.high;
+
+  setQuality(level: GraphicsQuality): void {
+    this.quality = qualityLevels[level];
+    const { dpr, shadow } = this.quality;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dpr));
+    this.renderer.shadowMap.enabled = shadow > 0;
+    this.world.setShadowQuality(shadow || 1024, shadow > 0);
+    this.resize();
   }
 
   resize(): void {
@@ -315,8 +372,9 @@ export class TopDown3DRenderer implements GameRenderer {
       },
       setLod: () => {},
       setInteriorVisible: () => {},
-      setBlinker: () => {},
-      setDipper: () => {},
+      setLights(running, _high, braking) {
+        tlMat.emissiveIntensity = braking ? 3 : running ? .55 : 0;
+      },
       halfWidth: width * 0.5,
       halfLength: len * 0.5,
       kind: 'tata_signa',
@@ -329,7 +387,7 @@ export class TopDown3DRenderer implements GameRenderer {
       if (!this.vehicles.hasTemplate('city-bus')) return this.createBusVehicle(agent.kind, hex);
       // One 11.2 m bus model, scaled to each bus's real length so it matches its hitbox.
       const isVolvo = agent.kind === 'shivneri_bus';
-      const inst = this.vehicles.createTrafficVehicle('city_bus', isVolvo ? 0xf1f5f9 : hex);
+      const inst = this.vehicles.createTrafficVehicle('city_bus', isVolvo ? 0xf1f5f9 : agent.id%3 ? 0x569541 : hex);
       inst.root.scale.setScalar(TD_VEHICLE_SPECS[agent.kind].length / 11.2);
       return inst;
     }
@@ -379,6 +437,9 @@ export class TopDown3DRenderer implements GameRenderer {
     steer = 0,
     lean = 0
   ): void {
+    // Measure travel in world space so bends, grades and lateral travel all count.
+    const oldYaw = inst.root.rotation.y;
+    this.tmpVec.copy(inst.root.position);
     this.world.road.sampleAtS(s, this.sample);
     inst.root.position.copy(this.sample.position).addScaledVector(this.sample.right, lateral);
     // In 3D road coords, forward is -Z; positive heading turns right (-Y yaw in Three.js)
@@ -387,6 +448,18 @@ export class TopDown3DRenderer implements GameRenderer {
     inst.root.rotation.y = this.sample.yaw + dirYaw - heading;
     inst.root.rotation.x = direction === 1 ? this.sample.pitch : -this.sample.pitch;
     inst.root.rotation.z = 0;
+    // Project displacement onto the vehicle heading. Lateral skids should
+    // not add RPM and reversing must unwind the wheels.
+    const delta = this.tmpVec.subVectors(inst.root.position, this.tmpVec);
+    const yaw = inst.root.rotation.y;
+    const pitchAngle = inst.root.rotation.x;
+    const distance = delta.y * Math.sin(pitchAngle) - Math.cos(pitchAngle) *
+      (delta.x * Math.sin(yaw) + delta.z * Math.cos(yaw));
+    if (delta.lengthSq() < 64 && inst.root.userData.placed) {
+      const turn = oldYaw - yaw;
+      rollTyres(inst, distance, Math.atan2(Math.sin(turn), Math.cos(turn)));
+    }
+    inst.root.userData.placed = true;
 
     if (inst.setRiderPose) {
       inst.bodyGroup.rotation.z = -lean;
@@ -397,7 +470,7 @@ export class TopDown3DRenderer implements GameRenderer {
     }
 
     for (const fw of inst.frontWheels) {
-      fw.rotation.y = -steer * 0.9;
+      fw.rotation.y = -steer;
     }
   }
 
@@ -461,6 +534,8 @@ export class TopDown3DRenderer implements GameRenderer {
     const playerInst = this.ensurePlayerVisual(p.rideId, p.paint);
     const isBike = p.kind === 'pulsar';
 
+    this.updateSuspension(p.s, p.speed, TD_VEHICLE_SPECS[p.kind].wheelbase, dt);
+    if (!isBike) playerInst.bodyGroup.position.y = this.heave;
     // 1. Update player 3D vehicle
     this.placeOnRoad(
       playerInst,
@@ -473,19 +548,13 @@ export class TopDown3DRenderer implements GameRenderer {
       p.steeringAngle,
       p.lean
     );
-    const distDelta = Math.max(0, p.s - this.lastPlayerS);
-    rollTyres(playerInst, distDelta, p.heading - this.lastPlayerHeading);
-    this.lastPlayerS = p.s;
-    this.lastPlayerHeading = p.heading;
-
-    for (const mat of playerInst.brakeLightMats) {
-      mat.emissiveIntensity = p.braking ? 3.2 : 0.45;
-    }
-    playerInst.setDipper(p.dipperOn);
+    const running = this.preset !== 'day';
+    const lights = this.headlights ?? running;
+    playerInst.setLights(lights, p.dipperOn, p.braking, p.reverse, this.signal);
     if (playerInst.setRiderPose) {
       playerInst.setRiderPose(p.lean, p.headYaw, Math.min(1, p.speed / 38));
     }
-    playerInst.setInteriorVisible(this.cameraMode !== 'hood');
+    playerInst.setInteriorVisible(this.showroom || (this.quality.detail >= 120 && this.cameraMode === 'chase'));
 
     // Camera focus: the local player, or the LAN racer being spectated.
     const watched =
@@ -500,6 +569,8 @@ export class TopDown3DRenderer implements GameRenderer {
           shake: 0,
         }
       : { s: p.s, lateral: p.lateral, heading: p.heading, speed: p.speed, rideId: p.rideId, shake: p.cameraShake };
+    const cockpit = this.cameraMode === 'cockpit' && !watched && !isBike;
+    playerInst.root.visible = !cockpit;
     const focusIsBike = focus.rideId === 'pulsar';
     // Restart, respawn or switching who we watch: snap the camera instead of sweeping across the map.
     if (!(Math.abs(focus.s - this.lastFocusS) < 60)) this.camInitialized = false;
@@ -509,10 +580,11 @@ export class TopDown3DRenderer implements GameRenderer {
     this.world.road.sampleAtS(focus.s, this.camSample);
     this.tmpVec.copy(this.camSample.position).addScaledVector(this.camSample.right, focus.lateral);
     this.world.updateSunTarget(watched ? this.tmpVec : playerInst.root.position);
-    this.world.updateVisibility(focus.s, 230, 110, false);
+    const quality = this.quality;
+    this.world.updateVisibility(focus.s, quality.trees, quality.grass, quality === qualityLevels.ultra, nowMs);
+    this.world.updateMetro(dt);
 
     // 2. Sync traffic agents
-    const blinkLit = Math.floor(nowMs / 360) % 2 === 0;
     this.seenAgents.clear();
     this.liveAgentIds.clear();
     for (let i = 0; i < sim.agents.length; i++) {
@@ -526,33 +598,48 @@ export class TopDown3DRenderer implements GameRenderer {
       if (!vis || vis.kind !== a.kind) {
         if (vis) this.releaseAgentVisual(vis.kind, vis.inst);
         const inst = this.takeAgentVisual(a);
-        vis = { inst, kind: a.kind, lastS: a.s, lastHeading: a.heading };
+        vis = { inst, kind: a.kind };
         this.agentVisuals.set(a.id, vis);
       }
 
       vis.inst.root.visible = true;
       const absDist = Math.abs(relS);
-      // Always render real 3D vehicle models (no ugly distant box proxies);
-      // save GPU budget by culling shadows > 52m and interiors > 40m instead.
-      vis.inst.setLod(true);
-      vis.inst.setCastShadow(absDist < 52);
+      // Trim distant geometry, shadows and interiors independently.
+      vis.inst.setLod(absDist < quality.detail);
+      vis.inst.setCastShadow(absDist < quality.cast);
       vis.inst.setInteriorVisible(absDist < 40);
 
       this.placeOnRoad(vis.inst, a.s, a.lateral, a.heading, a.direction, 0, 0, a.steeringAngle, a.lean);
-      const aDist = Math.abs(a.s - vis.lastS);
-      if (aDist < 40) {
-        rollTyres(vis.inst, aDist, a.heading - vis.lastHeading);
+      if (a.wreck) {
+        // Roll about the long axis, lifted so the lowest edge rests on the road.
+        const spec = TD_VEHICLE_SPECS[a.kind];
+        const roll = a.wreck.roll;
+        vis.inst.root.rotation.z = -roll * a.direction;
+        vis.inst.root.position.y += a.wreck.y + spec.width / 2 * Math.abs(Math.sin(roll)) -
+          Math.min(0, spec.height * Math.cos(roll));
       }
-      vis.lastS = a.s;
-      vis.lastHeading = a.heading;
-
-      for (const mat of vis.inst.brakeLightMats) {
-        mat.emissiveIntensity = a.braking ? 2.8 : 0.4;
+      // Independent flash timing, starting on the first frame of a lane-change signal.
+      const state = vis.inst.root.userData;
+      if(state.passenger && absDist<65){
+        state.passenger.rotation.z = .036*Math.sin(nowMs*.003+a.id) - .3*a.steeringAngle;
+        state.passenger.rotation.x = a.braking ? -.115 : .025*Math.sin(nowMs*.007);
       }
-      vis.inst.setBlinker(a.blinker, blinkLit);
+      if (state.signal !== a.blinker || state.driver !== a.id) {
+        state.driver = a.id;
+        state.signal = a.blinker;
+        state.signalStart = nowMs;
+      }
+      const blink = (nowMs - state.signalStart) % (640 + (a.id % 7) * 23) < 340;
+      vis.inst.setLights(running, false, a.braking, false, blink ? a.blinker : 0);
       if (vis.inst.setRiderPose) {
         vis.inst.setRiderPose(a.lean, a.headYaw, Math.min(1, a.speed / 30));
       }
+    }
+
+    const drive = sim as Partial<Pick<Drive3DSim, 'props' | 'propsVersion'>>;
+    if (drive.props && drive.propsVersion !== this.lastPropsVersion) {
+      this.lastPropsVersion = drive.propsVersion!;
+      this.world.syncRoadworkProps(drive.props);
     }
 
     // Hide out-of-range agent meshes; recycle meshes of agents that no longer exist
@@ -592,19 +679,14 @@ export class TopDown3DRenderer implements GameRenderer {
         this.scene.add(inst.root);
         const badge = this.createNameBadge(peer.name);
         this.scene.add(badge);
-        pv = { inst, ride: peer.ride, badge, name: peer.name, lastS: peer.pose.s, lastHeading: peer.pose.heading };
+        pv = { inst, ride: peer.ride, badge, name: peer.name };
         this.peerVisuals.set(peer.number, pv);
       }
       const pp = peer.pose;
       pv.inst.root.visible = true;
       pv.badge.visible = true;
       this.placeOnRoad(pv.inst, pp.s, pp.lateral, pp.heading, 1, 0, 0, pp.steeringAngle, pp.lean);
-      rollTyres(pv.inst, Math.max(0, pp.s - pv.lastS), pp.heading - pv.lastHeading);
-      pv.lastS = pp.s;
-      pv.lastHeading = pp.heading;
-      for (const mat of pv.inst.brakeLightMats) {
-        mat.emissiveIntensity = pp.braking ? 3.0 : 0.45;
-      }
+      pv.inst.setLights(running, false, pp.braking, false, 0);
       pv.badge.position.copy(pv.inst.root.position);
       pv.badge.position.y += 2.35;
     }
@@ -621,14 +703,36 @@ export class TopDown3DRenderer implements GameRenderer {
 
     // 5. Smooth 3D Chase / Hood Camera
     const speedNorm = Math.min(1, (focus.speed * 3.6) / 180);
-    const targetFov = this.cameraMode === 'hood' ? 66 + speedNorm * 10 : 56 + speedNorm * 12;
+    const portrait = Math.max(0, 1 - this.camera.aspect);
+    const boost = !watched && p.boostTimer > 0 ? 6 : 0;
+    const targetFov = this.showroom ? 39 + portrait * 21 : cockpit ? 72 + portrait*17 : (this.cameraMode === 'hood' ? 66 : 54) + speedNorm * 8 + portrait * 18 + boost;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-6 * dt));
+      this.camera.fov += (targetFov - this.camera.fov) * (this.camInitialized ? 1 - Math.exp(-6 * dt) : 1);
       this.camera.updateProjectionMatrix();
     }
 
     this.world.road.sampleAtS(focus.s, this.camSample);
-    if (this.cameraMode === 'hood' && !watched) {
+    if (this.showroom) {
+      const narrow = this.camera.aspect < 1.06;
+      const angle = .78 + .14 * Math.sin(nowMs * .00024);
+      const radius = (focusIsBike ? 5.1 : focus.rideId === 'fortuner' ? 9.2 : 8.1) * (narrow ? .66 / this.camera.aspect + .27 : 1);
+      const origin = playerInst.root.position;
+      this.desiredCamPos.copy(origin);
+      this.desiredCamPos.x += Math.sin(angle) * radius;
+      this.desiredCamPos.z -= Math.cos(angle) * radius;
+      this.desiredCamPos.y += 1.3 + .22 * Math.cos(nowMs * .00031);
+      this.desiredCamTarget.copy(origin);
+      const pan = narrow ? 0 : Math.min(window.innerHeight <= 500 ? 2.14 : 1.64, radius * .27);
+      this.desiredCamTarget.x += Math.cos(angle) * pan;
+      this.desiredCamTarget.z += Math.sin(angle) * pan;
+      this.desiredCamTarget.y += narrow ? .7 - radius * (window.innerHeight > 700 ? .21 : .30) : .75;
+    } else if (cockpit) {
+      const height = p.rideId === 'fortuner' ? 1.62 : p.rideId === 'creta' ? 1.47 : 1.24;
+      this.desiredCamPos.copy(this.camSample.position).addScaledVector(this.camSample.right, p.lateral + .34);
+      this.desiredCamPos.y += height;
+      this.world.road.getWorldPosition(p.s + 28, p.lateral + .34 + Math.sin(p.heading)*24,
+        height - 1.25 - p.bodyPitch*.45, this.desiredCamTarget);
+    } else if (this.cameraMode === 'hood' && !watched) {
       const hoodH = isBike ? 1.28 : p.rideId === 'fortuner' ? 1.56 : p.rideId === 'creta' ? 1.38 : 1.22;
       this.desiredCamPos
         .copy(this.camSample.position)
@@ -642,21 +746,21 @@ export class TopDown3DRenderer implements GameRenderer {
         .addScaledVector(this.camSample.tangent, 28);
       this.desiredCamTarget.y += hoodH - 0.15;
     } else {
-      const chaseBack = focusIsBike ? 5.2 : focus.rideId === 'fortuner' ? 7.2 : 6.4;
-      const chaseHeight = focusIsBike ? 2.15 : focus.rideId === 'fortuner' ? 2.85 : 2.48;
+      const chaseBack = (focusIsBike ? 5.6 : focus.rideId === 'fortuner' ? 7.6 : 6.9) + portrait * 4;
+      const chaseHeight = (focusIsBike ? 2.85 : focus.rideId === 'fortuner' ? 3.7 : 3.35) + portrait * 1.3;
       const camS = Math.max(0, focus.s - chaseBack);
       this.world.road.sampleAtS(camS, this.sample);
       this.desiredCamPos
         .copy(this.sample.position)
-        .addScaledVector(this.sample.right, focus.lateral * 0.94);
+        .addScaledVector(this.sample.right, focus.lateral);
       this.desiredCamPos.y += chaseHeight;
 
       const lookS = focus.s + 16;
       this.world.road.sampleAtS(lookS, this.sample);
       this.desiredCamTarget
         .copy(this.sample.position)
-        .addScaledVector(this.sample.right, focus.lateral + Math.sin(focus.heading) * 3.5);
-      this.desiredCamTarget.y += 1.25;
+        .addScaledVector(this.sample.right, focus.lateral + Math.sin(focus.heading) * 5.5);
+      this.desiredCamTarget.y += 0.5;
     }
 
     // Subtle camera shake on impact
@@ -666,13 +770,13 @@ export class TopDown3DRenderer implements GameRenderer {
       this.desiredCamPos.y += (Math.random() - 0.5) * amp * 0.7;
     }
 
-    if (!this.camInitialized) {
+    if (!this.camInitialized || cockpit) {
       this.camPos.copy(this.desiredCamPos);
       this.camTarget.copy(this.desiredCamTarget);
       this.camInitialized = true;
     } else {
-      const posLambda = this.cameraMode === 'hood' ? 28 : 11;
-      const tgtLambda = this.cameraMode === 'hood' ? 28 : 14;
+      const posLambda = this.cameraMode === 'hood' ? 40 : 17;
+      const tgtLambda = this.cameraMode === 'hood' ? 40 : 17;
       this.camPos.lerp(this.desiredCamPos, 1 - Math.exp(-posLambda * dt));
       this.camTarget.lerp(this.desiredCamTarget, 1 - Math.exp(-tgtLambda * dt));
     }
@@ -680,6 +784,15 @@ export class TopDown3DRenderer implements GameRenderer {
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camTarget);
 
+    if (!this.showroom && !watched) {
+      this.camera.rotateZ(p.bodyRoll * (cockpit ? .027 : .014));
+      this.camera.position.y += p.bodyPitch * .045 + this.heave * (cockpit ? 1 : .45);
+    }
+    this.weather.update(this.camera, focus.s, focus.lateral, focus.heading, focus.speed, !watched && p.dipperOn, dt, watched ? running : lights);
     this.renderer.render(this.scene, this.camera);
+    if (cockpit) {
+      this.cabin ??= new Cockpit();
+      this.cabin.render(this.renderer, this.scene, this.camera, p, nowMs, dt, this.preset === 'rain', this.signal, lights, quality.detail);
+    }
   }
 }

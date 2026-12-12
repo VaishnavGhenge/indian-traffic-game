@@ -367,39 +367,70 @@ export function createRoadsideSignTexture(kind: 'speed100' | 'curve' | 'no_parki
  * Subtle translucent tire-worn wheel tracks across 3 lanes so asphalt has depth & speed cues
  */
 export function createTireTrackOverlayTexture(): THREE.CanvasTexture {
-  const [canvas, ctx] = createCanvas(512, 256);
-  ctx.clearRect(0, 0, 512, 256);
-
-  // 3 lanes across carriageway width
-  const laneCenters = [0.22, 0.50, 0.78];
-  for (const lc of laneCenters) {
-    for (const wheelOff of [-0.055, 0.055]) {
-      const cx = (lc + wheelOff) * 512;
-      const g = ctx.createLinearGradient(cx - 22, 0, cx + 22, 0);
-      g.addColorStop(0, 'rgba(12, 12, 14, 0)');
-      g.addColorStop(0.5, 'rgba(12, 12, 14, 0.24)');
-      g.addColorStop(1, 'rgba(12, 12, 14, 0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(cx - 22, 0, 44, 256);
+  // 64 m of road wear. Seeded so the same joins and repairs appear on replay.
+  const [canvas, ctx] = createCanvas(1024, 4096);
+  let seed = 14531;
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (const lane of [.305, .582, .86]) {
+    for (const track of [-.055, .055]) {
+      const x = (lane + track) * 1024;
+      const fade = ctx.createLinearGradient(x-45,0,x+45,0);
+      fade.addColorStop(0,'#10132000');
+      fade.addColorStop(.5,'#0a0d1532');
+      fade.addColorStop(1,'#10132000');
+      ctx.fillStyle = fade;
+      ctx.fillRect(x-45,0,90,4096);
     }
   }
-
-  // Subtle dusty shoulder edges
-  const leftEdge = ctx.createLinearGradient(0, 0, 68, 0);
-  leftEdge.addColorStop(0, 'rgba(145, 118, 86, 0.48)');
-  leftEdge.addColorStop(1, 'rgba(145, 118, 86, 0)');
-  ctx.fillStyle = leftEdge;
-  ctx.fillRect(0, 0, 68, 256);
-
-  const rightEdge = ctx.createLinearGradient(512, 0, 456, 0);
-  rightEdge.addColorStop(0, 'rgba(145, 118, 86, 0.36)');
-  rightEdge.addColorStop(1, 'rgba(145, 118, 86, 0)');
-  ctx.fillStyle = rightEdge;
-  ctx.fillRect(456, 0, 56, 256);
-
+  const dust = ctx.createLinearGradient(0,0,1024,0);
+  dust.addColorStop(0,'#c29a7490');
+  dust.addColorStop(.19,'#977b5900');
+  dust.addColorStop(.94,'#977b5900');
+  dust.addColorStop(1,'#c19f7444');
+  ctx.fillStyle = dust;
+  ctx.fillRect(0,0,1024,4096);
+  for (let i=0; i<13; i++) {
+    const x = 30+random()*830, y=240+random()*3600;
+    const w=40+random()*118, h=68+random()*205;
+    ctx.beginPath();
+    ctx.moveTo(x,y); ctx.lineTo(x+w,y-3); ctx.lineTo(x+w-5,y+h); ctx.lineTo(x+3,y+h+4);
+    ctx.closePath();
+    ctx.fillStyle=i%3 ? '#080e1826' : '#c2bbb319';
+    ctx.fill();
+    ctx.lineWidth=1.5+random()*2; ctx.strokeStyle='#0a0d1240'; ctx.stroke();
+  }
+  function fissure(x:number,y:number,a:number,n:number,branch:boolean) {
+    ctx.beginPath(); ctx.moveTo(x,y);
+    for(let j=0;j<n;j++){
+      a+=(random()-.5)*.66;
+      x+=Math.sin(a)*8+random()*5-2.5; y+=Math.cos(a)*9;
+      ctx.lineTo(x,y);
+    }
+    ctx.lineWidth=branch?1.3:3.2;
+    ctx.strokeStyle=branch?'#0c0c1380':'#0c0c1370'; ctx.stroke();
+    if(!branch) fissure(x,y,a+1,12,true);
+  }
+  for(let i=0;i<47;i++) fissure(random()*1024,random()*3700,random()*3,10+random()*37,false);
+  for(let i=0;i<7;i++) {
+    const x=78+random()*825, y=190+random()*3600, r=10+random()*17;
+    ctx.beginPath();
+    for(let t=0;t<32;t++){
+      const a=t*Math.PI/16, radius=r*(.77+random()*.43);
+      ctx.lineTo(x+Math.cos(a)*radius*1.3,y+Math.sin(a)*radius);
+    }
+    ctx.closePath();
+    const edge=ctx.createLinearGradient(x,y-r,x,y+r);
+    edge.addColorStop(0,'#ad978465'); edge.addColorStop(.42,'#1a17169c'); edge.addColorStop(1,'#080912cb');
+    ctx.fillStyle=edge;ctx.fill();
+    ctx.strokeStyle='#69605a72';ctx.lineWidth=4;ctx.stroke();
+    for(let k=0;k<80;k++){
+      ctx.fillStyle=k%2?'#27201a8c':'#a69d9260';
+      ctx.fillRect(x+(random()-.5)*r*3,y+(random()-.5)*r*2.6,2,2);
+    }
+  }
   const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -700,6 +731,75 @@ export function createPuneTowerEmissiveTexture(variant: 'residential' | 'it_glas
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Bilingual PMRDA Pune Metro Line 3 (Puneri Metro) elevated station fascia sign
+ */
+export function createMetroStationSignTexture(marathi: string, english: string): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(1024, 192);
+  // Deep navy architectural fascia background
+  ctx.fillStyle = '#0f1f38';
+  ctx.fillRect(0, 0, 1024, 192);
+
+  // Iconic Pune Metro Line 3 magenta-pink accent stripes top & bottom
+  ctx.fillStyle = '#e11d74';
+  ctx.fillRect(0, 0, 1024, 18);
+  ctx.fillRect(0, 174, 1024, 18);
+
+  // Left Line 3 roundel badge
+  ctx.fillStyle = '#e11d74';
+  ctx.beginPath();
+  ctx.roundRect(36, 36, 138, 120, 18);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 26px Inter, system-ui, sans-serif';
+  ctx.fillText('LINE', 105, 68);
+  ctx.font = '900 58px Inter, system-ui, sans-serif';
+  ctx.fillText('3', 105, 118);
+
+  // Station name in Devanagari Marathi & crisp English uppercase
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '700 44px "Noto Sans Devanagari", system-ui, sans-serif';
+  ctx.fillText(marathi, 206, 72);
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = '800 42px Inter, system-ui, sans-serif';
+  ctx.fillText(english, 206, 132);
+
+  // Right Puneri Metro tag
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#f472b6';
+  ctx.font = '700 22px Inter, system-ui, sans-serif';
+  ctx.fillText('PUNERI METRO', 986, 74);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '600 18px Inter, system-ui, sans-serif';
+  ctx.fillText('HINJEWADI ↔ SHIVAJINAGAR', 986, 120);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Glowing amber LED headsign display for Pune Metro Line 3 Alstom train front cabs
+ */
+export function createMetroLedTexture(destination: string): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(256, 64);
+  ctx.fillStyle = '#090d12';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.fillStyle = '#ff9f1c';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 26px monospace';
+  ctx.fillText(destination, 128, 34);
+  const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }

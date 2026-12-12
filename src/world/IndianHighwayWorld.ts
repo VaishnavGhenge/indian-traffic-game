@@ -1,7 +1,9 @@
+import { Streetscape, nearShops } from './Streetscape';
 import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoadCurve } from './RoadCurve';
+import { PuneMetroLine3, METRO_END_S, METRO_START_S, type MetroProximity } from './PuneMetroLine3';
 import { loadHighwayAssets, type HighwayAssets } from './HighwayAssets';
 import {
   createBillboardTexture,
@@ -20,9 +22,9 @@ import {
 import { FORWARD_LANE_OFFSETS, LANE_WIDTH, MEDIAN_HALF_WIDTH, ROAD_LANDMARKS, ROAD_LENGTH } from '../types';
 
 import {
-  CLOSED_LANE, MULA_BRIDGE_START, MULA_BRIDGE_END, OUTER_ASPHALT_OFFSET, OUTER_RAIL_OFFSET, PULL_OFF_END, PULL_OFF_START,
-  ROADWORK_END_S, ROADWORK_START_S, ROADWORK_TAPER_LENGTH, SERVICE_LANE_OFFSET, SERVICE_MERGE_ZONES,
-  isInServiceMergeZone, leftRailOffset, roadworkClearance, roadworkConeOffset,
+  MULA_BRIDGE_START, MULA_BRIDGE_END, OUTER_ASPHALT_OFFSET, OUTER_RAIL_OFFSET, PULL_OFF_END, PULL_OFF_START,
+  ROADWORK_START_S, SERVICE_LANE_OFFSET, SERVICE_MERGE_ZONES,
+  isInServiceMergeZone, leftRailOffset, roadworkClearance, roadworkPropLayout,
 } from './HighwayLayout';
 export const SPEED_CAM_S = 2360;
 
@@ -35,11 +37,14 @@ interface VegetationChunk {
 
 export class IndianHighwayWorld {
   readonly road: RoadCurve;
+  private hemi = new THREE.HemisphereLight(0xf6dfc2, 0x6e5c4a, .88);
+  private streets: THREE.MeshStandardMaterial[] = [];
   readonly sunLight: THREE.DirectionalLight;
   // 5:30 PM late-afternoon Pune golden-hour western sun casting warm long shadows
   private readonly sunOffset = new THREE.Vector3(108, 34, -56);
   private readonly vegetationChunks: VegetationChunk[] = [];
   private readonly lastSunAnchor = new THREE.Vector3(99999, 99999, 99999);
+  private metro?: PuneMetroLine3;
 
   constructor(private readonly scene: THREE.Scene, private readonly renderer: THREE.WebGLRenderer) {
     this.road = new RoadCurve();
@@ -63,8 +68,30 @@ export class IndianHighwayWorld {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    const hemi = new THREE.HemisphereLight(0xf6dfc2, 0x6e5c4a, 0.88);
-    this.scene.add(hemi);
+    this.scene.add(this.hemi);
+  }
+
+  setWeather(mode: 'day' | 'sunset' | 'rain'): void {
+    this.district?.setNight(mode === 'rain');
+    this.metro?.setWeather(mode);
+    const night = mode === 'rain';
+    const day = mode === 'day';
+    if(this.halos) {
+      this.halos.visible=!day;
+      (this.halos.material as THREE.MeshBasicMaterial).opacity=night?.98:.39;
+    }
+    if(this.bulbs)this.bulbs.emissiveIntensity=day?0:night?5:2;
+    this.sunLight.color.setHex(night ? 0xa3baff : day ? 0xfff1df : 0xff9954);
+    this.sunLight.intensity = night ? .19 : day ? 3 : 2.65;
+    this.hemi.color.setHex(night ? 0x8eb6ff : day ? 0xeaf5ff : 0xffd4c5);
+    this.hemi.intensity = night ? .32 : day ? 1.1 : .65;
+    this.sunOffset.set(day ? 68 : 16, day ? 86 : 18, day ? -35 : -106);
+    this.lastSunAnchor.setScalar(Infinity);
+    for (const road of this.streets) {
+      road.roughness = night ? .38 : 1;
+      road.normalScale.setScalar(night ? .32 : .76);
+      road.color.setHex(night ? 0x596a7e : 0x737f90);
+    }
   }
 
   setShadowQuality(mapSize: number, enabled: boolean): void {
@@ -76,18 +103,21 @@ export class IndianHighwayWorld {
     }
   }
 
+  private district?: Streetscape;
+
   async init(): Promise<void> {
     const [assets] = await Promise.all([loadHighwayAssets(this.renderer), this.loadSky()]);
     this.buildCarriageways(assets);
     this.buildMedianAndGuardrails(assets);
     this.buildTerrainAndHills(assets);
     this.buildStreetlightsAndMilestones();
-    this.buildMedianHedgesAndRoadSigns(assets);
+    this.buildRoadSigns();
     this.buildDistantPylons();
     this.buildRoadsideLife(assets);
     this.buildRoadsideVegetation(assets);
     await document.fonts.load('700 54px "Noto Sans Devanagari"', 'वाकड बाणेर बालेवाडी राधा चौक मुळा नदी पुणे फूड कोर्ट म्हाळुंगे');
     this.buildLandmarks(assets);
+    this.district = new Streetscape(this.scene, this.road);
   }
 
   isHittingRoadworkBarrier(s: number, lateral: number, halfWidth: number, halfLength: number): boolean {
@@ -113,6 +143,14 @@ export class IndianHighwayWorld {
     }
   }
 
+  updateMetro(dt: number): void {
+    this.metro?.update(dt);
+  }
+
+  getClosestMetroTrain(playerS: number, playerLat: number): MetroProximity | null {
+    return this.metro?.getClosestTrain(playerS, playerLat) ?? null;
+  }
+
   /** Keeps directional shadow frustum centered around the player car with minimal jitter */
   updateSunTarget(playerPos: THREE.Vector3): void {
     if (this.lastSunAnchor.distanceToSquared(playerPos) < 2.25) return;
@@ -123,9 +161,12 @@ export class IndianHighwayWorld {
   }
 
   /** Streams roadside vegetation chunks & shadows tightly around the player's distance along the road */
-  updateVisibility(playerS: number, treeDrawDist: number, grassDrawDist: number, treeShadows: boolean): void {
+  updateVisibility(playerS: number, treeDrawDist: number, grassDrawDist: number, treeShadows: boolean, now: number): void {
+    this.district?.update(playerS,now,treeDrawDist);
     const behindTree = playerS - 45;
-    const aheadTree = playerS + treeDrawDist;
+    // Distant imported tree crowns cost up to 100k triangles per tree.
+    // Retain the lightweight instanced greenery at every quality level.
+    const aheadTree = playerS + (treeDrawDist > 260 ? 145 : 75);
     const behindGrass = playerS - 25;
     const aheadGrass = playerS + grassDrawDist;
     const shadowMin = playerS - 48;
@@ -133,7 +174,7 @@ export class IndianHighwayWorld {
 
     for (let i = 0; i < this.vegetationChunks.length; i++) {
       const chunk = this.vegetationChunks[i];
-      const treeVis = chunk.sMax >= behindTree && chunk.sMin <= aheadTree;
+      const treeVis = treeDrawDist > 200 && chunk.sMax >= behindTree && chunk.sMin <= aheadTree;
       const castShad = treeShadows && treeVis && chunk.sMax >= shadowMin && chunk.sMin <= shadowMax;
       for (let t = 0; t < chunk.trees.length; t++) {
         const mesh = chunk.trees[t];
@@ -216,9 +257,10 @@ export class IndianHighwayWorld {
 
   private buildCarriageways(assets: HighwayAssets): void {
     const roadMat = new THREE.MeshStandardMaterial({
-      color: 0x838f9c,
+      color: 0x737f90,
       map: assets.asphalt,
       normalMap: assets.asphaltNormal,
+      roughnessMap: assets.asphaltRough,
       normalScale: new THREE.Vector2(0.55, 0.55),
       roughness: 0.94,
     });
@@ -279,9 +321,11 @@ export class IndianHighwayWorld {
       color: 0x7b848e,
       map: assets.asphalt,
       normalMap: assets.asphaltNormal,
+      roughnessMap: assets.asphaltRough,
       normalScale: new THREE.Vector2(0.4, 0.4),
       roughness: 0.95,
     });
+    this.streets.push(roadMat, serviceMat);
     const svcDashMat = new THREE.MeshStandardMaterial({ color: 0xd9d8cf, roughness: 0.9 });
     const svcDashes: THREE.BufferGeometry[] = [];
     for (const [segStart, segEnd] of [[sStart, MULA_BRIDGE_START - 18], [MULA_BRIDGE_END + 18, sEnd]] as const) {
@@ -338,11 +382,11 @@ export class IndianHighwayWorld {
       polygonOffsetFactor: -1,
     });
     const buildWearOverlay = (leftOff: number, rightOff: number) => {
-      const geo = this.createRoadRibbon(sStart, sEnd, 6, leftOff, rightOff, 0.004, 16);
+      const geo = this.createRoadRibbon(sStart, sEnd, 6, leftOff, rightOff, 0.004, 64);
       const uv = geo.attributes.uv;
       for (let i = 0; i < uv.count; i += 2) {
-        uv.setX(i, 0);
-        uv.setX(i + 1, 1);
+        uv.setX(i, leftOff < 0 ? 0 : 1);
+        uv.setX(i + 1, leftOff < 0 ? 1 : 0);
       }
       const mesh = new THREE.Mesh(geo, wearMat);
       mesh.matrixAutoUpdate = false;
@@ -355,7 +399,7 @@ export class IndianHighwayWorld {
   }
 
   private buildLaneMarkings(start: number, end: number): void {
-    const paint = new THREE.MeshStandardMaterial({ color: 0xcfcfc5, roughness: 0.9 });
+    const paint = new THREE.MeshStandardMaterial({ color: 0xb0ada4, roughness: 0.9 });
     const yellowPaint = new THREE.MeshStandardMaterial({ color: 0xc69e44, roughness: 0.9 });
     const dashed: THREE.BufferGeometry[] = [];
     for (const side of [-1, 1]) {
@@ -475,6 +519,22 @@ export class IndianHighwayWorld {
       metalness: 0.48,
       roughness: 0.52,
     });
+    // Galvanised crash rail along the median. Keep the low grass visible below it.
+    for(const side of [-1,1]){
+      for(const [bottom,top] of [[.58,.69],[.705,.805]]) {
+        buildVerticalStrip(side*1.28,bottom,top,4,railMat,0,ROAD_LENGTH);
+      }
+    }
+    const supports=new THREE.InstancedMesh(new THREE.BoxGeometry(.112,.6,.14),railMat,Math.ceil(ROAD_LENGTH/5)*2);
+    const post=new THREE.Object3D();
+    let next=0;
+    for(let s=0;s<ROAD_LENGTH;s+=5){
+      for(const side of [-1,1]){
+        this.road.getWorldPosition(s,side*1.24,.57,post.position);
+        post.updateMatrix();supports.setMatrixAt(next++,post.matrix);
+      }
+    }
+    this.scene.add(supports);
     const outerRailOffset = OUTER_RAIL_OFFSET;
     let cursor = sStart;
     for (const z of SERVICE_MERGE_ZONES) {
@@ -705,23 +765,25 @@ export class IndianHighwayWorld {
     const resTints = [0xf2eadf, 0xe8dfd1, 0xd8d3cb, 0xead8c8, 0xd6dce2];
     const itTints = [0xcbe0f2, 0xb8d4e8, 0xdbe9f4, 0xa8c6dd];
 
-    for (let s = 40; s < ROAD_LENGTH - 60; s += 54) {
+    for (let s = 40; s < ROAD_LENGTH + 245; s += 54) {
       if (s > MULA_BRIDGE_START - 60 && s < MULA_BRIDGE_END + 65) continue;
 
       for (const side of [-1, 1] as const) {
-        if (side === 1 && s > 1320 && s < 1640) continue;
+        if (side === 1 && s > 1260 && s < 1680) continue;
+        if (s < 165 && side === -1) continue;
+        if (s > 1250 && s < 1670 && rand()<.68) continue;
         if (side === -1 && s > 1680 && s < 1850) continue;
         if (side === 1 && s > 2820 && s < 3080) continue;
 
         const sample = this.road.sampleAtS(s);
         const rowCount = rand() < 0.65 ? 2 : 1;
         for (let r = 0; r < rowCount; r++) {
-          const latDist = side * (36 + r * 34 + rand() * 18);
+          const latDist = side * (47 + r * 34 + rand() * 18);
           const pos = sample.position.clone().addScaledVector(sample.right, latDist);
           const gy = this.terrainHeight(pos.x, pos.z) - 1.5;
           const w = 13 + rand() * 11;
           const d = 14 + rand() * 12;
-          const h = (r === 0 ? 18 : 28) + rand() * 28;
+          const h = (r === 0 ? 10 : 21) + rand() * (s>1250 && s<1670?13:26);
           const isIT = (side === 1 && s < 480) || (s > 1900 && rand() < 0.42) || rand() < 0.25;
           const slot: TowerSlot = {
             x: pos.x,
@@ -801,30 +863,30 @@ export class IndianHighwayWorld {
 
     buildTowerBatch(resTowers, resMat, true);
     buildTowerBatch(itTowers, itMat, false);
+  }
 
-    // Distant Baner / Sahyadri Western Ghats hill ridge silhouette in the far fog (1 draw call!)
-    const ridgeGeo = new THREE.CylinderGeometry(720, 760, 95, 72, 1, true);
-    const rPos = ridgeGeo.attributes.position;
-    for (let i = 0; i < rPos.count; i++) {
-      const y = rPos.getY(i);
-      if (y > 0) {
-        const ang = Math.atan2(rPos.getZ(i), rPos.getX(i));
-        const undul = Math.sin(ang * 5) * 24 + Math.cos(ang * 11 + 1.2) * 14 + Math.sin(ang * 17) * 7;
-        rPos.setY(i, y + undul);
-      }
+  private halos?: THREE.InstancedMesh;
+  private bulbs?: THREE.MeshStandardMaterial;
+  private buildHalos(lamps:THREE.InstancedMesh, bulb:THREE.MeshStandardMaterial){
+    const c=document.createElement('canvas');
+    c.width=c.height=128;
+    const ctx=c.getContext('2d')!;
+    const g=ctx.createRadialGradient(64,64,0,64,64,64);
+    g.addColorStop(0,'#fffde8');g.addColorStop(.09,'#ffefbbf0');
+    g.addColorStop(.22,'#ffbc583e');g.addColorStop(.6,'#ff9d3112');g.addColorStop(1,'#ff932700');
+    ctx.fillStyle=g;ctx.fillRect(0,0,128,128);
+    const glow=new THREE.InstancedMesh(new THREE.PlaneGeometry(3.85,3.1),new THREE.MeshBasicMaterial({
+      transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,map:new THREE.CanvasTexture(c),
+      toneMapped:false,side:THREE.DoubleSide,fog:false
+    }),lamps.count);
+    const m=new THREE.Matrix4();
+    for(let i=0;i<lamps.count;i++){
+      lamps.getMatrixAt(i,m);
+      glow.setMatrixAt(i,m.multiply(new THREE.Matrix4().makeTranslation(0,-.09,.17)));
     }
-    ridgeGeo.computeVertexNormals();
-    const ridgeMat = new THREE.MeshStandardMaterial({
-      color: 0x8d8276,
-      roughness: 0.96,
-      metalness: 0.0,
-      side: THREE.BackSide,
-    });
-    const ridge = new THREE.Mesh(ridgeGeo, ridgeMat);
-    ridge.position.set(0, 12, -ROAD_LENGTH * 0.5);
-    ridge.matrixAutoUpdate = false;
-    ridge.updateMatrix();
-    this.scene.add(ridge);
+    this.halos=glow;
+    this.bulbs=bulb;
+    this.scene.add(glow);
   }
 
   private buildStreetlightsAndMilestones(): void {
@@ -875,6 +937,7 @@ export class IndianHighwayWorld {
     arms.instanceMatrix.needsUpdate = true;
     lamps.instanceMatrix.needsUpdate = true;
     this.scene.add(poles, arms, lamps);
+    this.buildHalos(lamps,bulbMat);
 
     // Classic Indian NHAI yellow-and-white km milestones along the left shoulder every 200m (instanced: 2 draw calls)
     const stoneBaseMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7 });
@@ -912,102 +975,8 @@ export class IndianHighwayWorld {
    * Iconic Indian expressway median greenery (using real photorealistic foliage geometry!),
    * yellow-black curve chevrons, and NHAI roadside signs.
    */
-  private buildMedianHedgesAndRoadSigns(assets: HighwayAssets): void {
+  private buildRoadSigns(): void {
     const dummy = new THREE.Object3D();
-    const tint = new THREE.Color();
-
-    // 1. Photorealistic divider foliage using the real loaded grass & broadleaf shrub meshes (zero cartoon spheres!)
-    const shrubSource = assets.broadleaf[0];
-    shrubSource.updateMatrixWorld(true);
-    const sBounds = new THREE.Box3().setFromObject(shrubSource);
-    const sCenter = sBounds.getCenter(new THREE.Vector3());
-    let leafMesh: THREE.Mesh | null = null;
-    shrubSource.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        // Pick the mesh with largest geometry / foliage material (skip trunk if multiple)
-        if (!leafMesh || o.geometry.attributes.position.count > leafMesh.geometry.attributes.position.count) {
-          leafMesh = o;
-        }
-      }
-    });
-
-    if (leafMesh) {
-      const m = leafMesh as THREE.Mesh;
-      const shrubGeo = m.geometry.clone().applyMatrix4(m.matrixWorld);
-      shrubGeo.translate(-sCenter.x, -sBounds.min.y, -sCenter.z);
-
-      let seed = 3141;
-      const rand = () => {
-        seed = (seed * 16807) % 2147483647;
-        return (seed - 1) / 2147483646;
-      };
-
-      // Chunk median shrubs into the existing 75m vegetationChunks? Even cleaner: create 150m chunks
-      // so distant median foliage is streamed cleanly with zero perf hit!
-      for (let start = 0; start < ROAD_LENGTH - 55; start += 150) {
-        const end = Math.min(start + 150, ROAD_LENGTH - 55);
-        const matrices: THREE.Matrix4[] = [];
-        const tints: THREE.Color[] = [];
-
-        for (let s = start + 14; s < end; s += 11 + rand() * 5) {
-          if (Math.abs(s - 890) < 10) continue;
-          const sample = this.road.sampleAtS(s);
-          const latJitter = (rand() - 0.5) * 0.55;
-          dummy.position.copy(sample.position).addScaledVector(sample.right, latJitter);
-          // Sink trunk base slightly into the concrete median so lush leafy branches sit at divider height
-          dummy.position.y += 0.08;
-          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-          const sc = 0.16 + rand() * 0.07;
-          dummy.scale.set(sc * 1.15, sc * 0.9, sc * 1.25);
-          dummy.updateMatrix();
-          matrices.push(dummy.matrix.clone());
-          tint.setScalar(0.75 + rand() * 0.25);
-          tints.push(tint.clone());
-        }
-
-        if (matrices.length > 0) {
-          const inst = new THREE.InstancedMesh(shrubGeo, m.material, matrices.length);
-          matrices.forEach((mat, i) => {
-            inst.setMatrixAt(i, mat);
-            inst.setColorAt(i, tints[i]);
-          });
-          inst.castShadow = false;
-          inst.receiveShadow = false;
-          inst.matrixAutoUpdate = false;
-          inst.computeBoundingSphere();
-          this.scene.add(inst);
-          this.vegetationChunks.push({
-            sMin: start,
-            sMax: end,
-            trees: [inst],
-            grass: null,
-          });
-        }
-      }
-    }
-
-    // 1b. NHAI Green Anti-Glare Paddles + Reflective Cat's-Eye Road Studs + Pune Bougainvillea Blooms (3 instanced draw calls total!)
-    const paddleGeo = new THREE.BoxGeometry(0.06, 0.78, 0.22);
-    const paddleMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.55, metalness: 0.1 });
-    const paddleStep = 6.0;
-    const paddleCount = Math.floor((ROAD_LENGTH - 60) / paddleStep);
-    const paddles = new THREE.InstancedMesh(paddleGeo, paddleMat, paddleCount);
-    let pi = 0;
-    for (let s = 25; s < ROAD_LENGTH - 35 && pi < paddleCount; s += paddleStep) {
-      if (Math.abs(s - 890) < 10) continue;
-      const sample = this.road.sampleAtS(s);
-      dummy.position.copy(sample.position);
-      dummy.position.y += 0.82;
-      dummy.rotation.set(0, sample.yaw + 0.32, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      paddles.setMatrixAt(pi++, dummy.matrix);
-    }
-    paddles.count = pi;
-    paddles.matrixAutoUpdate = false;
-    paddles.computeBoundingSphere();
-    this.scene.add(paddles);
-
     // Reflective amber/red cat's-eye studs along median edges (massive speed feel, 1 draw call!)
     const studGeo = new THREE.BoxGeometry(0.14, 0.045, 0.14);
     const studMat = new THREE.MeshBasicMaterial({ color: 0xffc83d });
@@ -1228,20 +1197,24 @@ export class IndianHighwayWorld {
       const trees: [PlantPlacement[], PlantPlacement[]] = [[], []];
       const grass: PlantPlacement[] = [];
 
-      for (let s = start + rand() * 18; s < end; s += 30 + rand() * 22) {
+      for (let s = start + rand() * 18; s < end; s += 22 + rand() * 16) {
         if ((s > MULA_BRIDGE_START - 20 && s < MULA_BRIDGE_END + 20) || (s > 1680 && s < 1840) || (s > 1980 && s < 2070)) continue;
         const side = rand() < 0.5 ? -1 : 1;
         const species = rand() < 0.48 ? 0 : 1;
         for (let i = 0, clusterSize = 1 + Math.floor(rand() * 2); i < clusterSize; i++) {
           const along = s + rand() * 12;
-          trees[species].push(place(along, side * (24 + rand() * 16), 0.52 + rand() * 0.42));
+          if(side===-1 && (nearShops(along) || along<128 || along>3080 && along<3140))continue;
+          const underMetro = side === 1 && along >= METRO_START_S - 20 && along <= METRO_END_S + 20;
+          const latBase = underMetro ? 37 + rand() * 13 : 24 + rand() * 16;
+          trees[species].push(place(along, side * latBase, 0.52 + rand() * 0.42));
         }
       }
 
       for (let s = start; s < end; s += 4.2 + rand() * 4.0) {
         for (const side of [-1, 1]) {
           if (rand() < 0.32 || (side === -1 && s > PULL_OFF_START && s < PULL_OFF_END)) continue;
-          const offset = 15.4 + rand() * 4.8;
+          if(side===-1 && nearShops(s)) continue;
+          const offset = 23.6 + rand() * 3.8;
           grass.push(place(s, side * offset, 1.5 + rand() * 2.5, this.road.getCenterY(s) - 0.05));
         }
         if (rand() < 0.35) {
@@ -1396,79 +1369,14 @@ export class IndianHighwayWorld {
     this.scene.add(group);
   }
 
-  /** Iconic Pune Metro Line 3 (Puneri Metro) elevated concrete viaduct & Balewadi Stadium station */
+  /** Iconic Pune Metro Line 3 (Puneri Metro) elevated viaduct, 2 stations & 2 animated trains */
   private buildPuneMetroLine3(concrete: THREE.Texture): void {
-    const startS = 980;
-    const endS = 2240;
-    const lateral = OUTER_ASPHALT_OFFSET + 11.5;
-    const deckH = 10.6;
-
-    const concreteMat = new THREE.MeshStandardMaterial({ color: 0xc5bfb6, map: concrete, roughness: 0.88 });
-    const pinkAccentMat = new THREE.MeshStandardMaterial({ color: 0xd9468f, roughness: 0.45, metalness: 0.15 });
-
-    const pierStep = 34;
-    const pierCount = Math.floor((endS - startS) / pierStep) + 1;
-    const shaftGeo = new THREE.BoxGeometry(1.75, deckH, 1.75);
-    const capGeo = new THREE.BoxGeometry(7.2, 1.25, 2.2);
-    const shafts = new THREE.InstancedMesh(shaftGeo, concreteMat, pierCount);
-    const caps = new THREE.InstancedMesh(capGeo, concreteMat, pierCount);
-    const dummy = new THREE.Object3D();
-
-    let pi = 0;
-    for (let s = startS; s <= endS && pi < pierCount; s += pierStep) {
-      const sample = this.road.sampleAtS(s);
-      dummy.position.copy(sample.position).addScaledVector(sample.right, lateral);
-      dummy.position.y += deckH * 0.5 - 0.5;
-      dummy.rotation.set(0, sample.yaw, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      shafts.setMatrixAt(pi, dummy.matrix);
-
-      dummy.position.y = sample.position.y + deckH - 0.4;
-      dummy.updateMatrix();
-      caps.setMatrixAt(pi, dummy.matrix);
-      pi++;
-    }
-    shafts.count = pi;
-    caps.count = pi;
-    shafts.matrixAutoUpdate = false;
-    caps.matrixAutoUpdate = false;
-    this.scene.add(shafts, caps);
-
-    const deckGeo = this.createRoadRibbon(startS, endS, 14, lateral - 3.8, lateral + 3.8, deckH + 0.45, 16);
-    this.scene.add(new THREE.Mesh(deckGeo, concreteMat));
-
-    const fasciaParts: THREE.BufferGeometry[] = [];
-    for (let s = startS; s < endS; s += 28) {
-      const sample = this.road.sampleAtS(s + 14);
-      const seg = new THREE.BoxGeometry(0.4, 1.35, 28.4);
-      seg.rotateY(sample.yaw);
-      const p = sample.position.clone().addScaledVector(sample.right, lateral - 3.7);
-      seg.translate(p.x, p.y + deckH + 0.9, p.z);
-      fasciaParts.push(seg);
-    }
-    const fasciaGeo = mergeGeometries(fasciaParts)!;
-    fasciaParts.forEach((g) => g.dispose());
-    this.scene.add(new THREE.Mesh(fasciaGeo, pinkAccentMat));
-
-    // Balewadi Stadium Elevated Metro Station Canopy at s = 1520m
-    const stSample = this.road.sampleAtS(1520);
-    const stGroup = new THREE.Group();
-    stGroup.position.copy(stSample.position).addScaledVector(stSample.right, lateral);
-    stGroup.rotation.y = stSample.yaw;
-
-    const stWallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45, metalness: 0.25 });
-    const stRoofMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.35, metalness: 0.45 });
-    const concourse = new THREE.Mesh(new THREE.BoxGeometry(11.5, 4.6, 56), stWallMat);
-    concourse.position.set(0, deckH + 2.8, 0);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.9, 60), stRoofMat);
-    roof.position.set(0, deckH + 5.5, 0);
-    const pinkBand = new THREE.Mesh(new THREE.BoxGeometry(12.0, 0.65, 57), pinkAccentMat);
-    pinkBand.position.set(0, deckH + 4.4, 0);
-    stGroup.add(concourse, roof, pinkBand);
-    stGroup.matrixAutoUpdate = false;
-    stGroup.updateMatrix();
-    this.scene.add(stGroup);
+    this.metro = new PuneMetroLine3(
+      this.scene,
+      this.road,
+      concrete,
+      (x, z) => this.terrainHeight(x, z),
+    );
   }
 
   /** Shree Shiv Chhatrapati Sports Complex (Balewadi Stadium) on Right (West) side */
@@ -1635,56 +1543,64 @@ export class IndianHighwayWorld {
     const coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 });
     const stripeGeo = new THREE.CylinderGeometry(0.11, 0.16, 0.2, 8);
     const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-
-    const coneCoords: Array<{ s: number; lat: number }> = [];
-    for (let i = 0; i < 8; i++) {
-      const t = i / 7;
-      coneCoords.push({
-        s: ROADWORK_START_S + t * ROADWORK_TAPER_LENGTH,
-        lat: roadworkConeOffset(ROADWORK_START_S + t * ROADWORK_TAPER_LENGTH),
-      });
-    }
-    for (let s = ROADWORK_START_S + 28; s <= ROADWORK_END_S; s += 9) {
-      coneCoords.push({ s, lat: roadworkConeOffset(s) });
-    }
-
-    const cones = new THREE.InstancedMesh(coneGeo, coneMat, coneCoords.length);
-    const stripes = new THREE.InstancedMesh(stripeGeo, stripeMat, coneCoords.length);
-    const dummy = new THREE.Object3D();
-    coneCoords.forEach(({ s, lat }, i) => {
-      const sample = this.road.sampleAtS(s);
-      dummy.position.copy(sample.position).addScaledVector(sample.right, lat);
-      dummy.position.y += 0.39;
-      dummy.rotation.set(0, sample.yaw, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      cones.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.y += 0.06;
-      dummy.updateMatrix();
-      stripes.setMatrixAt(i, dummy.matrix);
-    });
-    cones.matrixAutoUpdate = false;
-    stripes.matrixAutoUpdate = false;
-    this.scene.add(cones, stripes);
-
-    const barrierTex = createRoadworkBarrierTexture();
-    const barrierMat = new THREE.MeshStandardMaterial({ map: barrierTex, roughness: 0.5 });
+    const barrierMat = new THREE.MeshStandardMaterial({ map: createRoadworkBarrierTexture(), roughness: 0.5 });
     const barrierGeo = new THREE.BoxGeometry(2.8, 0.95, 0.55);
-    const lane2Center = FORWARD_LANE_OFFSETS[CLOSED_LANE];
-    const barrierSList = [ROADWORK_START_S + 26, ROADWORK_START_S + 56, ROADWORK_START_S + 86];
-    const barriers = new THREE.InstancedMesh(barrierGeo, barrierMat, barrierSList.length);
-    barrierSList.forEach((s, i) => {
-      const sample = this.road.sampleAtS(s);
-      dummy.position.copy(sample.position).addScaledVector(sample.right, lane2Center);
-      dummy.position.y += 0.48;
-      dummy.rotation.set(0, sample.yaw, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      barriers.setMatrixAt(i, dummy.matrix);
-    });
-    barriers.matrixAutoUpdate = false;
-    this.scene.add(barriers);
+
+    // The cones and barriers are loose objects the sim can knock about (see syncRoadworkProps).
+    const layout = roadworkPropLayout();
+    const coneCount = layout.filter(p => p.kind === 'cone').length;
+    const cones = new THREE.InstancedMesh(coneGeo, coneMat, coneCount);
+    const stripes = new THREE.InstancedMesh(stripeGeo, stripeMat, coneCount);
+    const barriers = new THREE.InstancedMesh(barrierGeo, barrierMat, layout.length - coneCount);
+    for (const mesh of [cones, stripes, barriers]) {
+      mesh.matrixAutoUpdate = false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      // Props can be thrown well clear of where they started.
+      mesh.frustumCulled = false;
+    }
+    this.roadworkMeshes = { cones, stripes, barriers };
+    this.syncRoadworkProps(layout.map(p => ({ ...p, y: 0, yaw: 0, pitch: 0, roll: 0 })));
+    this.scene.add(cones, stripes, barriers);
+  }
+
+  private roadworkMeshes?: { cones: THREE.InstancedMesh; stripes: THREE.InstancedMesh; barriers: THREE.InstancedMesh };
+  private readonly propDummy = new THREE.Object3D();
+  private propSample?: ReturnType<RoadCurve['sampleAtS']>;
+  private readonly stripeOffset = new THREE.Matrix4().makeTranslation(0, 0.06, 0);
+  private readonly propMatrix = new THREE.Matrix4();
+
+  /** Place the work-zone cones and barriers from road-frame poses, in roadworkPropLayout order. */
+  syncRoadworkProps(props: ReadonlyArray<{ kind: string; s: number; lat: number; y: number; yaw: number; pitch: number; roll: number }>): void {
+    const meshes = this.roadworkMeshes;
+    if (!meshes) return;
+    const d = this.propDummy;
+    let ci = 0;
+    let bi = 0;
+    for (const p of props) {
+      const cone = p.kind === 'cone';
+      const sample = this.propSample = this.road.sampleAtS(p.s, this.propSample);
+      d.rotation.set(p.pitch, sample.yaw + p.yaw, p.roll, 'YXZ');
+      d.updateMatrix();
+      // Lift the centre so the lowest corner of the tilted shape touches the road.
+      const e = d.matrix.elements;
+      const hx = cone ? 0.24 : 1.4;
+      const hy = cone ? 0.39 : 0.475;
+      const hz = cone ? 0.24 : 0.275;
+      const lift = Math.abs(e[1]) * hx + Math.abs(e[5]) * hy + Math.abs(e[9]) * hz;
+      d.position.copy(sample.position).addScaledVector(sample.right, p.lat);
+      d.position.y += p.y + lift;
+      d.updateMatrix();
+      if (cone) {
+        meshes.cones.setMatrixAt(ci, d.matrix);
+        meshes.stripes.setMatrixAt(ci, this.propMatrix.multiplyMatrices(d.matrix, this.stripeOffset));
+        ci++;
+      } else {
+        meshes.barriers.setMatrixAt(bi++, d.matrix);
+      }
+    }
+    meshes.cones.instanceMatrix.needsUpdate = true;
+    meshes.stripes.instanceMatrix.needsUpdate = true;
+    meshes.barriers.instanceMatrix.needsUpdate = true;
   }
 
   private buildSpeedCameraZone(): void {

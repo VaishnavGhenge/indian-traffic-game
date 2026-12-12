@@ -1,3 +1,6 @@
+import { buildLocalVehicle, localVehicles } from './LocalVehicles';
+import { fitLights } from './VehicleLights';
+import { axles, fused, buildWheel, wheelParts } from './WheelRig';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -28,10 +31,8 @@ export function rollTyres(vehicle: VehicleInstance, distance: number, headingCha
   for (const wheel of vehicle.wheels) {
     const radius = wheel.userData.rollingRadius || 0.34;
     const travel = distance - (wheel.userData.axleOffset || 0) * headingChange;
-    // Prevent high-speed wagon-wheel aliasing (strobing backwards at 60fps)
-    const rawAngle = travel / radius;
-    const clampedAngle = Math.sign(rawAngle) * Math.min(Math.abs(rawAngle), 0.44);
-    wheel.rotation.x = (wheel.rotation.x - clampedAngle) % (2 * Math.PI);
+    // Integrate the full arc length. A per-frame cap changes RPM with frame rate.
+    wheel.rotation.x = (wheel.rotation.x - travel / radius) % (2 * Math.PI);
   }
 }
 
@@ -49,8 +50,7 @@ export interface VehicleInstance {
   setCastShadow: (enabled: boolean) => void;
   setLod: (near: boolean) => void;
   setInteriorVisible: (visible: boolean) => void;
-  setBlinker: (dir: -1 | 0 | 1, lit: boolean) => void;
-  setDipper: (on: boolean) => void;
+  setLights: ReturnType<typeof fitLights>;
   setHoverGlow?: (intensity: number, altitude?: number) => void;
   setRiderPose?: (leanRad: number, headYawRad: number, tuckNorm: number) => void;
   halfWidth: number;
@@ -83,10 +83,6 @@ export class VehicleLibrary {
   private sharedBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   private sharedProxyGlassMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.15, metalness: 0.25 });
   private sharedProxyTailMat = new THREE.MeshBasicMaterial({ color: 0xd92626 });
-  private sharedBlinkerGeo = new THREE.BoxGeometry(0.18, 0.12, 0.08);
-  private sharedBlinkerMat = new THREE.MeshBasicMaterial({ color: 0xffa800 });
-  private sharedDipperGeo = new THREE.SphereGeometry(0.11, 8, 8);
-  private sharedDipperMat = new THREE.MeshBasicMaterial({ color: 0xfffbe6 });
   private proxyPaintMatCache: Map<number, THREE.MeshStandardMaterial> = new Map();
   private riderGeoCache: {
     sportBody: THREE.BufferGeometry;
@@ -134,17 +130,14 @@ export class VehicleLibrary {
       { key: 'toyota-fortuner', url: '/models/toyota-fortuner.glb', targetLen: 4.84, maxWidth: 2.15 },
       { key: 'hyundai-creta', url: '/models/hyundai-creta.glb', targetLen: 4.35, maxWidth: 1.98 },
       { key: 'hyundai-i20', url: '/models/hyundai-i20.glb', targetLen: 4.1, maxWidth: 1.95 },
-      { key: 'auto-rickshaw', url: '/models/auto-rickshaw.glb', targetLen: 2.55, maxWidth: 1.34 },
       { key: 'bajaj-pulsar', url: '/models/bajaj-pulsar.glb', targetLen: 2.06, maxWidth: 0.78 },
-      { key: 'indian-scooter', url: '/models/indian-scooter.glb', targetLen: 1.83, maxWidth: 0.7 },
-      { key: 'tata-truck', url: '/models/tata-truck.glb', targetLen: 5.85, maxWidth: 2.34 },
       { key: 'tata-signa', url: '/models/tata-signa.glb', targetLen: 15.5, maxWidth: 2.55 },
-      { key: 'tata-truck-wb', url: '/models/tata-truck-wb.glb', targetLen: 7.65, maxWidth: 2.48 },
       { key: 'cement-mixer', url: '/models/cement-mixer.glb', targetLen: 7.55, maxWidth: 2.56 },
       { key: 'cybertruck', url: '/models/cybertruck.glb', targetLen: 5.45, maxWidth: 2.2 },
       { key: 'city-bus', url: '/models/city-bus.glb', targetLen: 11.2, maxWidth: 2.55 },
     ];
 
+    for (const key of localVehicles) this.templates.set(key, buildLocalVehicle(key));
     let loaded = 0;
     const total = entries.length + 1;
     await Promise.all([
@@ -259,12 +252,8 @@ export class VehicleLibrary {
     return wrapper;
   }
 
-  /**
-   * Automatically extracts individual spinning wheel groups around their exact axle centers
-   * for EVERY vehicle type (cars, trucks, concrete mixer, auto-rickshaw, and two-wheelers)!
-   */
   private extractAutoWheels(wrapper: THREE.Group, key: string): void {
-    if (key === 'cybertruck') return;
+
     let hasNamedWheels = false;
     wrapper.traverse((obj) => {
       const n = obj.name.toLowerCase();
@@ -283,9 +272,6 @@ export class VehicleLibrary {
 
     wrapper.updateMatrixWorld(true);
     const invWrapper = wrapper.matrixWorld.clone().invert();
-    const overallBox = new THREE.Box3().setFromObject(wrapper, true);
-    const overallSize = overallBox.getSize(new THREE.Vector3());
-
     const allMeshes: THREE.Mesh[] = [];
     const tireMeshes: THREE.Mesh[] = [];
     const isTireMat = (name: string) => /^(tire|tire_front|tire_rear|pneu|tyre)$/i.test(name);
@@ -313,7 +299,21 @@ export class VehicleLibrary {
     }
     const wheels: WheelSpec[] = [];
 
-    if (tireMeshes.length > 0) {
+    const rig = axles[key];
+    const rebuild = fused.has(key);
+    if (rig) {
+      rig.forEach(([z, radius, track, halfThick, y = radius], i) => {
+        for (const side of track ? [-1, 1] : [0]) {
+          const front = i === 0 || (key === 'tata-truck-wb' && i === 1);
+          const name = front ? (side > 0 ? 'wheel_fr' : 'wheel_fl') : (side > 0 ? 'wheel_rr' : 'wheel_rl');
+          // Measurements include the width cap. Extraction runs in wrapper-local space.
+          wheels.push({
+            name, center: new THREE.Vector3(track * side / wrapper.scale.x, y, z),
+            radius, halfThick: halfThick / wrapper.scale.x,
+          });
+        }
+      });
+    } else if (tireMeshes.length > 0) {
       // Case A: Cars with explicit tire materials (Fortuner, Creta, i20 WRC, Nano)
       const quadBoxes = [new THREE.Box3(), new THREE.Box3(), new THREE.Box3(), new THREE.Box3()];
       for (const mesh of tireMeshes) {
@@ -337,105 +337,14 @@ export class VehicleLibrary {
         if (radius < 0.2 || radius > 0.68) return;
         wheels.push({ name: names[qi], center: c, radius, halfThick });
       }
-    } else if (key === 'bajaj-pulsar' || key === 'indian-scooter') {
-      // Case B: Two-wheelers (front wheel z < -0.25, rear wheel z > 0.25 near ground)
-      const fBox = new THREE.Box3();
-      const rBox = new THREE.Box3();
-      const maxWheelY = key === 'indian-scooter' ? 0.44 : 0.62;
-      for (const mesh of allMeshes) {
-        const pos = mesh.geometry.attributes.position;
-        if (!pos) continue;
-        relMat.multiplyMatrices(invWrapper, mesh.matrixWorld);
-        for (let i = 0; i < pos.count; i++) {
-          v.fromBufferAttribute(pos, i).applyMatrix4(relMat);
-          if (v.y > maxWheelY || Math.abs(v.x) > 0.22) continue;
-          if (v.z < -0.22) fBox.expandByPoint(v);
-          else if (v.z > 0.22) rBox.expandByPoint(v);
-        }
-      }
-      for (const [name, b] of [['wheel_fl', fBox], ['wheel_rl', rBox]] as const) {
-        if (b.isEmpty()) continue;
-        const c = b.getCenter(new THREE.Vector3());
-        const s = b.getSize(new THREE.Vector3());
-        const radius = Math.min(Math.max(s.y, s.z) * 0.5, maxWheelY * 0.52);
-        wheels.push({ name, center: new THREE.Vector3(0, radius, c.z), radius, halfThick: 0.11 });
-      }
-    } else if (key === 'auto-rickshaw') {
-      // Case C: 3-wheeler (1 front center wheel + 2 rear outer wheels)
-      const boxes = [new THREE.Box3(), new THREE.Box3(), new THREE.Box3()];
-      for (const mesh of allMeshes) {
-        const pos = mesh.geometry.attributes.position;
-        if (!pos) continue;
-        relMat.multiplyMatrices(invWrapper, mesh.matrixWorld);
-        for (let i = 0; i < pos.count; i++) {
-          v.fromBufferAttribute(pos, i).applyMatrix4(relMat);
-          if (v.y > 0.44) continue;
-          if (v.z < -0.35 && Math.abs(v.x) < 0.28) boxes[0].expandByPoint(v);
-          else if (v.z > 0.15 && v.x < -0.28) boxes[1].expandByPoint(v);
-          else if (v.z > 0.15 && v.x > 0.28) boxes[2].expandByPoint(v);
-        }
-      }
-      const names = ['wheel_fl', 'wheel_rl', 'wheel_rr'];
-      boxes.forEach((b, i) => {
-        if (b.isEmpty()) return;
-        const c = b.getCenter(new THREE.Vector3());
-        const r = Math.min(0.24, Math.max(0.18, b.getSize(new THREE.Vector3()).y * 0.5));
-        wheels.push({ name: names[i], center: new THREE.Vector3(i === 0 ? 0 : c.x, r, c.z), radius: r, halfThick: 0.11 });
-      });
-    } else {
-      // Case D: Heavy trucks & concrete mixer (detect tire contact patches at y < 0.18m along outer edges!)
-      const halfW = overallSize.x * 0.5;
-      const zBins: number[] = [];
-      for (const mesh of allMeshes) {
-        const pos = mesh.geometry.attributes.position;
-        if (!pos) continue;
-        relMat.multiplyMatrices(invWrapper, mesh.matrixWorld);
-        for (let i = 0; i < pos.count; i++) {
-          v.fromBufferAttribute(pos, i).applyMatrix4(relMat);
-          // Ground-contacting tire patches sit at y < 0.16m near the outer sides
-          if (v.y < 0.16 && Math.abs(v.x) > halfW * 0.45) {
-            zBins.push(v.z);
-          }
-        }
-      }
-      if (zBins.length < 12) return;
-      zBins.sort((p, q) => p - q);
-      // Cluster Z positions into distinct axles (separated by > 0.95m)
-      const axleZs: number[] = [];
-      let sum = zBins[0];
-      let cnt = 1;
-      for (let i = 1; i < zBins.length; i++) {
-        if (zBins[i] - zBins[i - 1] > 0.95) {
-          axleZs.push(sum / cnt);
-          sum = zBins[i];
-          cnt = 1;
-        } else {
-          sum += zBins[i];
-          cnt++;
-        }
-      }
-      axleZs.push(sum / cnt);
-      if (axleZs.length < 2) return;
-
-      const truckRadius = key === 'tata-signa' ? 0.5 : 0.48;
-      axleZs.forEach((az, ai) => {
-        const isFront = ai === 0;
-        for (const side of [-1, 1] as const) {
-          const name = isFront ? (side < 0 ? 'wheel_fl' : 'wheel_fr') : (side < 0 ? 'wheel_rl' : 'wheel_rr');
-          wheels.push({
-            name,
-            center: new THREE.Vector3(side * (halfW - 0.26), truckRadius, az),
-            radius: truckRadius,
-            halfThick: 0.24,
-          });
-        }
-      });
     }
 
     if (wheels.length === 0) return;
 
     const wheelGroups = wheels.map((w) => {
       const g = new THREE.Group();
+      if (rebuild) g.add(buildWheel(w.radius, w.halfThick));
+      g.userData.fixedAxle = !!rig;
       g.name = w.name;
       g.userData.rollingRadius = w.radius;
       g.position.copy(w.center);
@@ -515,10 +424,19 @@ export class VehicleLibrary {
 
       relMat.multiplyMatrices(invWrapper, mesh.matrixWorld);
       const pureWheel = isPureWheelMat(matName);
+      if (key === 'tata-signa' && !/tyer/i.test(matName)) continue;
+      if (key === 'bajaj-pulsar' && !/aluminio|caucho/i.test(matName)) continue;
+      const part = key === 'auto-rickshaw' || key === 'bajaj-pulsar'
+        ? wheelParts(geo, relMat, wheels) : null;
       const buckets: number[][] = wheels.map(() => []);
       const keepTris: number[] = [];
 
       for (let t = 0; t < triCount; t++) {
+        if (part) {
+          const wheel = part(t);
+          (wheel < 0 ? keepTris : buckets[wheel]).push(t);
+          continue;
+        }
         const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
         const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
         const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
@@ -533,15 +451,17 @@ export class VehicleLibrary {
           const dx = Math.abs(triCenter.x - w.center.x);
           const dy = triCenter.y - w.center.y;
           const dz = triCenter.z - w.center.z;
-          const rScale = pureWheel ? 1.15 : 0.94;
-          const xPad = pureWheel ? 0.14 : 0.05;
+          const rScale = rig ? (rebuild ? 1.025 : 1.01) : pureWheel ? 1.15 : 0.94;
+          // The dump truck scan includes protruding steel hub caps.
+          const cap = key === 'tata-truck-wb' && dy * dy + dz * dz < (w.radius * .6) ** 2;
+          const xPad = cap ? .18 : rig ? .009 : pureWheel ? .14 : .05;
           if (dx <= w.halfThick + xPad && dy * dy + dz * dz <= (w.radius * rScale) ** 2) {
             // A body panel can cross the wheel well with its centroid inside the rim.
             // Keep the entire panel on the chassis if a corner extends outside the tyre.
             const insideRim = (point: THREE.Vector3) =>
               Math.hypot(point.y - w.center.y, point.z - w.center.z) <= w.radius * 1.015 &&
               Math.abs(point.x - w.center.x) <= w.halfThick + xPad;
-            if (!pureWheel && !(insideRim(a) && insideRim(b) && insideRim(c))) continue;
+            if (!rebuild && !pureWheel && !(insideRim(a) && insideRim(b) && insideRim(c))) continue;
             matched = qi;
             break;
           }
@@ -554,7 +474,7 @@ export class VehicleLibrary {
       if (movedCount === 0) continue;
 
       for (let qi = 0; qi < wheels.length; qi++) {
-        if (buckets[qi].length === 0) continue;
+        if (rebuild || buckets[qi].length === 0) continue;
         const wGeo = buildSubGeo(geo, buckets[qi], relMat, wheels[qi].center);
         const wMesh = new THREE.Mesh(wGeo, mat);
         wMesh.castShadow = mesh.castShadow;
@@ -650,6 +570,7 @@ export class VehicleLibrary {
     const frontWheels: THREE.Object3D[] = [];
     const importedWheels: { object: THREE.Object3D; front: boolean }[] = [];
     const wheelObjSet = new Set<THREE.Object3D>();
+    const bulbs: THREE.MeshStandardMaterial[] = [];
     const perCarBrakeCache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
     const toRemove: THREE.Object3D[] = [];
 
@@ -708,6 +629,22 @@ export class VehicleLibrary {
           if (!(m instanceof THREE.MeshStandardMaterial)) return m;
 
           const materialName = m.name.toLowerCase();
+
+          if (/^(tire|tire_front|tire_rear|tyre|pneu|caucho|lastik)$/.test(materialName)
+              || (templateKey === 'cement-mixer' && materialName.startsWith('dark_plastic'))) {
+            const cacheKey = templateKey + ':rubber:' + m.uuid;
+            let tyre = this.paintMatCache.get(cacheKey);
+            if (!tyre) {
+              tyre = m.clone();
+              tyre.metalness = 0;
+              tyre.roughness = .84;
+              if (!m.map) tyre.color.setHex(0x242428);
+              else if (templateKey === 'cement-mixer') tyre.color.multiplyScalar(.17);
+              this.paintMatCache.set(cacheKey, tyre);
+            }
+            changed = true;
+            return tyre;
+          }
 
           // 1. Two-layer Clearcoat Metallic Car Paint (Sketchfab studio PBR quality!)
           if (
@@ -799,18 +736,11 @@ export class VehicleLibrary {
             materialName === 'front_light'
           ) {
             changed = true;
-            const cacheKey = 'shared:headlight_emissive';
-            let cached = this.paintMatCache.get(cacheKey);
-            if (!cached) {
-              cached = new THREE.MeshStandardMaterial({
-                color: 0xffffff,
-                emissive: new THREE.Color(0xfff1cc),
-                emissiveIntensity: 1.7,
-                roughness: 0.1,
-              });
-              this.paintMatCache.set(cacheKey, cached);
-            }
-            return cached;
+            const bulb = m.clone();
+            bulb.emissive.setHex(0xfff1cc);
+            bulb.emissiveIntensity = 0;
+            bulbs.push(bulb);
+            return bulb;
           }
           if (templateKey === 'regional-bus' && materialName === 'display') {
             changed = true;
@@ -885,16 +815,16 @@ export class VehicleLibrary {
     for (const { object, front } of importedWheels) {
       if (!object.parent) continue;
       const hub = new THREE.Group();
-      // Always center the axle hub on the wheel's true geometric bounding-box center
-      // so wheels spin dead-center with zero off-axis wobble!
-      wheelBox.setFromObject(object, true);
       let trueRadius = object.userData.rollingRadius || 0.34;
-      if (!wheelBox.isEmpty()) {
-        wheelBox.getCenter(hub.position);
-        wheelBox.getSize(wheelSize);
-        trueRadius = Math.max(0.16, Math.max(wheelSize.y, wheelSize.z) * 0.5);
-      } else {
+      if (object.userData.fixedAxle) {
         object.getWorldPosition(hub.position);
+      } else {
+        wheelBox.setFromObject(object, true);
+        if (!wheelBox.isEmpty()) {
+          wheelBox.getCenter(hub.position);
+          wheelBox.getSize(wheelSize);
+          trueRadius = Math.max(0.16, Math.max(wheelSize.y, wheelSize.z) * 0.5);
+        }
       }
       const wheelParent = isPlayer ? root : bodyGroup;
       wheelParent.add(hub);
@@ -931,6 +861,7 @@ export class VehicleLibrary {
     const size = new THREE.Vector3();
     box.getSize(size);
 
+    const setLights = fitLights(templateKey, bodyGroup, size.z, bulbs, brakeLightMats);
     // Subtle soft contact shadow plane under the chassis so car always looks grounded
     const isTwoWheeler = kind === 'pulsar_bike' || kind === 'indian_scooter';
     const setRiderPose = isTwoWheeler
@@ -996,45 +927,9 @@ export class VehicleLibrary {
       };
     }
 
-    // Add rear-left & rear-right amber turn indicator pips (zero draw cost when hidden)
-    const isHeavy =
-      kind === 'tata_truck' ||
-      kind === 'tata_signa' ||
-      kind === 'tata_truck_wb' ||
-      kind === 'cement_mixer';
-    // Exclude thin whip antennas (e.g. i20 WRC) from visual body height for blinkers & distant LOD boxes
     const visualHeight = kind === 'wrc_i20' ? 1.36 : size.y;
-    const blinkY = isHeavy ? 1.02 : visualHeight * 0.56;
-    const blinkX = size.x * 0.41;
-    const blinkZ = size.z * 0.495;
-    const leftBlink = new THREE.Mesh(this.sharedBlinkerGeo, this.sharedBlinkerMat);
-    leftBlink.position.set(-blinkX, blinkY, blinkZ);
-    leftBlink.visible = false;
-    const rightBlink = new THREE.Mesh(this.sharedBlinkerGeo, this.sharedBlinkerMat);
-    rightBlink.position.set(blinkX, blinkY, blinkZ);
-    rightBlink.visible = false;
-    bodyGroup.add(leftBlink, rightBlink);
 
-    // High-beam dipper flash group for player car (F key)
-    let dipperGroup: THREE.Group | null = null;
-    if (isPlayer) {
-      dipperGroup = new THREE.Group();
-      for (const sx of [-size.x * 0.34, size.x * 0.34]) {
-        const bulb = new THREE.Mesh(this.sharedDipperGeo, this.sharedDipperMat);
-        bulb.position.set(sx, 0.66, -size.z * 0.5);
-        dipperGroup.add(bulb);
-      }
-      const beam = new THREE.SpotLight(0xfff6d6, 9.0, 95, Math.PI / 5.5, 0.5, 1.2);
-      beam.position.set(0, 0.78, -size.z * 0.46);
-      const target = new THREE.Object3D();
-      target.position.set(0, 0.2, -size.z * 0.5 - 38);
-      dipperGroup.add(beam, target);
-      beam.target = target;
-      dipperGroup.visible = false;
-      bodyGroup.add(dipperGroup);
-    }
-
-    // Lightweight 3-mesh distant LOD proxy for traffic > 110m away (~36 tris vs 100k–358k tris!)
+    // Lightweight distant traffic proxy
     const farProxy = isPlayer ? null : this.createFarProxy(size.x, visualHeight, size.z, paintHex, kind);
     if (farProxy) {
       farProxy.visible = false;
@@ -1070,13 +965,7 @@ export class VehicleLibrary {
           this.interiorMeshes[i].visible = visible;
         }
       },
-      setBlinker(dir: -1 | 0 | 1, lit: boolean) {
-        leftBlink.visible = lit && dir === -1;
-        rightBlink.visible = lit && dir === 1;
-      },
-      setDipper(on: boolean) {
-        if (dipperGroup) dipperGroup.visible = on;
-      },
+      setLights,
       setHoverGlow,
       setRiderPose,
       halfWidth: isTwoWheeler ? Math.max(0.35, Math.min(0.42, size.x * 0.45)) : Math.max(0.62, size.x * 0.5),
@@ -1202,8 +1091,8 @@ export class VehicleLibrary {
       const helmet = new THREE.SphereGeometry(0.155, 12, 10);
       helmet.scale(0.95, 1.02, 1.1);
       // Tinted wrap-around helmet visor facing -Z forward
-      const visor = new THREE.BoxGeometry(0.24, 0.095, 0.12);
-      visor.translate(0, 0.01, -0.12);
+      const visor = new THREE.SphereGeometry(.152,16,6,Math.PI*1.03,Math.PI*.94,1.16,.73);
+      visor.scale(1.018,1,1.17);
       const backpack = new THREE.CapsuleGeometry(0.125, 0.24, 4, 8);
       backpack.scale(1.15, 1.0, 0.62);
       this.riderGeoCache = {
@@ -1384,7 +1273,7 @@ export class VehicleLibrary {
     };
   }
 
-  /** Ultra-lightweight 3-box silhouette proxy rendered beyond 110m (~36 tris, 3 draw calls!) */
+  /** Simplified silhouette for distant traffic. */
   private createFarProxy(
     w: number,
     h: number,
@@ -1400,11 +1289,12 @@ export class VehicleLibrary {
     }
 
     const isTall =
+      kind === 'city_bus' ||
       kind === 'tata_truck' ||
       kind === 'tata_signa' ||
       kind === 'tata_truck_wb' ||
       kind === 'cement_mixer';
-    const lowerH = isTall ? h * 0.78 : h * 0.48;
+    const lowerH = isTall ? h * 0.87 : h * 0.48;
     const body = new THREE.Mesh(this.sharedBoxGeo, paintMat);
     body.scale.set(w * 0.92, lowerH, l * 0.96);
     body.position.set(0, 0.28 + lowerH * 0.5, 0);
@@ -1417,6 +1307,13 @@ export class VehicleLibrary {
       group.add(cabin);
     }
 
+    // Keep contact with the road even after the detailed model is culled.
+    for (const z of [-.31, .31]) {
+      const axle = new THREE.Mesh(this.sharedBoxGeo, this.sharedTireMat);
+      axle.scale.set(w * .87, .35, Math.min(.8, l * .16));
+      axle.position.set(0, .175, l * z);
+      group.add(axle);
+    }
     const tailBar = new THREE.Mesh(this.sharedBoxGeo, this.sharedProxyTailMat);
     tailBar.scale.set(w * 0.72, 0.16, 0.08);
     tailBar.position.set(0, 0.28 + lowerH * 0.55, l * 0.49);
@@ -1571,7 +1468,7 @@ export class VehicleLibrary {
       farProxy: null,
       interiorMeshes: [],
       wheels,
-      frontWheels: [],
+      frontWheels: wheels.filter(w => w.position.z < 0),
       brakeLightMats,
       shadowCasters,
       castShadowEnabled: true,
@@ -1585,8 +1482,9 @@ export class VehicleLibrary {
       },
       setLod() {},
       setInteriorVisible() {},
-      setBlinker() {},
-      setDipper() {},
+      setLights(running, _high, braking) {
+        for (const mat of brakeLightMats) mat.emissiveIntensity = braking ? 3 : running ? .55 : 0;
+      },
       halfWidth,
       halfLength,
       kind,

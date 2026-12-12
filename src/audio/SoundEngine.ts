@@ -1,18 +1,32 @@
 import type { TDPlayerRideId } from '../topdown/TopDownTypes';
 import { EngineVoice } from './EngineVoice';
 
+function makeSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
+  const n = 512;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    curve[i] = Math.tanh(x * amount);
+  }
+  return curve;
+}
+
 /**
- * Procedural Web Audio automotive sound engine:
- * - Ride-specific engine, intake, and turbo voices
- * - Speed-scaled cabin wind & asphalt tire hum
- * - Hard brake / swerve tire scrub
- * - Dual-tone Indian car horn (H)
- * - Stereo Doppler air whoosh when passing traffic
- * - Sideswipe metallic scrape, slipstream boost whoosh, speed-camera shutter, & combo chime
+ * Web Audio sound effects & (for 2D mode) procedural engine synth:
+ * - Authentic Indian dual-tone brassy horns (vehicle-specific pitch & formant)
+ * - Multi-layered crashes (sub thud + sheet-metal crunch + glass/debris scatter)
+ * - Gritty metallic scrapes & stereo Doppler traffic pass bow-waves
+ * - Hollow rubber cone bounce & water-filled barrier thud + splash
+ * - Slipstream turbo-surge boost, musical combo chimes, DSLR speed-cam shutter, & takedown accent
+ * - Optional shared AudioContext & cabin-muffling bus for 3D cockpit acoustics
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private engine: EngineVoice | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
+  private worldBus: BiquadFilterNode | null = null;
+  private uiBus: GainNode | null = null;
+  private crashShaper: WaveShaperNode | null = null;
 
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
@@ -22,29 +36,45 @@ export class SoundEngine {
 
   private hornOsc1: OscillatorNode | null = null;
   private hornOsc2: OscillatorNode | null = null;
+  private hornSub: OscillatorNode | null = null;
+  private hornFormant: BiquadFilterNode | null = null;
   private hornGain: GainNode | null = null;
   private isHornActive = false;
   private noiseBuffer: AudioBuffer | null = null;
+  private whiteNoiseBuffer: AudioBuffer | null = null;
   private vehicleProfile: 'petrol' | 'diesel' | 'rally' | 'bike' = 'petrol';
+  private hornFreqs: [number, number, number] = [412, 518, 1080];
 
   setVehicleProfile(profile: 'petrol' | 'diesel' | 'rally' | 'bike'): void {
     this.vehicleProfile = profile;
-    if (this.ctx && this.hornOsc1 && this.hornOsc2) {
+    if (profile === 'bike') {
+      this.hornFreqs = [510, 638, 1450];
+    } else if (profile === 'diesel') {
+      this.hornFreqs = [332, 418, 760];
+    } else if (profile === 'rally') {
+      this.hornFreqs = [435, 548, 1180];
+    } else {
+      this.hornFreqs = [412, 518, 1080];
+    }
+
+    if (this.ctx && this.hornOsc1 && this.hornOsc2 && this.hornSub && this.hornFormant) {
       const now = this.ctx.currentTime;
-      if (profile === 'bike') {
-        this.hornOsc1.frequency.setTargetAtTime(495, now, 0.02);
-        this.hornOsc2.frequency.setTargetAtTime(615, now, 0.02);
-      } else if (profile === 'diesel') {
-        this.hornOsc1.frequency.setTargetAtTime(345, now, 0.02);
-        this.hornOsc2.frequency.setTargetAtTime(432, now, 0.02);
-      } else {
-        this.hornOsc1.frequency.setTargetAtTime(405, now, 0.02);
-        this.hornOsc2.frequency.setTargetAtTime(510, now, 0.02);
-      }
+      const [f1, f2, formant] = this.hornFreqs;
+      this.hornOsc1.frequency.setTargetAtTime(f1, now, 0.02);
+      this.hornOsc2.frequency.setTargetAtTime(f2, now, 0.02);
+      this.hornSub.frequency.setTargetAtTime(f1 * 0.5, now, 0.02);
+      this.hornFormant.frequency.setTargetAtTime(formant, now, 0.02);
     }
   }
 
-  init(): void {
+  /** Muffle exterior SFX (horns, scrapes, crashes, whooshes) when inside a closed cabin. */
+  setCabinMuffle(closed: boolean): void {
+    if (!this.ctx || !this.worldBus) return;
+    const now = this.ctx.currentTime;
+    this.worldBus.frequency.setTargetAtTime(closed ? 1650 : 18500, now, 0.09);
+  }
+
+  init(sharedCtx?: AudioContext | null, useExternalEngine = false): void {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
@@ -52,15 +82,47 @@ export class SoundEngine {
       return;
     }
 
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    this.ctx = new AudioCtx();
+    if (sharedCtx) {
+      this.ctx = sharedCtx;
+    } else {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+    }
 
-    // Shared 2-second brown/pink-weighted noise buffer for wind, tire scrub, scrape & whooshes
-    const bufLen = this.ctx.sampleRate * 2;
-    this.noiseBuffer = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+    const ctx = this.ctx;
+
+    // Shared safety limiter so heavy crashes + boost + horn never clip harshly
+    const limiter = this.limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -6;
+    limiter.ratio.value = 10;
+    limiter.knee.value = 8;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.09;
+    limiter.connect(ctx.destination);
+
+    // Exterior world SFX bus (responds to cabin window muffle)
+    const worldBus = this.worldBus = ctx.createBiquadFilter();
+    worldBus.type = 'lowpass';
+    worldBus.frequency.value = 18500;
+    worldBus.connect(limiter);
+
+    // Crisp UI/feedback bus (bypasses cabin muffle)
+    const uiBus = this.uiBus = ctx.createGain();
+    uiBus.gain.value = 1;
+    uiBus.connect(limiter);
+
+    // Reusable saturation node for crunchy impacts & scrapes
+    this.crashShaper = ctx.createWaveShaper();
+    this.crashShaper.curve = makeSaturationCurve(3.4);
+    this.crashShaper.oversample = '2x';
+    this.crashShaper.connect(worldBus);
+
+    // 2-second brown/pink-weighted noise buffer for whooshes, rumble & wind
+    const bufLen = ctx.sampleRate * 2;
+    this.noiseBuffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
     const data = this.noiseBuffer.getChannelData(0);
     let lastOut = 0;
     for (let i = 0; i < bufLen; i++) {
@@ -69,68 +131,115 @@ export class SoundEngine {
       data[i] = lastOut * 2.8 + white * 0.14;
     }
 
-    this.engine = new EngineVoice(this.ctx, this.noiseBuffer);
+    // 2-second crisp white noise buffer for metallic crunch, glass, water splash & shutter
+    this.whiteNoiseBuffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const wData = this.whiteNoiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) {
+      wData[i] = Math.random() * 2 - 1;
+    }
 
-    // Cabin wind & asphalt tire rumble
-    const windSrc = this.ctx.createBufferSource();
-    windSrc.buffer = this.noiseBuffer;
-    windSrc.loop = true;
+    // Only allocate the 2D procedural engine/wind/scrub beds when not using 3D RoadAudio/DriveMix
+    if (!useExternalEngine) {
+      this.engine = new EngineVoice(ctx, this.noiseBuffer);
 
-    this.windFilter = this.ctx.createBiquadFilter();
-    this.windFilter.type = 'bandpass';
-    this.windFilter.frequency.value = 220;
-    this.windFilter.Q.value = 0.65;
+      const windSrc = ctx.createBufferSource();
+      windSrc.buffer = this.noiseBuffer;
+      windSrc.loop = true;
 
-    this.windGain = this.ctx.createGain();
-    this.windGain.gain.value = 0;
+      this.windFilter = ctx.createBiquadFilter();
+      this.windFilter.type = 'bandpass';
+      this.windFilter.frequency.value = 220;
+      this.windFilter.Q.value = 0.65;
 
-    windSrc.connect(this.windFilter);
-    this.windFilter.connect(this.windGain);
-    this.windGain.connect(this.ctx.destination);
-    windSrc.start();
+      this.windGain = ctx.createGain();
+      this.windGain.gain.value = 0;
 
-    // Tire scrub / hard brake chirp
-    const scrubSrc = this.ctx.createBufferSource();
-    scrubSrc.buffer = this.noiseBuffer;
-    scrubSrc.loop = true;
+      windSrc.connect(this.windFilter).connect(this.windGain).connect(worldBus);
+      windSrc.start();
 
-    this.scrubFilter = this.ctx.createBiquadFilter();
-    this.scrubFilter.type = 'bandpass';
-    this.scrubFilter.frequency.value = 1450;
-    this.scrubFilter.Q.value = 6.5;
+      const scrubSrc = ctx.createBufferSource();
+      scrubSrc.buffer = this.noiseBuffer;
+      scrubSrc.loop = true;
 
-    this.scrubGain = this.ctx.createGain();
-    this.scrubGain.gain.value = 0;
+      this.scrubFilter = ctx.createBiquadFilter();
+      this.scrubFilter.type = 'bandpass';
+      this.scrubFilter.frequency.value = 1450;
+      this.scrubFilter.Q.value = 6.5;
 
-    scrubSrc.connect(this.scrubFilter);
-    this.scrubFilter.connect(this.scrubGain);
-    this.scrubGain.connect(this.ctx.destination);
-    scrubSrc.start();
+      this.scrubGain = ctx.createGain();
+      this.scrubGain.gain.value = 0;
 
-    // Dual-tone car horn (405 Hz + 510 Hz classic Swift/Indian dual horn)
-    this.hornGain = this.ctx.createGain();
+      scrubSrc.connect(this.scrubFilter).connect(this.scrubGain).connect(worldBus);
+      scrubSrc.start();
+    }
+
+    // Authentic Indian dual-tone brassy horn (Roots/Minda disc & windtone)
+    this.hornGain = ctx.createGain();
     this.hornGain.gain.value = 0;
 
-    const hornFilter = this.ctx.createBiquadFilter();
-    hornFilter.type = 'bandpass';
-    hornFilter.frequency.value = 880;
-    hornFilter.Q.value = 1.4;
+    const hornDrive = ctx.createWaveShaper();
+    hornDrive.curve = makeSaturationCurve(2.2);
 
-    this.hornOsc1 = this.ctx.createOscillator();
+    this.hornFormant = ctx.createBiquadFilter();
+    this.hornFormant.type = 'bandpass';
+    this.hornFormant.frequency.value = this.hornFreqs[2];
+    this.hornFormant.Q.value = 1.6;
+
+    const hornPeak = ctx.createBiquadFilter();
+    hornPeak.type = 'peaking';
+    hornPeak.frequency.value = 1950;
+    hornPeak.Q.value = 2.0;
+    hornPeak.gain.value = 4.5;
+
+    const [f1, f2] = this.hornFreqs;
+    this.hornOsc1 = ctx.createOscillator();
     this.hornOsc1.type = 'sawtooth';
-    this.hornOsc1.frequency.value = 405;
+    this.hornOsc1.frequency.value = f1;
 
-    this.hornOsc2 = this.ctx.createOscillator();
+    this.hornOsc2 = ctx.createOscillator();
     this.hornOsc2.type = 'sawtooth';
-    this.hornOsc2.frequency.value = 510;
+    this.hornOsc2.frequency.value = f2;
 
-    this.hornOsc1.connect(hornFilter);
-    this.hornOsc2.connect(hornFilter);
-    hornFilter.connect(this.hornGain);
-    this.hornGain.connect(this.ctx.destination);
+    this.hornSub = ctx.createOscillator();
+    this.hornSub.type = 'triangle';
+    this.hornSub.frequency.value = f1 * 0.5;
+    const subGain = ctx.createGain();
+    subGain.gain.value = 0.28;
+
+    this.hornOsc1.connect(hornDrive);
+    this.hornOsc2.connect(hornDrive);
+    this.hornSub.connect(subGain).connect(hornDrive);
+    hornDrive.connect(this.hornFormant).connect(hornPeak).connect(this.hornGain);
+    this.hornGain.connect(worldBus);
+
+    // Subtle open-road stereo slapback for the horn so it feels loud and outdoors
+    const slapDelayL = ctx.createDelay(0.15);
+    slapDelayL.delayTime.value = 0.052;
+    const slapPanL = ctx.createStereoPanner();
+    slapPanL.pan.value = -0.65;
+    const slapGain = ctx.createGain();
+    slapGain.gain.value = 0.16;
+    this.hornGain.connect(slapDelayL).connect(slapPanL).connect(slapGain).connect(worldBus);
+
+    const slapDelayR = ctx.createDelay(0.15);
+    slapDelayR.delayTime.value = 0.089;
+    const slapPanR = ctx.createStereoPanner();
+    slapPanR.pan.value = 0.65;
+    this.hornGain.connect(slapDelayR).connect(slapPanR).connect(slapGain);
 
     this.hornOsc1.start();
     this.hornOsc2.start();
+    this.hornSub.start();
+  }
+
+  private panConnect(node: AudioNode, pan: number, dest: AudioNode): void {
+    if (this.ctx && typeof this.ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.01) {
+      const p = this.ctx.createStereoPanner();
+      p.pan.value = Math.max(-0.9, Math.min(0.9, pan));
+      node.connect(p).connect(dest);
+    } else {
+      node.connect(dest);
+    }
   }
 
   setRide(ride: TDPlayerRideId): void {
@@ -163,47 +272,69 @@ export class SoundEngine {
   }
 
   setHorn(pressed: boolean): void {
-    if (!this.ctx || !this.hornGain || pressed === this.isHornActive) return;
+    if (!this.ctx || !this.hornGain || !this.hornOsc1 || !this.hornOsc2 || pressed === this.isHornActive) return;
     this.isHornActive = pressed;
-    this.hornGain.gain.setTargetAtTime(pressed ? 0.11 : 0, this.ctx.currentTime, 0.02);
+    const now = this.ctx.currentTime;
+    if (pressed) {
+      // Quick pitch-up transient mimics an electromagnetic disc / air horn coming up to resonance
+      const [f1, f2] = this.hornFreqs;
+      this.hornOsc1.frequency.cancelScheduledValues(now);
+      this.hornOsc2.frequency.cancelScheduledValues(now);
+      this.hornOsc1.frequency.setValueAtTime(f1 * 0.94, now);
+      this.hornOsc1.frequency.exponentialRampToValueAtTime(f1, now + 0.022);
+      this.hornOsc2.frequency.setValueAtTime(f2 * 0.94, now);
+      this.hornOsc2.frequency.exponentialRampToValueAtTime(f2, now + 0.024);
+      const lvl = this.vehicleProfile === 'bike' ? 0.12 : this.vehicleProfile === 'diesel' ? 0.16 : 0.14;
+      this.hornGain.gain.setTargetAtTime(lvl, now, 0.014);
+    } else {
+      this.hornGain.gain.setTargetAtTime(0, now, 0.024);
+    }
   }
 
+  /** Stereo Doppler pass whoosh + aerodynamic bow-wave thump (heavier for trucks/buses). */
   playPassWhoosh(heavy: boolean, pan: number, speedFactor = 1): void {
-    if (!this.ctx || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-    const dur = heavy ? 0.44 : 0.25;
+    if (!this.ctx || !this.noiseBuffer || !this.worldBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const clampedSpeed = Math.min(1.45, Math.max(0.5, speedFactor));
+    const dur = (heavy ? 0.48 : 0.28) / Math.sqrt(clampedSpeed);
 
-    const src = this.ctx.createBufferSource();
+    // 1. High-speed air rush with Doppler pitch drop
+    const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
-    const filter = this.ctx.createBiquadFilter();
+    const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    const startFreq = (heavy ? 480 : 840) * Math.max(0.75, speedFactor);
-    const endFreq = heavy ? 115 : 220;
+    const startFreq = (heavy ? 540 : 1050) * clampedSpeed;
+    const endFreq = heavy ? 95 : 190;
     filter.frequency.setValueAtTime(startFreq, now);
     filter.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
-    filter.Q.value = heavy ? 1.3 : 1.8;
+    filter.Q.value = heavy ? 1.15 : 1.7;
 
-    const gain = this.ctx.createGain();
-    const peak = (heavy ? 0.22 : 0.12) * Math.min(1.25, Math.max(0.45, speedFactor));
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(peak, now + dur * 0.34);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    const gain = ctx.createGain();
+    const peak = (heavy ? 0.28 : 0.15) * Math.min(1.3, clampedSpeed);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + dur * 0.28);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
-    if (typeof this.ctx.createStereoPanner === 'function') {
-      const panner = this.ctx.createStereoPanner();
-      panner.pan.value = Math.max(-0.85, Math.min(0.85, pan));
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(panner);
-      panner.connect(this.ctx.destination);
-    } else {
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.ctx.destination);
-    }
-
+    src.connect(filter).connect(gain);
+    this.panConnect(gain, pan, this.worldBus);
     src.start(now, Math.random() * 1.1, dur + 0.05);
+
+    // 2. Aerodynamic pressure wave ("thump-whoom") right at closest approach
+    const bow = ctx.createOscillator();
+    bow.type = 'sine';
+    bow.frequency.setValueAtTime(heavy ? 88 : 132, now);
+    bow.frequency.exponentialRampToValueAtTime(heavy ? 32 : 52, now + dur * 0.72);
+    const bowGain = ctx.createGain();
+    const bowPeak = (heavy ? 0.24 : 0.09) * Math.min(1.2, clampedSpeed);
+    bowGain.gain.setValueAtTime(0.0001, now);
+    bowGain.gain.linearRampToValueAtTime(bowPeak, now + dur * 0.22);
+    bowGain.gain.exponentialRampToValueAtTime(0.0001, now + dur * 0.78);
+    bow.connect(bowGain);
+    this.panConnect(bowGain, pan * 0.85, this.worldBus);
+    bow.start(now);
+    bow.stop(now + dur * 0.82);
   }
 
   playNearMiss(combo = 1): void {
@@ -211,116 +342,344 @@ export class SoundEngine {
     this.playChime(1 + Math.min(combo - 1, 6) * 0.08);
   }
 
+  /** Rich harmonic two-note chime that climbs cleanly with combo multiplier. */
   playChime(pitchMult = 1): void {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(587 * pitchMult, now);
-    osc.frequency.exponentialRampToValueAtTime(880 * pitchMult, now + 0.09);
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.08, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-
-    osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.19);
+    if (!this.ctx || !this.uiBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const base = 523.25 * pitchMult; // C5 scaled
+    const notes: Array<[number, number, number, number]> = [
+      [base, 0, 0.16, 0.068],
+      [base * 1.498, 0.045, 0.22, 0.058], // Perfect fifth
+      [base * 2.0, 0.065, 0.26, 0.032],   // Octave shimmer
+    ];
+    for (const [freq, delay, dur, amp] of notes) {
+      const t = now + delay;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(amp, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain).connect(this.uiBus);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
   }
 
+  /** Slipstream / clean-triple nitro surge: sub ignition + rising turbine + harmonic lift. */
   playBoost(): void {
-    if (!this.ctx || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
+    if (!this.ctx || !this.noiseBuffer || !this.worldBus || !this.uiBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
 
-    const filter = this.ctx.createBiquadFilter();
+    // 1. Deep ignition punch
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(64, now);
+    sub.frequency.exponentialRampToValueAtTime(148, now + 0.16);
+    sub.frequency.exponentialRampToValueAtTime(48, now + 0.44);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.0001, now);
+    subGain.gain.linearRampToValueAtTime(0.28, now + 0.03);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+    sub.connect(subGain).connect(this.worldBus);
+    sub.start(now);
+    sub.stop(now + 0.48);
+
+    // 2. Rising pressurized air / turbine roar
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(340, now);
-    filter.frequency.exponentialRampToValueAtTime(1400, now + 0.28);
-    filter.Q.value = 1.6;
+    filter.frequency.setValueAtTime(280, now);
+    filter.frequency.exponentialRampToValueAtTime(2400, now + 0.34);
+    filter.Q.value = 1.9;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.06);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+    src.connect(filter).connect(gain).connect(this.worldBus);
+    src.start(now, 0.2, 0.52);
 
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.14, now + 0.06);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.ctx.destination);
-    src.start(now, 0.2, 0.36);
+    // 3. Uplifting turbine/synth harmonic sweep
+    for (const [f0, f1, amp] of [[220, 440, 0.045], [330, 660, 0.035]] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + 0.36);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(750, now);
+      lp.frequency.exponentialRampToValueAtTime(2800, now + 0.34);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(amp, now + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+      osc.connect(lp).connect(g).connect(this.uiBus);
+      osc.start(now);
+      osc.stop(now + 0.45);
+    }
   }
 
+  /** Crisp DSLR speed-camera mechanical shutter clack + strobe capacitor ping. */
   playCameraFlash(): void {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(1480, now);
-    osc.frequency.setValueAtTime(1960, now + 0.06);
+    if (!this.ctx || !this.whiteNoiseBuffer || !this.uiBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
 
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.09, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    // Two mechanical shutter blades ("ka-chk")
+    for (const [delay, hz, dur, amp] of [[0, 2600, 0.028, 0.16], [0.042, 3400, 0.035, 0.14]] as const) {
+      const t = now + delay;
+      const src = ctx.createBufferSource();
+      src.buffer = this.whiteNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = hz;
+      bp.Q.value = 1.8;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(amp, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(bp).connect(g).connect(this.uiBus);
+      src.start(t, Math.random() * 0.5, dur + 0.01);
+    }
 
-    osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.17);
+    // Subtle high-voltage flash strobe recharge chirp
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1650, now + 0.05);
+    osc.frequency.exponentialRampToValueAtTime(2480, now + 0.22);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now + 0.05);
+    g.gain.linearRampToValueAtTime(0.045, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    osc.connect(g).connect(this.uiBus);
+    osc.start(now + 0.05);
+    osc.stop(now + 0.26);
   }
 
-  playScrape(): void {
-    if (!this.ctx || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
+  /** Gritty metallic guardrail / vehicle sideswipe scrape with sparks & chassis thud. */
+  playScrape(intensity = 0.65, pan = 0): void {
+    if (!this.ctx || !this.whiteNoiseBuffer || !this.worldBus || !this.crashShaper) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const lvl = Math.max(0.3, Math.min(1.25, intensity));
 
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
+    // 1. Harsh metallic grind noise
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1100, now);
-    bp.frequency.exponentialRampToValueAtTime(420, now + 0.26);
-    bp.Q.value = 3.2;
+    bp.frequency.setValueAtTime(1850 + Math.random() * 450, now);
+    bp.frequency.exponentialRampToValueAtTime(520, now + 0.28);
+    bp.Q.value = 3.8;
 
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.24, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.26 * lvl, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.31);
 
-    src.connect(bp);
-    bp.connect(gain);
-    gain.connect(this.ctx.destination);
-    src.start(now, 0.4, 0.3);
+    src.connect(bp).connect(gain);
+    this.panConnect(gain, pan, this.crashShaper);
+    src.start(now, Math.random() * 0.8, 0.34);
 
-    // Sub thump
-    const thump = this.ctx.createOscillator();
+    // 2. Metallic screech resonance
+    const screech = ctx.createOscillator();
+    screech.type = 'sawtooth';
+    screech.frequency.setValueAtTime(1240 + Math.random() * 260, now);
+    screech.frequency.exponentialRampToValueAtTime(640, now + 0.22);
+    const sbp = ctx.createBiquadFilter();
+    sbp.type = 'bandpass';
+    sbp.frequency.value = 1500;
+    sbp.Q.value = 5.5;
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.065 * lvl, now);
+    sGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    screech.connect(sbp).connect(sGain);
+    this.panConnect(sGain, pan, this.worldBus);
+    screech.start(now);
+    screech.stop(now + 0.26);
+
+    // 3. Body panel thump
+    const thump = ctx.createOscillator();
     thump.type = 'triangle';
-    thump.frequency.setValueAtTime(95, now);
-    thump.frequency.exponentialRampToValueAtTime(34, now + 0.18);
-    const tGain = this.ctx.createGain();
-    tGain.gain.setValueAtTime(0.26, now);
-    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    thump.frequency.setValueAtTime(112, now);
+    thump.frequency.exponentialRampToValueAtTime(36, now + 0.16);
+    const tGain = ctx.createGain();
+    tGain.gain.setValueAtTime(0.28 * lvl, now);
+    tGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
     thump.connect(tGain);
-    tGain.connect(this.ctx.destination);
+    this.panConnect(tGain, pan * 0.6, this.worldBus);
     thump.start(now);
-    thump.stop(now + 0.21);
+    thump.stop(now + 0.2);
   }
 
-  playCrash(): void {
-    if (!this.ctx) return;
-    this.playScrape();
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(115, now);
-    osc.frequency.exponentialRampToValueAtTime(24, now + 0.42);
+  /** Hollow rubber traffic cone bounce OR heavy water-filled barrier thud + water slosh. */
+  playKnock(heavy = false, pan = 0): void {
+    if (!this.ctx || !this.whiteNoiseBuffer || !this.worldBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
 
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.38, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+    const hit = (delay: number, scale: number) => {
+      const t = now + delay;
+      // Hollow shell transient
+      const src = ctx.createBufferSource();
+      src.buffer = this.whiteNoiseBuffer!;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(heavy ? 360 : 840, t);
+      bp.frequency.exponentialRampToValueAtTime(heavy ? 140 : 420, t + (heavy ? 0.18 : 0.08));
+      bp.Q.value = heavy ? 3.2 : 4.8;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime((heavy ? 0.36 : 0.22) * scale, t);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + (heavy ? 0.22 : 0.1));
+      src.connect(bp).connect(gain);
+      this.panConnect(gain, pan, this.worldBus!);
+      src.start(t, Math.random() * 0.5, 0.26);
 
-    osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.48);
+      // Resonant hollow drum body
+      const body = ctx.createOscillator();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(heavy ? 155 : 290, t);
+      body.frequency.exponentialRampToValueAtTime(heavy ? 52 : 125, t + (heavy ? 0.14 : 0.08));
+      const bGain = ctx.createGain();
+      bGain.gain.setValueAtTime((heavy ? 0.34 : 0.19) * scale, t);
+      bGain.gain.exponentialRampToValueAtTime(0.0001, t + (heavy ? 0.18 : 0.11));
+      body.connect(bGain);
+      this.panConnect(bGain, pan, this.worldBus!);
+      body.start(t);
+      body.stop(t + 0.2);
+    };
+
+    hit(0, 1.0);
+    if (!heavy) {
+      // Secondary bounce as the cone lands back on the road
+      hit(0.14 + Math.random() * 0.05, 0.42);
+    } else {
+      // Water-filled barrier slosh / burst spray
+      const slosh = ctx.createBufferSource();
+      slosh.buffer = this.whiteNoiseBuffer;
+      const sbp = ctx.createBiquadFilter();
+      sbp.type = 'bandpass';
+      sbp.frequency.setValueAtTime(620, now + 0.02);
+      sbp.frequency.exponentialRampToValueAtTime(2400, now + 0.14);
+      sbp.frequency.exponentialRampToValueAtTime(480, now + 0.38);
+      sbp.Q.value = 1.4;
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.0001, now + 0.02);
+      sg.gain.linearRampToValueAtTime(0.24, now + 0.07);
+      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+      slosh.connect(sbp).connect(sg);
+      this.panConnect(sg, pan, this.worldBus);
+      slosh.start(now + 0.02, Math.random() * 0.7, 0.45);
+    }
+  }
+
+  /** Multi-layered crash: sub-bass impact + sheet-metal crunch + chassis clang + glass/debris tail. */
+  playCrash(intensity = 0.9, pan = 0): void {
+    if (!this.ctx || !this.whiteNoiseBuffer || !this.worldBus || !this.crashShaper) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const lvl = Math.max(0.35, Math.min(1.25, intensity));
+
+    // 1. Heavy low-end chassis impact punch (saturated for weight)
+    const sub = ctx.createOscillator();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(148, now);
+    sub.frequency.exponentialRampToValueAtTime(26, now + 0.36);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.46 * lvl, now);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+    sub.connect(subGain);
+    this.panConnect(subGain, pan * 0.45, this.crashShaper);
+    sub.start(now);
+    sub.stop(now + 0.44);
+
+    // 2. Crumpling sheet-metal crunch burst
+    const crunch = ctx.createBufferSource();
+    crunch.buffer = this.whiteNoiseBuffer;
+    const cFilter = ctx.createBiquadFilter();
+    cFilter.type = 'bandpass';
+    cFilter.frequency.setValueAtTime(1350, now);
+    cFilter.frequency.exponentialRampToValueAtTime(240, now + 0.34);
+    cFilter.Q.value = 1.25;
+    const cGain = ctx.createGain();
+    cGain.gain.setValueAtTime(0.42 * lvl, now);
+    cGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+    crunch.connect(cFilter).connect(cGain);
+    this.panConnect(cGain, pan, this.crashShaper);
+    crunch.start(now, Math.random() * 0.8, 0.42);
+
+    // 3. Inharmonic metallic chassis ring/clang
+    for (const [hz, dur, amp] of [[318, 0.24, 0.11], [547, 0.19, 0.085], [892, 0.14, 0.055]] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(hz * (0.94 + Math.random() * 0.12), now);
+      osc.frequency.exponentialRampToValueAtTime(hz * 0.72, now + dur);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = hz * 1.4;
+      bp.Q.value = 3.5;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(amp * lvl, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(bp).connect(g);
+      this.panConnect(g, pan, this.worldBus);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+
+    // 4. Staggered glass / flying debris scatter tail for medium-to-heavy crashes
+    const shards = lvl > 0.65 ? 6 : 3;
+    for (let i = 0; i < shards; i++) {
+      const delay = 0.045 + i * 0.042 + Math.random() * 0.04;
+      const t = now + delay;
+      const shard = ctx.createBufferSource();
+      shard.buffer = this.whiteNoiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.value = 3200 + Math.random() * 3400;
+      hp.Q.value = 7.5;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime((0.095 - i * 0.01) * lvl, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
+      shard.connect(hp).connect(g);
+      this.panConnect(g, Math.max(-0.85, Math.min(0.85, pan + (Math.random() - 0.5) * 0.9)), this.worldBus);
+      shard.start(t, Math.random() * 0.9, 0.08);
+    }
+  }
+
+  /** Satisfying metallic punch + resonant confirmation when knocking down a vehicle. */
+  playTakedown(pan = 0): void {
+    if (!this.ctx || !this.uiBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const hit = ctx.createOscillator();
+    hit.type = 'triangle';
+    hit.frequency.setValueAtTime(196, now);
+    hit.frequency.exponentialRampToValueAtTime(98, now + 0.14);
+    const hg = ctx.createGain();
+    hg.gain.setValueAtTime(0.16, now);
+    hg.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    hit.connect(hg);
+    this.panConnect(hg, pan * 0.5, this.uiBus);
+    hit.start(now);
+    hit.stop(now + 0.2);
+
+    // Crisp two-tone victory metallic sting
+    for (const [freq, delay, amp] of [[440, 0.02, 0.055], [659.25, 0.075, 0.065]] as const) {
+      const t = now + delay;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(amp, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+      osc.connect(g).connect(this.uiBus);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    }
   }
 }

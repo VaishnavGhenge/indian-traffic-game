@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NH 48 • Pune route comparison</title>
+<style>
+*{box-sizing:border-box}body{background:#0d151a;color:#f1f6f7;font-family:system-ui,sans-serif;margin:0 auto;padding:24px 14px;max-width:1110px}
+header,nav,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header strong{background:#ffcf52;color:#201a0d;border-radius:6px;padding:5px 8px;font-size:14px}a{color:#ffda84}header a{margin-left:auto}h1{font-size:clamp(24px,4vw,45px);margin:18px 0;letter-spacing:-.035em}
+nav{gap:7px}button{font:600 14px system-ui;background:#202f38;color:#c6d8e4;border:0;border-radius:20px;padding:11px 17px;cursor:pointer}
+[aria-pressed=true]{background:#fbc34a;color:#1a1510}
+figure{margin:18px 0;position:relative;overflow:hidden;border-radius:15px;--split:48%;background:#23313a}
+img{width:100%;display:block}#old{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+span{position:absolute;top:10px;background:#091016d9;border-radius:6px;padding:6px 12px;font-size:13px;font-weight:700}
+#before{left:10px}#after{right:10px}
+#cut{position:absolute;left:var(--split);top:0;height:100%;width:2px;background:white}
+#cut:before{content:'↔';display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:#ffcf52;color:#13191b;font-size:24px;position:absolute;top:50%;transform:translate(-50%,-50%)}
+input{cursor:ew-resize;position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;touch-action:pan-y}
+figure:focus-within{outline:3px solid #ffcf52}p,footer{font-size:14px;line-height:1.6;color:#b6c7d2}footer{border-top:1px solid #30404b;padding-top:14px;margin-top:20px}
+</style>
+<header><strong>NH 48</strong> PUNE &nbsp; / &nbsp; 3D <a href="/3d.html">Play the route ↗</a></header>
+<h1>Wakad to Radha Chowk</h1>
+<nav aria-label="Scene"></nav>
+<figure>
+<img id="new" alt="Updated scene"><img id="old" alt="Earlier scene">
+<span id="before">Before</span><span id="after">After</span>
+<div id="cut"></div>
+<input aria-label="Reveal earlier scene" type="range" value="48" min="0" max="100">
+</figure>
+<p id="caption"></p>
+<p>Drag the gold handle to compare the two renders. The game camera and traffic were staged for comparison. Vehicle colours and rain can vary. The garage views frame each vehicle separately.</p>
+<footer>Photo references
+<a href="https://www.freepressjournal.in/pune/puneri-metro-completes-60-metre-footbridge-at-wakad-chowk-on-mumbai-pune-highway-to-improve-pedestrian-safety">Wakad</a>
+<a href="https://www.hindustantimes.com/pune-news/expanding-pune-baner-balewadi-residents-association-plays-a-crucial-role-in-developing-balewadi-village/story-mmlYHXmX6vB9fgNFpV7t4K.html">Balewadi</a>
+<a href="https://www.esakal.com/pune/radha-chowk-traffic-jam-daily-struggle-for-commuters-amp17">Radha Chowk</a>
+</footer>
+<script>
+const scenes=[
+['Wakad','chase','35 m · The footbridge, louvred station and median rail at sunset.'],
+['Service road','market','211 m · Marathi shopfronts, balconies and pedestrians along the service road.'],
+['Rain','night','191 m · Wet asphalt, irregular puddles, shop lighting and streetlamp glow.'],
+['Balewadi','city','1,110 m · The approach to the metro works.'],
+['Vehicles','garage','The auto, scooter and both cargo trucks have new bodies.'],
+['Sports complex','sport','1,291 m · Updated view toward the stadium and metro works.',true],
+['Radha Chowk','radha','3,072 m · Updated view of the junction approach, construction fence and Marathi signage.',true]
+];
+const el=id=>document.getElementById(id);
+const slider=document.querySelector('input'),fig=document.querySelector('figure');
+function reveal(){
+ fig.style.setProperty('--split',slider.value+'%');
+ el('before').hidden=slider.value<16;
+ el('after').hidden=slider.value>84;
+}
+slider.oninput=reveal;
+for(const [title,key,caption,single] of scenes){
+ const button=document.createElement('button');
+ button.textContent=title;
+ document.querySelector('nav').append(button);
+ button.onclick=()=>{
+  document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+  el('new').src='new'+key+'.jpg';
+  if(!single)el('old').src='old'+key+'.jpg';
+  slider.value=single?0:48;slider.hidden=el('cut').hidden=!!single;
+  reveal();
+  el('caption').textContent=caption;
+ };
+}
+document.querySelector('button').click();
+</script>
+</html>

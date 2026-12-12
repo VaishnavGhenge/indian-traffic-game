@@ -51,3 +51,21 @@ export function roadworkClearance(s: number, halfLength: number): number | undef
   if (s + halfLength < ROADWORK_START_S || s - halfLength > ROADWORK_END_S) return;
   return roadworkConeOffset(s + halfLength) - 0.24;
 }
+
+export type RoadworkPropKind = 'cone' | 'barrier';
+
+/** Cones along the lane 2 closure and the barriers inside it, cones first. Shared by the sim and the renderer. */
+export function roadworkPropLayout(): Array<{ kind: RoadworkPropKind; s: number; lat: number }> {
+  const out: Array<{ kind: RoadworkPropKind; s: number; lat: number }> = [];
+  for (let i = 0; i < 8; i++) {
+    const s = ROADWORK_START_S + (i / 7) * ROADWORK_TAPER_LENGTH;
+    out.push({ kind: 'cone', s, lat: roadworkConeOffset(s) });
+  }
+  for (let s = ROADWORK_START_S + 28; s <= ROADWORK_END_S; s += 9) {
+    out.push({ kind: 'cone', s, lat: roadworkConeOffset(s) });
+  }
+  for (const s of [ROADWORK_START_S + 26, ROADWORK_START_S + 56, ROADWORK_START_S + 86]) {
+    out.push({ kind: 'barrier', s, lat: FORWARD_LANE_OFFSETS[CLOSED_LANE] });
+  }
+  return out;
+}

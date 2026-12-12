@@ -16,6 +16,7 @@
       href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800;1,900&family=Overpass:wght@400;500;600;700;800&family=Overpass+Mono:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
+    <link rel="stylesheet" href="/src/drive3d.css" />
   </head>
   <body>
     <div id="app">
@@ -45,7 +46,7 @@
           <div class="loading-track">
             <div id="loading-bar" class="loading-fill" style="width: 8%"></div>
           </div>
-          <p class="loading-tip">Tip: a near miss adds time to the clock. A scrape costs body.</p>
+          <p class="loading-tip">Try the cockpit camera in rainy night mode.</p>
         </div>
       </section>
 
@@ -54,7 +55,12 @@
           <header class="gantry-sign">
             <div class="board-heading">
               <span class="route-shield">NH 48</span>
-              <span class="board-region">Pune Express · 3D</span>
+              <label class="quality-label">Graphics
+                <select id="graphics-quality" aria-label="Graphics quality">
+                  <option value="low">Low</option><option value="medium">Medium</option>
+                  <option value="high">High</option><option value="ultra">Ultra</option>
+                </select>
+              </label>
               <a href="/" class="view-switch-link">2D view <span aria-hidden="true">↗</span></a>
             </div>
 
@@ -72,7 +78,8 @@
 
           <div class="board-body">
             <div class="mode-tabs" role="tablist" aria-label="Game mode">
-              <button id="tab-solo" class="mode-tab active" type="button" role="tab" aria-selected="true">Solo drive</button>
+              <button id="tab-solo" class="mode-tab active" type="button" role="tab" aria-selected="true">Free drive</button>
+              <button id="tab-timed" class="mode-tab" type="button" role="tab" aria-selected="false">Time trial</button>
               <button id="tab-lan" class="mode-tab" type="button" role="tab" aria-selected="false">LAN race <span class="tab-pill">2-4P</span></button>
             </div>
 
@@ -173,14 +180,20 @@
             <div class="board-options">
               <div id="traffic-label" class="section-label">Pune traffic</div>
               <div class="segmented-row diff-row" id="difficulty-buttons" role="group" aria-labelledby="traffic-label">
-                <button class="seg-btn" type="button" data-difficulty="light" aria-pressed="false">6:30 AM<small>Light</small></button>
-                <button class="seg-btn active" type="button" data-difficulty="moderate" aria-pressed="true">2:00 PM<small>Moderate</small></button>
-                <button class="seg-btn" type="button" data-difficulty="heavy" aria-pressed="false">5:30 PM<small>Rush hour</small></button>
+                <button class="seg-btn" type="button" data-difficulty="light" aria-pressed="false">Light</button>
+                <button class="seg-btn active" type="button" data-difficulty="moderate" aria-pressed="true">Moderate</button>
+                <button class="seg-btn" type="button" data-difficulty="heavy" aria-pressed="false">Rush hour</button>
               </div>
             </div>
 
             <div id="solo-actions">
-              <button id="start-btn" type="button" class="primary-btn">Start 3D drive <span aria-hidden="true">→</span></button>
+              <div id="weather-options" class="segmented-row" role="group" aria-label="Conditions">
+                <button class="seg-btn" data-weather="day" aria-pressed="false">☀ Day</button>
+                <button class="seg-btn active" data-weather="sunset" aria-pressed="true">◒ Sunset</button>
+                <button class="seg-btn" data-weather="rain" aria-pressed="false">☂ Rainy night</button>
+              </div>
+              <p class="drive-goal">Wakad to Radha Chowk · No timer or damage limit</p>
+              <button id="start-btn" type="button" class="primary-btn">Start free drive <span aria-hidden="true">→</span></button>
             </div>
 
             <footer class="board-footer">
@@ -188,22 +201,46 @@
                 <summary>Controls</summary>
                 <div class="controls-grid">
                   <div><kbd>W</kbd><kbd>↑</kbd> Throttle</div>
-                  <div><kbd>S</kbd><kbd>↓</kbd> Brake</div>
+                  <div><kbd>S</kbd><kbd>↓</kbd> Brake (hold when stopped to reverse)</div>
                   <div><kbd>A</kbd><kbd>D</kbd> Steer</div>
                   <div><kbd>Space</kbd> Handbrake</div>
                   <div><kbd>C</kbd> Camera</div>
+                  <div><kbd>O</kbd> Cockpit window</div>
                   <div><kbd>F</kbd> Dipper</div>
+                  <div><kbd>Q</kbd><kbd>E</kbd> Indicators</div>
+                  <div><kbd>L</kbd> Headlights</div>
                   <div><kbd>H</kbd> Horn</div>
-                  <div><kbd>R</kbd> Restart</div>
+                  <div><kbd>R</kbd> Restart</div><div><kbd>Esc</kbd> Pause</div>
                 </div>
-                <p class="touch-help">Tilt the phone or hold an arrow to steer. Auto gas keeps you accelerating; Brake and Drift sit under your thumbs.</p>
+                <p class="touch-help">Hold an arrow to steer. Hold Brake when stopped to reverse. Auto gas starts on. Tap Tilt to switch to motion steering.</p>
               </details>
             </footer>
           </div>
         </div>
       </section>
 
+      <section id="pause-panel" class="overlay hidden" aria-label="Drive paused">
+        <div class="pause-card">
+          <span class="route-shield">NH 48</span>
+          <h1>Drive paused</h1>
+          <button id="resume-drive" class="primary-btn">Resume →</button>
+          <div class="car-options">
+          <button id="headlights" class="secondary-btn">Lights · Auto</button>
+          <button id="window-audio" class="secondary-btn" aria-pressed="false">Cockpit window · Closed</button></div>
+          <button id="retry-drive" class="secondary-btn">Restart drive</button>
+          <button id="exit-drive" class="secondary-btn">Route board</button>
+        </div>
+      </section>
       <div id="hud" class="hidden">
+        <div id="pass-meter" aria-label="Clean passes toward boost"><span>Boost</span><i></i><i></i><i></i></div>
+        <div id="signals" role="group" aria-label="Turn signals">
+          <button data-signal="-1" aria-pressed="false" aria-label="Left indicator" title="Left indicator (Q)">⬅</button>
+          <button data-signal="1" aria-pressed="false" aria-label="Right indicator" title="Right indicator (E)">➡</button>
+        </div>
+        <button id="camera-drive" aria-label="Change camera" title="Camera (C)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg>
+        </button>
+        <button id="pause-drive" aria-label="Pause drive" title="Pause (Esc)">Ⅱ</button>
         <div class="hud-top">
           <div class="hud-left">
             <div id="clock-chip" class="metric-chip clock-chip">
@@ -286,27 +323,27 @@
         </div>
 
         <div id="touch-controls" class="touch-controls" role="group" aria-label="Mobile driving controls">
-          <div class="touch-corner touch-corner-left">
-            <button type="button" class="touch-pill" data-drive="horn" aria-label="Horn">Horn</button>
-            <button type="button" class="touch-pill" data-drive="dipper" aria-label="Dipper">Dip</button>
-            <button type="button" class="touch-pedal touch-brake" data-drive="brake">Brake</button>
-          </div>
-
-          <div class="touch-center-bar">
-            <div id="tilt-indicator" class="tilt-indicator hidden" aria-hidden="true">
-              <div id="tilt-dot" class="tilt-dot"></div>
+          <div class="drive-bank">
+            <div class="drive-row">
+              <button class="touch-pill" data-drive="horn">Horn</button>
+              <button class="touch-pill" data-drive="dipper">Dip</button>
+              <button id="touch-tilt-btn" class="touch-mode-chip">Tilt</button>
             </div>
-            <div id="touch-steer-fallback" class="touch-steer-fallback hidden" role="group" aria-label="Touch steering">
-              <button type="button" data-drive="left" aria-label="Steer left">‹</button>
-              <button type="button" data-drive="right" aria-label="Steer right">›</button>
+            <div id="tilt-indicator" class="tilt-indicator hidden" aria-hidden="true"><div id="tilt-dot" class="tilt-dot"></div></div>
+            <div id="touch-steer-fallback" class="touch-steer-fallback" role="group" aria-label="Touch steering">
+              <button data-drive="left" aria-label="Steer left">❮</button>
+              <button data-drive="right" aria-label="Steer right">❯</button>
             </div>
-            <button id="touch-tilt-btn" type="button" class="touch-mode-chip">Tilt: Off</button>
           </div>
-
-          <div class="touch-corner touch-corner-right">
-            <button id="touch-auto" type="button" class="touch-pill" aria-pressed="true">Auto</button>
-            <button type="button" class="touch-pill" data-drive="handbrake">Drift</button>
-            <button id="touch-gas" type="button" class="touch-pedal touch-gas" data-drive="throttle">Gas</button>
+          <div class="drive-bank">
+            <div class="drive-row">
+              <button id="touch-auto" class="touch-pill" aria-pressed="true">Auto gas</button>
+              <button class="touch-pill" data-drive="handbrake">Drift</button>
+            </div>
+            <div class="drive-row pedals">
+              <button class="touch-pedal touch-brake" data-drive="brake">Brake</button>
+              <button id="touch-gas" class="touch-pedal touch-gas" data-drive="throttle">Gas</button>
+            </div>
           </div>
         </div>
       </div>
@@ -344,6 +381,6 @@
         <button id="spectate-results" type="button" class="spectate-results" aria-pressed="true">Results</button>
       </nav>
     </div>
-    <script type="module" src="/src/topdown/main2d.ts"></script>
+    <script type="module" src="/src/topdown/main3d.ts"></script>
   </body>
 </html>

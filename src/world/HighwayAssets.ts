@@ -5,6 +5,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 export interface HighwayAssets {
   asphalt: THREE.Texture;
   asphaltNormal: THREE.Texture;
+  asphaltRough: THREE.Texture;
   gravel: THREE.Texture;
   dryField: THREE.Texture;
   concrete: THREE.Texture;
@@ -18,16 +19,17 @@ export async function loadHighwayAssets(renderer: THREE.WebGLRenderer): Promise<
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
   async function loadTexture(name: string, colorSpace: THREE.ColorSpace = THREE.SRGBColorSpace): Promise<THREE.Texture> {
-    const texture = await textures.loadAsync(`/textures/${name}.webp`);
+    const texture = await textures.loadAsync('/textures/' + name + (name === 'asphalt-rough' ? '.jpg' : '.webp'));
     texture.colorSpace = colorSpace;
     texture.anisotropy = anisotropy;
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     return texture;
   }
 
-  const [asphalt, asphaltNormal, gravel, dryField, concrete, treeA, treeB, grass] = await Promise.all([
+  const [asphalt, asphaltNormal, asphaltRough, gravel, dryField, concrete, treeA, treeB, grass] = await Promise.all([
     loadTexture('asphalt'),
     loadTexture('asphalt-normal', THREE.NoColorSpace),
+    loadTexture('asphalt-rough', THREE.NoColorSpace),
     loadTexture('gravel'),
     loadTexture('dry-field'),
     loadTexture('concrete'),
@@ -36,5 +38,5 @@ export async function loadHighwayAssets(renderer: THREE.WebGLRenderer): Promise<
     models.loadAsync('/models/bermuda-grass.glb'),
   ]);
 
-  return { asphalt, asphaltNormal, gravel, dryField, concrete, broadleaf: [treeA.scene, treeB.scene], grass: grass.scene };
+  return { asphalt, asphaltNormal, asphaltRough, gravel, dryField, concrete, broadleaf: [treeA.scene, treeB.scene], grass: grass.scene };
 }
