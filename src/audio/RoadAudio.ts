@@ -118,6 +118,27 @@ export class RoadAudio {
     this.nextThunderAt = ctx.currentTime + 6 + Math.random() * 8;
   }
 
+  private updateRail(metro?: MetroProximity | null, insulated = false): void {
+    if(!this.ctx)return;
+    const t=this.ctx.currentTime;
+    // Subtle spatial rail rumble & electric traction hum when a Pune Metro Line 3 train glides past
+    if (this.metroRumble && this.metroRumbleFilter && this.metroMotor && this.metroMotorGain && this.metroPan) {
+      if (metro && metro.distS < 95 && metro.speed > 1.5) {
+        const prox = Math.max(0, 1 - metro.distS / 95);
+        const env = prox * prox * Math.min(1, metro.speed / 18) * (insulated ? 0.48 : 1);
+        this.metroPan.pan.setTargetAtTime(Math.tanh(metro.lateralDelta / 22), t, 0.08);
+        this.metroRumbleFilter.frequency.setTargetAtTime(160 + metro.speed * 7.5, t, 0.08);
+        this.metroRumble.gain.setTargetAtTime(0.11 * env, t, 0.09);
+        this.metroMotor.frequency.setTargetAtTime(220 + metro.speed * 15, t, 0.08);
+        this.metroMotorGain.gain.setTargetAtTime(0.018 * env, t, 0.09);
+      } else {
+        this.metroRumble.gain.setTargetAtTime(0, t, 0.12);
+        this.metroMotorGain.gain.setTargetAtTime(0, t, 0.12);
+      }
+    }
+
+  }
+
   stop(): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
@@ -201,21 +222,7 @@ export class RoadAudio {
       speedNorm * (wet ? .18 : .055) * roughBoost * (insulated ? .52 : 1), t, .08,
     );
 
-    // Subtle spatial rail rumble & electric traction hum when a Pune Metro Line 3 train glides past
-    if (this.metroRumble && this.metroRumbleFilter && this.metroMotor && this.metroMotorGain && this.metroPan) {
-      if (metro && metro.distS < 95 && metro.speed > 1.5) {
-        const prox = Math.max(0, 1 - metro.distS / 95);
-        const env = prox * prox * Math.min(1, metro.speed / 18) * (insulated ? 0.48 : 1);
-        this.metroPan.pan.setTargetAtTime(Math.tanh(metro.lateralDelta / 22), t, 0.08);
-        this.metroRumbleFilter.frequency.setTargetAtTime(160 + metro.speed * 7.5, t, 0.08);
-        this.metroRumble.gain.setTargetAtTime(0.11 * env, t, 0.09);
-        this.metroMotor.frequency.setTargetAtTime(220 + metro.speed * 15, t, 0.08);
-        this.metroMotorGain.gain.setTargetAtTime(0.018 * env, t, 0.09);
-      } else {
-        this.metroRumble.gain.setTargetAtTime(0, t, 0.12);
-        this.metroMotorGain.gain.setTargetAtTime(0, t, 0.12);
-      }
-    }
+    this.updateRail(metro,insulated);
 
     // Mula bridge concrete expansion joints: front + rear axle double thump + suspension slap
     if (s >= 560 && s <= 765 && s - this.lastS > 0 && s - this.lastS < 4 &&

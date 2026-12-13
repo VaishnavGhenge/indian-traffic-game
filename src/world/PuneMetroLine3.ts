@@ -347,6 +347,25 @@ export class PuneMetroLine3 {
     addMerged(parapetParts, concreteMat);
     addMerged(pinkParts, pinkAccentMat);
 
+    // Short instanced sections keep sleepers outside the cab view culled.
+    const tieGeo=new THREE.BoxGeometry(2.42,.115,.24);
+    const tieMat=new THREE.MeshStandardMaterial({color:0x655f59,roughness:.89});
+    for(let start=METRO_START_S;start<METRO_END_S;start+=100){
+      const ties=new THREE.InstancedMesh(tieGeo,tieMat,250);
+      let n=0;
+      for(let i=0;i<125;i++){
+        const s=start+i*.8;
+        const sample=this.road.sampleAtS(s);
+        for(const side of [TRACK_UP_OFFSET,TRACK_DOWN_OFFSET]){
+          this.road.getWorldPosition(s,METRO_LATERAL+side,RAIL_TOP_Y-.088,dummy.position);
+          dummy.rotation.set(sample.pitch,sample.yaw,0,'YXZ');
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          ties.setMatrixAt(n++,dummy.matrix);
+        }
+      }
+      this.scene.add(ties);
+    }
     // 3. Dual standard-gauge steel rails (4 continuous ribbons) + overhead catenary contact wires
     const railParts: THREE.BufferGeometry[] = [];
     const wireParts: THREE.BufferGeometry[] = [];
@@ -598,6 +617,21 @@ export class PuneMetroLine3 {
         car.add(doorFrame);
       }
 
+      // Recessed door panels and individual windows on the boarding side.
+      if(isMiddle && direction===1){
+        for(const sign of [-1,1]){
+          const door=new THREE.Mesh(new THREE.BoxGeometry(.06,2.17,.81),doorSeamMat);
+          door.position.set(-1.54,1.95,sign*.43);
+          const pane=new THREE.Mesh(new THREE.BoxGeometry(.045,1.02,.58),darkMaskMat);
+          pane.position.set(-1.59,2.26,sign*.43);
+          car.add(door,pane);
+          for(let i=1;i<5;i++){
+            const trim=new THREE.Mesh(new THREE.BoxGeometry(.06,1.08,.14),darkMaskMat);
+            trim.position.set(-1.51,2.26,sign*(i*1.86+.1));
+            car.add(trim);
+          }
+        }
+      }
       // Roof HVAC air-conditioning units
       for (const hz of [-4.2, 4.2]) {
         const hvac = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.36, 2.8), roofMat);

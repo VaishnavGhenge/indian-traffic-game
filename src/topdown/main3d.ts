@@ -1301,7 +1301,7 @@ function setPaused(value: boolean): void {
     sound.stopEngine();
     roadAudio.stop();
     sound.setHorn(false);
-    const remaining = Math.max(0, Number(hudDist.textContent));
+    const remaining = Math.max(0,(TD_ROAD_LENGTH-sim.player.s)/1000);
     document.getElementById('pause-info')!.textContent =
       `${specName.textContent} · ${remaining.toFixed(2)} km to Radha Chowk`;
     document.getElementById('resume-drive')?.focus();
