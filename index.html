@@ -32,7 +32,7 @@
           <header class="gantry-sign">
             <div class="board-heading">
               <span class="route-shield">NH 48</span>
-              <span class="board-region">Pune Express · 2D</span>
+              <span class="board-region">Pune Express · 2.5D</span>
               <a href="/3d.html" class="view-switch-link">3D view <span aria-hidden="true">↗</span></a>
             </div>
 
@@ -166,21 +166,30 @@
                 <summary>Controls</summary>
                 <div class="controls-grid">
                   <div><kbd>W</kbd><kbd>↑</kbd> Throttle</div>
-                  <div><kbd>S</kbd><kbd>↓</kbd> Brake</div>
+                  <div><kbd>S</kbd><kbd>↓</kbd> Brake · Hold to reverse</div>
                   <div><kbd>A</kbd><kbd>D</kbd> Steer</div>
                   <div><kbd>Space</kbd> Handbrake</div>
                   <div><kbd>F</kbd> Dipper</div>
                   <div><kbd>H</kbd> Horn</div>
                   <div><kbd>R</kbd> Restart</div>
                 </div>
-                <p class="touch-help">Tilt the phone or hold an arrow to steer. Auto gas keeps you accelerating; Brake and Drift sit under your thumbs.</p>
+                <p class="touch-help">Hold an arrow to steer or tap Tilt. Hold Brake at a stop to reverse. Tap Auto to switch to manual gas.</p>
               </details>
             </footer>
           </div>
         </div>
       </section>
 
+      <dialog id="race-pause" aria-labelledby="pause-title">
+        <span class="route-shield">NH 48</span>
+        <h1 id="pause-title">Race paused</h1>
+        <p id="pause-stats"></p>
+        <button type="button" class="primary-btn" id="race-resume">Resume <span>→</span></button>
+        <button type="button" class="secondary-btn" id="race-retry">Restart race</button>
+        <button type="button" class="secondary-btn" id="race-menu">Route board</button>
+      </dialog>
       <div id="hud" class="hidden">
+        <button type="button" id="pause-race" aria-label="Pause race" title="Pause (Esc)">Ⅱ</button>
         <div class="hud-top">
           <div class="hud-left">
             <div id="clock-chip" class="metric-chip clock-chip">
@@ -228,7 +237,7 @@
               <span><kbd>Space</kbd> Drift</span>
               <span><kbd>H</kbd> Horn</span>
               <span><kbd>F</kbd> Dipper</span>
-              <span><kbd>R</kbd> Restart</span>
+              <span><kbd>Esc</kbd> Pause</span><span><kbd>R</kbd> Restart</span>
             </div>
           </div>
 
@@ -262,27 +271,27 @@
         </div>
 
         <div id="touch-controls" class="touch-controls" role="group" aria-label="Mobile driving controls">
-          <div class="touch-corner touch-corner-left">
-            <button type="button" class="touch-pill" data-drive="horn" aria-label="Horn">Horn</button>
-            <button type="button" class="touch-pill" data-drive="dipper" aria-label="Dipper">Dip</button>
-            <button type="button" class="touch-pedal touch-brake" data-drive="brake">Brake</button>
-          </div>
-
-          <div class="touch-center-bar">
-            <div id="tilt-indicator" class="tilt-indicator hidden" aria-hidden="true">
-              <div id="tilt-dot" class="tilt-dot"></div>
+          <div class="thumb-bank">
+            <div>
+              <button type="button" data-drive="horn">Horn</button>
+              <button type="button" data-drive="dipper" aria-label="Dipper">Dip</button>
+              <button type="button" id="touch-tilt-btn">Tilt</button>
             </div>
-            <div id="touch-steer-fallback" class="touch-steer-fallback hidden" role="group" aria-label="Touch steering">
-              <button type="button" data-drive="left" aria-label="Steer left">‹</button>
-              <button type="button" data-drive="right" aria-label="Steer right">›</button>
+            <div id="tilt-indicator" class="tilt-indicator hidden" aria-hidden="true"><div id="tilt-dot" class="tilt-dot"></div></div>
+            <div id="touch-steer-fallback" class="touch-steer-fallback" role="group" aria-label="Touch steering">
+              <button type="button" data-drive="left" aria-label="Steer left">❮</button>
+              <button type="button" data-drive="right" aria-label="Steer right">❯</button>
             </div>
-            <button id="touch-tilt-btn" type="button" class="touch-mode-chip">Tilt: Off</button>
           </div>
-
-          <div class="touch-corner touch-corner-right">
-            <button id="touch-auto" type="button" class="touch-pill" aria-pressed="true">Auto</button>
-            <button type="button" class="touch-pill" data-drive="handbrake">Drift</button>
-            <button id="touch-gas" type="button" class="touch-pedal touch-gas" data-drive="throttle">Gas</button>
+          <div class="thumb-bank">
+            <div>
+              <button id="touch-auto" type="button" aria-pressed="true">Auto gas</button>
+              <button type="button" data-drive="handbrake">Drift</button>
+            </div>
+            <div class="race-pedals">
+              <button type="button" data-drive="brake">Brake<small>Hold for R</small></button>
+              <button id="touch-gas" type="button" data-drive="throttle">Gas</button>
+            </div>
           </div>
         </div>
       </div>

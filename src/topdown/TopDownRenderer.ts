@@ -1,3 +1,4 @@
+import {asphaltGrain,canopy} from './RoadArt';
 import type { Racer } from './LanProtocol';
 import { TD_PLAYER_SPECS } from './TopDownTypes';
 import { TDAgent, TopDownSim } from './TopDownSim';
@@ -37,6 +38,10 @@ export class TopDownRenderer {
   private width = 1280;
   private height = 720;
   private dpr = 1;
+  private grain:CanvasPattern;
+  private trees=[0,1,2].map(canopy);
+  private anchor=.76;
+  private resized=true;
   private camS = 16;
   private camX = -7;
   private zoom = 20; // pixels per meter
@@ -44,12 +49,14 @@ export class TopDownRenderer {
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
+    this.grain=this.ctx.createPattern(asphaltGrain(),'repeat')!;
     this.generateSkyline();
     this.resize();
   }
 
   resize(): void {
     this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.resized=true;
     this.width = this.canvas.clientWidth;
     this.height = this.canvas.clientHeight;
     const pixelWidth = Math.round(this.width * this.dpr);
@@ -100,7 +107,7 @@ export class TopDownRenderer {
   /** Converts highway-world (x, s) to screen (sx, sy) where +s goes UP on screen */
   private toScreen(worldX: number, s: number): [number, number] {
     const sx = this.width * 0.5 + (worldX - this.camX) * this.zoom;
-    const sy = this.height * 0.78 - (s - this.camS) * this.zoom;
+    const sy = this.height * this.anchor - (s - this.camS) * this.zoom;
     return [sx, sy];
   }
 
@@ -108,16 +115,21 @@ export class TopDownRenderer {
     const ctx = this.ctx;
     const p = sim.player;
     const speedNorm = Math.min(1, p.speed / 44);
-    const roadZoom = 21.5 - speedNorm * 6.5;
-    const targetZoom = touchRace ? Math.min(roadZoom, this.width / 24, this.height / 26) : roadZoom;
-    this.zoom += (targetZoom - this.zoom) * (1 - Math.exp(-4.5 * dt));
-
+    // Fit more traffic ahead at speed. Keep the car clear of the portrait control banks.
+    const portrait = touchRace && this.height > this.width;
+    this.anchor = portrait ? Math.max(.52,Math.min(.71, 1 - 192 / this.height)) : .76;
+    const targetZoom = Math.max(1,Math.min(20 - 6 * speedNorm, this.width / 24, this.height / (27 + 14 * speedNorm)));
     const playerWorldX = tdRoadCenterX(p.s) + p.lateral;
-    // Keep player vehicle comfortably anchored near lower-quarter of viewport at ALL speeds!
-    const lookAheadS = p.s + 1.5 + speedNorm * 3.0;
-    this.camS += (lookAheadS - this.camS) * (1 - Math.exp(-14 * dt));
-    const lateralLookAhead = touchRace ? 0.6 : 2.2;
-    this.camX += (playerWorldX + lateralLookAhead - this.camX) * (1 - Math.exp(-7 * dt));
+    const snap = this.resized || Math.abs(this.camS - p.s) > 30;
+    this.resized=false;
+    this.zoom += (targetZoom - this.zoom) * (snap ? 1 : 1 - Math.exp(-6 * dt));
+    this.camS = p.s;
+    const bend = tdRoadCenterX(p.s + 18) - tdRoadCenterX(p.s);
+    // Let the car cross the screen during a lane change. Follow it further
+    // onto the service road so the controls stay clear of the vehicle.
+    const offset = Math.max(-3, Math.min(3, (p.lateral - TD_FORWARD_LANES[1]) * .65));
+    const targetX = playerWorldX - offset + (touchRace ? 0 : 1.4) + bend * .4;
+    this.camX += (targetX - this.camX) * (snap ? 1 : 1 - Math.exp(-9 * dt));
 
     const shake = p.cameraShake * p.cameraShake * 9;
     const sxOff = shake > 0.1 ? (Math.random() - 0.5) * shake : 0;
@@ -140,6 +152,8 @@ export class TopDownRenderer {
 
     // 3. Road carriageways, parallel service roads, slip-ramps, lane markings & curbs
     this.drawHighwaySurface(ctx, viewMinS, viewMaxS);
+
+    this.drawVerge(ctx,viewMinS,viewMaxS);
 
     // 4. Tire skid marks
     this.drawSkidMarks(ctx, sim, viewMinS, viewMaxS);
@@ -182,6 +196,25 @@ export class TopDownRenderer {
       p.wheelPhase, '#facc15', '#1e293b', p.lean, p.headYaw, true, p.bodyRoll, p.bodyPitch
     );
 
+    if (p.draftCharge > .02 || p.boostTimer > 0) {
+      const [x,y] = this.toScreen(playerWorldX,p.s);
+      const tail=y+TD_VEHICLE_SPECS[p.kind].length*this.zoom*.5;
+      const boosting=p.boostTimer>0;
+      const progress=boosting?p.boostTimer/2:Math.min(1,p.draftCharge/.7);
+      ctx.save();
+      ctx.translate(x,tail);
+      if(boosting){
+        const streak=ctx.createLinearGradient(0,0,0,this.zoom*3);
+        streak.addColorStop(0,'#82fffbee');streak.addColorStop(1,'#13c4ff00');
+        ctx.fillStyle=streak;
+        for(const side of [-1,1])ctx.fillRect(side*this.zoom*.52-2,0,4,this.zoom*3);
+      }
+      ctx.fillStyle='#071625';ctx.fillRect(-23,5,46,7);
+      ctx.fillStyle=boosting?'#64ffef':progress>=1?'#aaff69':'#ffcb47';
+      ctx.fillRect(-21,7,42*progress,3);
+      ctx.restore();
+    }
+
     // 7b. Minimal impact sparks
     if (sim.sparks.length > 0) {
       ctx.save();
@@ -206,6 +239,34 @@ export class TopDownRenderer {
 
     // 9. 2.5D Angled Parallax Buildings (Wakad, Balewadi, Mhalunge, Stadium, Hotel Orchid)
     this.drawBuildings25D(ctx, viewMinS, viewMaxS);
+
+    // In compact views the HUD can hide the next vehicle until late in a pass.
+    if(touchRace && !p.reverse && p.speed>10){
+      const top = portrait ? 94 : 82;
+      let closest=1.65;
+      let threat:TDAgent|undefined;
+      for(const a of sim.agents){
+        if(Math.abs(a.lateral-p.lateral)>p.halfW+a.halfW+.2)continue;
+        const closing=p.speed-a.direction*a.speed;
+        const gap=a.s-p.s-p.halfL-a.halfL;
+        if(closing>4 && gap>0 && gap<closest*closing){
+          closest=gap/closing;
+          threat=a;
+        }
+      }
+      if(threat){
+        const [x,y]=this.toScreen(tdRoadCenterX(threat.s)+threat.lateral,threat.s);
+        if(y+threat.halfL*this.zoom<top+10){
+          ctx.save();
+          ctx.translate(Math.max(16,Math.min(this.width-16,x)),top);
+          ctx.lineJoin='round';
+          ctx.beginPath();ctx.moveTo(-9,6);ctx.lineTo(0,0);ctx.lineTo(9,6);
+          ctx.lineWidth=7;ctx.strokeStyle='#121c28';ctx.stroke();
+          ctx.lineWidth=4;ctx.strokeStyle=closest<1?'#ff6956':'#ffd144';ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
 
     // 10. Subtle 5:30 PM West Pune golden-hour sunlight wash
     const sunGrad = ctx.createLinearGradient(this.width, 0, 0, this.height);
@@ -284,9 +345,23 @@ export class TopDownRenderer {
     this.drawRibbon(ctx, s0, s1, TD_MAIN_LEFT_EDGE, -TD_MEDIAN_HALF, '#383d44');
     this.drawRibbon(ctx, s0, s1, TD_MEDIAN_HALF, -TD_MAIN_LEFT_EDGE, '#383d44');
 
+    // Anchor grain to the road so the texture moves with the lane markings.
+    const [originX,originY]=this.toScreen(0,0);
+    const scale=this.zoom/17;
+    this.grain.setTransform(new DOMMatrix().translate(originX,originY).scale(scale));
+    ctx.fillStyle=this.grain;
+    ctx.fillRect(0,0,this.width,this.height);
+    for(const side of [-1,1]){
+      const x=side*13.04;
+      this.drawRibbon(ctx,s0,s1,x-.075,x+.075,'#e5ddc4');
+    }
     // Tire-wear darker tracks along forward lanes
     for (const lx of TD_FORWARD_LANES) {
-      this.drawRibbon(ctx, s0, s1, lx - 0.9, lx + 0.9, 'rgba(18, 20, 24, 0.22)', 16);
+      for(const side of [-1,1]){
+        const center=lx+side*.77;
+        this.drawRibbon(ctx,s0,s1,center-.3,center+.3,'#0a14221f',10);
+        this.drawRibbon(ctx,s0,s1,center-.51,center+.51,'#07131f0d',10);
+      }
     }
 
     // Raised median planter with dark-green shrubs
@@ -364,6 +439,45 @@ export class TopDownRenderer {
       }
     }
     ctx.stroke();
+  }
+
+  private drawVerge(ctx:CanvasRenderingContext2D,minS:number,maxS:number){
+    const z=this.zoom;
+    for(let s=Math.floor(minS/2)*2;s<maxS;s+=2){
+      const [x,y]=this.toScreen(tdRoadCenterX(s),s);
+      const seed=Math.abs(Math.imul(s,1597334677));
+      const span=(1.9+seed%12/20)*z;
+      ctx.fillStyle='#09132159';
+      ctx.beginPath();ctx.ellipse(x+z*.54,y+z*.42,span*.54,span*.53,0,0,Math.PI*2);ctx.fill();
+      ctx.drawImage(this.trees[seed%3],x-span*.5,y-span*.5,span,span);
+      if(s%6===0){
+        for(const sign of [-1,1]){
+          ctx.fillStyle='#ffe79d';
+          ctx.fillRect(x+sign*1.72*z-1,y,2,Math.max(2,z*.24));
+        }
+      }
+      if(s%4===0 && (s<TD_MULA_START-12||s>TD_MULA_END+12)){
+        for(const sign of [-1,1]){
+          const tx=x+sign*(25.7+seed%9*.28)*z;
+          const r=z*(2.3+seed%17*.09);
+          if(tx+r*2<0||tx-r*2>this.width)continue;
+          ctx.fillStyle='#09131c66';
+          ctx.beginPath();ctx.ellipse(tx+r*.54,y+r*.5,r,r*.95,0,0,Math.PI*2);ctx.fill();
+          ctx.drawImage(this.trees[(seed+sign+1)%3],tx-r,y-r,2*r,2*r);
+        }
+      }
+      if(s%32===0){
+        ctx.save();ctx.translate(x,y);ctx.scale(z,z);
+        ctx.strokeStyle='#06122138';ctx.lineWidth=.19;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(6,4);ctx.stroke();
+        ctx.fillStyle='#323c48';ctx.fillRect(-3.4,-.1,6.8,.2);
+        ctx.fillStyle='#bac6cc';ctx.fillRect(-3.4,-.12,6.8,.085);
+        for(const sign of [-1,1]){
+          ctx.fillStyle='#263445';ctx.fillRect(sign*3.4-.28,-.19,.56,.38);
+          ctx.fillStyle='#fff0be';ctx.fillRect(sign*3.4-.2,-.1,.4,.2);
+        }
+        ctx.restore();
+      }
+    }
   }
 
   private drawSkidMarks(ctx: CanvasRenderingContext2D, sim: TopDownSim, minS: number, maxS: number): void {
@@ -662,8 +776,22 @@ export class TopDownRenderer {
       this.roundRect(ctx, -w * 0.48, -l * 0.49, w * 0.96, l * 0.98, Math.min(w * 0.28, 6));
       ctx.fill();
 
-      // Hood & glasshouse
-      ctx.fillStyle = '#111827';
+      // Metallic shoulders, moulded bonnet and reflective glass.
+      const finish=ctx.createLinearGradient(-w*.5,0,w*.5,0);
+      finish.addColorStop(0,'#0005');finish.addColorStop(.13,'#fff8');finish.addColorStop(.29,'#fff1');
+      finish.addColorStop(.7,'#0001');finish.addColorStop(.88,'#0004');finish.addColorStop(1,'#0009');
+      ctx.fillStyle=finish;ctx.fill();
+      ctx.fillStyle='#172434';
+      for(const side of [-1,1]){
+        ctx.fillRect(side*w*.49-w*.09,-l*.17,w*.18,l*.055);
+        ctx.fillStyle='#faffff';ctx.fillRect(side*w*.3-w*.1,-l*.46,w*.2,l*.045);
+        ctx.fillStyle='#172434';
+      }
+      ctx.fillRect(-w*.14,-l*.48,w*.28,l*.035);
+      const glass=ctx.createLinearGradient(-w*.38,-l*.25,w*.18,l*.25);
+      glass.addColorStop(0,'#141e2c');glass.addColorStop(.16,'#658396');glass.addColorStop(.23,'#39526a');
+      glass.addColorStop(.52,'#0a1624');glass.addColorStop(1,'#2b475e');
+      ctx.fillStyle=glass;
       this.roundRect(ctx, -w * 0.4, -l * 0.24, w * 0.8, l * 0.58, 4);
       ctx.fill();
 
@@ -673,6 +801,12 @@ export class TopDownRenderer {
       ctx.fillStyle = kind === 'creta' ? '#181c22' : color;
       this.roundRect(ctx, -w * 0.36 + rx, -l * 0.1 + ry, w * 0.72, l * 0.36, 3);
       ctx.fill();
+
+      ctx.fillStyle=finish;ctx.fill();
+      ctx.fillStyle='#ffffff4d';
+      ctx.fillRect(-w*.32+rx,-l*.087+ry,w*.64,1);
+      ctx.fillStyle='#1d2736';
+      ctx.fillRect(-w*.15,l*.415,w*.3,l*.036);
 
       // i20 WRC rally stripes & rear wing
       if (kind === 'i20') {
@@ -758,6 +892,8 @@ export class TopDownRenderer {
       const cx = tdRoadCenterX(g.s);
       const [lx, sy] = this.toScreen(cx + TD_MAIN_LEFT_EDGE - 0.6, g.s);
       const [rx] = this.toScreen(cx - TD_MEDIAN_HALF + 0.6, g.s);
+      ctx.save();
+      ctx.globalAlpha = .16 + .84 * Math.min(1,Math.abs(g.s-this.camS)/13);
       // Shadow
       ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
       ctx.fillRect(lx, sy + 6, rx - lx, 14);
@@ -771,7 +907,8 @@ export class TopDownRenderer {
       ctx.font = '700 10px Inter, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(g.label, (lx + rx) * 0.5, sy);
+      ctx.fillText(g.label, (lx + rx) * 0.5, sy,rx-lx-8);
+      ctx.restore();
     }
   }
 

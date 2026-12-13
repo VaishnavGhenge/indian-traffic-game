@@ -1,4 +1,5 @@
 import '../style.css';
+import '../race2d.css';
 import { LanSocket, lanRequest } from './LanClient';
 import type {
   AgentDyn,
@@ -13,9 +14,10 @@ import type {
   Session,
 } from './LanProtocol';
 import { SoundEngine } from '../audio/SoundEngine';
-import { TDAgent, TDInput, TopDownSim } from './TopDownSim';
+import type { TDAgent, TDInput } from './TopDownSim';
+import { Drive2DSim } from './Drive2DSim';
 import { TopDownRenderer } from './TopDownRenderer';
-import { TopDown3DRenderer, type GameRenderer } from './TopDown3DRenderer';
+import type { GameRenderer } from './TopDown3DRenderer';
 import {
   TD_DIFFICULTIES,
   TD_FORWARD_LANES,
@@ -76,9 +78,7 @@ const hudRpm = document.getElementById('hud-rpm') as HTMLDivElement;
 const integrityPips = document.querySelectorAll<HTMLSpanElement>('#hud-integrity .integrity-pip');
 const hudBodyPct = document.getElementById('hud-body-pct');
 const hudDraftTag = document.getElementById('hud-draft-tag')!;
-const loadingScreen = document.getElementById('loading-screen');
-const loadingStatus = document.getElementById('loading-status');
-const loadingBar = document.getElementById('loading-bar') as HTMLDivElement | null;
+
 const viewSwitchLink = document.querySelector<HTMLAnchorElement>('.view-switch-link');
 
 const endBadge = document.getElementById('end-badge')!;
@@ -96,27 +96,14 @@ const markers = TD_LANDMARKS.map((lm, i) => {
   return { ...lm, el };
 });
 
-const is3DMode = document.documentElement.dataset.renderer === '3d';
-const sim = new TopDownSim('swift');
-const renderer: GameRenderer = is3DMode ? new TopDown3DRenderer(canvas) : new TopDownRenderer(canvas);
+const sim = new Drive2DSim('swift');
+const renderer: GameRenderer = new TopDownRenderer(canvas);
 const sound = new SoundEngine();
 
 if (viewSwitchLink && location.search) {
   const targetUrl = new URL(viewSwitchLink.getAttribute('href') || '/', location.origin);
   targetUrl.search = location.search;
   viewSwitchLink.href = targetUrl.pathname + targetUrl.search;
-}
-
-if (is3DMode && renderer.init) {
-  void renderer.init((pct, label) => {
-    if (loadingBar) loadingBar.style.width = `${pct}%`;
-    if (loadingStatus) loadingStatus.textContent = label;
-  }).catch((err) => {
-    console.warn('3D init warning:', err);
-  }).finally(() => {
-    loadingScreen?.classList.add('hidden');
-    if (state === 'menu') startScreen.classList.remove('hidden');
-  });
 }
 
 let state: TDGameState = 'menu';
@@ -812,7 +799,7 @@ async function connectLan(action: 'create' | 'join'): Promise<void> {
     const baseUrl = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && session.urls.length
       ? session.urls[0]
       : `${location.origin}/`;
-    const pagePath = is3DMode ? '/3d.html' : '/';
+    const pagePath = '/';
     inviteUrl = `${baseUrl.replace(/\/$/, '')}${pagePath}?room=${session.room.code}`;
     lanAddress.textContent = inviteUrl;
     lanAddress.classList.remove('hidden');
@@ -989,7 +976,29 @@ function updateIntegrity(): void {
   }
 }
 
+const pauseDialog = document.querySelector<HTMLDialogElement>('#race-pause')!;
+const pauseRace = document.getElementById('pause-race')!;
+function pauseSolo(): void {
+  if (session || state !== 'playing' || pauseDialog.open) return;
+  clearControls();
+  sound.stopEngine();
+  sound.setHorn(false);
+  document.getElementById('pause-stats')!.textContent =
+    `${((TD_ROAD_LENGTH - sim.player.s) / 1000).toFixed(2)} km left · ${formatTime(timeLeft)} remaining`;
+  pauseDialog.showModal();
+}
+function resumeSolo(): void {
+  lastTime = performance.now();
+  pauseDialog.close();
+}
+pauseRace.addEventListener('click', pauseSolo);
+pauseDialog.addEventListener('cancel', e => { e.preventDefault(); resumeSolo(); });
+document.getElementById('race-resume')!.addEventListener('click', resumeSolo);
+document.getElementById('race-retry')!.addEventListener('click', () => { resumeSolo(); startRun(); });
+document.getElementById('race-menu')!.addEventListener('click', () => { resumeSolo(); backToMenu(); });
+
 function startRun(): void {
+  pauseRace.hidden = !!session;
   resetSpectate();
   resetTouchControls();
   sound.init();
@@ -1159,6 +1168,16 @@ menuBtn.addEventListener('click', () => session ? leaveLan() : backToMenu());
 
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
+  if (pauseDialog.open) {
+    if (e.code === 'KeyP' && !e.repeat) resumeSolo();
+    return;
+  }
+  if (state === 'playing' && !session && (e.code === 'Escape' || e.code === 'KeyP')) {
+    e.preventDefault();
+    if (!e.repeat) pauseSolo();
+    return;
+  }
+  if (state === 'playing' && (e.code.startsWith('Arrow') || e.code === 'Space')) e.preventDefault();
   if (isSpectating() && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
     e.preventDefault();
     if (!e.repeat) cycleSpectate(e.code === 'ArrowLeft' ? -1 : 1);
@@ -1188,7 +1207,7 @@ window.addEventListener('keyup', (e) => {
   if (e.code === 'KeyF') input.dipper = false;
 });
 
-window.addEventListener('blur', () => {
+function clearControls(): void {
   input.throttle = false;
   input.brake = false;
   input.handbrake = false;
@@ -1197,7 +1216,8 @@ window.addEventListener('blur', () => {
   input.horn = false;
   input.dipper = false;
   resetTouchControls();
-});
+}
+window.addEventListener('blur', () => { clearControls(); pauseSolo(); });
 window.addEventListener('resize', () => renderer.resize());
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 
@@ -1218,7 +1238,7 @@ let autoGas = true;
 let touchUI = false;
 
 // === Phone Gravity / Tilt Steering ===
-let tiltEnabled = true;
+let tiltEnabled = false;
 let tiltListening = false;
 let tiltHasData = false;
 let tiltZeroDeg: number | null = null;
@@ -1236,7 +1256,7 @@ function updateTiltUI(): void {
   const usingTilt = tiltEnabled && tiltHasData;
   tiltIndicator.classList.toggle('hidden', !usingTilt);
   touchSteerFallback.classList.toggle('hidden', usingTilt);
-  touchTiltBtn.textContent = usingTilt ? 'Tilt: On' : tiltEnabled ? 'Enable Tilt' : 'Tilt: Off';
+  touchTiltBtn.textContent = usingTilt ? 'Tilt on' : 'Tilt';
   touchTiltBtn.setAttribute('aria-pressed', String(usingTilt));
 }
 
@@ -1322,7 +1342,6 @@ function enableTouchUI(): void {
   touchUI = true;
   document.body.classList.add('touch-active');
   setAutoGas(true);
-  startTiltListeners();
   updateTiltUI();
 }
 
@@ -1383,7 +1402,7 @@ function setAutoGas(enabled: boolean): void {
 touchAuto.addEventListener('click', () => setAutoGas(!autoGas));
 
 touchTiltBtn.addEventListener('click', () => {
-  if (tiltEnabled && tiltHasData) {
+  if (tiltEnabled) {
     tiltEnabled = false;
     tiltAxis = 0;
     updateTiltUI();
@@ -1410,7 +1429,7 @@ function resetTouchControls(): void {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) resetTouchControls();
+  if (document.hidden) { clearControls(); pauseSolo(); }
 });
 
 function getActiveInput(): TDInput {
@@ -1444,7 +1463,7 @@ sim.reset(selectedDiff, false);
 let lastTime = performance.now();
 function loop(now: number): void {
   requestAnimationFrame(loop);
-  if (document.hidden) return;
+  if (document.hidden || pauseDialog.open) return;
   const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
 
@@ -1495,7 +1514,9 @@ function loop(now: number): void {
     const kmh = sim.player.speed * 3.6;
 
     const { gear, rpmNorm, shiftTimer, braking } = sim.player;
-    const engineLoaded = frameInput.throttle && !frameInput.brake && !(braking && sim.player.kind !== 'pulsar');
+    const engineLoaded = sim.player.reverse
+      ? frameInput.brake && !frameInput.throttle
+      : frameInput.throttle && !frameInput.brake && !(braking && sim.player.kind !== 'pulsar');
     sound.updateEngine(rpmNorm, kmh, engineLoaded, shiftTimer > 0, res.tireScrub);
     sound.setHorn(frameInput.horn);
     if (res.passEvent) {
@@ -1515,7 +1536,7 @@ function loop(now: number): void {
         sim.player.draftCharge = 0;
         sound.playBoost();
         score += 150 * combo;
-        showToast('SLIPSTREAM BOOST! +150');
+        showToast(`SLIPSTREAM BOOST! +${150 * combo}`);
       } else {
         sim.player.draftCharge = Math.max(0, sim.player.draftCharge - dt * 1.4);
       }
@@ -1614,8 +1635,8 @@ function loop(now: number): void {
     clockChip.classList.toggle('clock-warn', !session && timeLeft <= 15 && timeLeft > 7);
     clockChip.classList.toggle('clock-crit', !session && timeLeft <= 7);
     hudScore.textContent = Math.round(score).toLocaleString();
-    hudSpeed.textContent = String(Math.round(kmh));
-    hudGear.textContent = String(gear);
+    hudSpeed.textContent = String(Math.round(Math.abs(sim.player.vLong) * 3.6));
+    hudGear.textContent = sim.player.reverse ? 'R' : String(gear);
     hudRpm.style.width = `${Math.round(rpmNorm * 100)}%`;
     const dialMax = TD_PLAYER_SPECS[sim.player.rideId].maxSpeedKmh;
     const sweepDeg = Math.min(246, (kmh / dialMax) * 246);
