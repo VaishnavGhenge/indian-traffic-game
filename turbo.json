@@ -1,0 +1,14 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "tasks": {
+    "build": {
+      "env": ["VITE_RACE_ORIGIN"],
+      "outputs": ["dist/**"],
+      "tags": ["ci"]
+    },
+    "build:race": {
+      "outputs": ["server/cloud/race.cjs"],
+      "tags": ["ci"]
+    }
+  }
+}
