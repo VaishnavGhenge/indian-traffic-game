@@ -26,10 +26,76 @@ try {
     assert.ok(Math.abs(p.heading) < 0.01, 'continued turning after release');
     return (p.lateral - start) * Math.sign(side);
   }
+  function checkCorrection(ride, hz, speed, side, braking) {
+    const sim = new Drive2DSim(ride);
+    sim.reset('light', true);
+    sim.agents = [];
+    const p = sim.player;
+    p.speed = p.vLong = speed / 3.6;
+    const turn = Math.round(hz * 0.55);
+    let switchAt = 0;
+    let peak = 0;
+    let delay = 0;
+    for (let i = 0; i < 2 * hz; i++) {
+      const axis = i < turn ? side : i < 2 * turn ? -side : 0;
+      const brake = braking && i >= turn && i < turn + 0.4 * hz;
+      const result = sim.step(
+        1 / hz,
+        {
+          ...gas,
+          left: axis < 0,
+          right: axis > 0,
+          throttle: !brake,
+          brake,
+        },
+        true,
+        true,
+      );
+      assert.equal(result.impact, 'none');
+      if (i === turn - 1) switchAt = p.lateral;
+      const drift = (p.lateral - switchAt) * side;
+      if (i >= turn && drift > peak) {
+        peak = drift;
+        delay = (i + 1 - turn) / hz;
+      }
+    }
+    const label = [ride, hz, speed, side, braking].join('/');
+    assert.ok(peak < 0.95, label + ' overshoot ' + peak);
+    assert.ok(delay < 0.3, label + ' correction delay ' + delay);
+    assert.ok((p.lateral - switchAt) * side < 0, label + ' failed to turn back');
+    assert.ok(Math.abs(p.heading) < 0.01, label + ' did not straighten');
+  }
+  function checkStop(ride, hz, speed, throttle) {
+    const sim = new Drive2DSim(ride);
+    sim.reset('light', true);
+    sim.agents = [];
+    const p = sim.player;
+    p.speed = p.vLong = speed / 3.6;
+    const start = p.s;
+    const pedals = { ...gas, brake: true, throttle };
+    for (let i = 0; i < 3 * hz && p.speed > 0; i++) {
+      const previous = p.speed;
+      sim.step(1 / hz, pedals, true, true);
+      assert.ok(p.speed < previous, ride + ' brake did not slow immediately');
+    }
+    assert.equal(p.speed, 0);
+    const distance = p.s - start;
+    const bounds = { 54: [5, 9], 100: [15, 24], 140: [27, 41] }[speed];
+    assert.ok(distance > bounds[0] && distance < bounds[1], ride + ' stopping distance ' + distance);
+    for (let i = 0; i < hz * (throttle ? 1 : 0.2); i++) sim.step(1 / hz, pedals, true, true);
+    assert.equal(p.reverse, false);
+    sim.step(1 / hz, gas, true, true);
+    assert.ok(p.speed > 0);
+    return distance;
+  }
   for (const ride of Object.keys(TD_PLAYER_SPECS)) {
     for (const hz of [30, 60, 120]) {
       for (const speed of [54, 100, 140]) {
+        const stop = checkStop(ride, hz, speed, false);
+        assert.ok(Math.abs(stop - checkStop(ride, hz, speed, true)) < 0.01);
         for (const side of [-1, 1]) {
+          checkCorrection(ride, hz, speed, side, true);
+          checkCorrection(ride, hz, speed, side, false);
           const change = run(Drive2DSim, ride, hz, speed, 0.8, side);
           const reference = run(Drive3DSim, ride, hz, speed, 0.8, side);
           assert.ok(Math.abs(change - reference) < 0.1, ride + ' steering differs from 3D');
@@ -41,7 +107,7 @@ try {
         }
       }
     }
-    console.log(ride, 'tap, lane change, release and tilt passed');
+    console.log(ride, 'tap, lane change, countersteering, braking, release and tilt passed');
   }
 } finally {
   await vite.close();

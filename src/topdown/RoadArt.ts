@@ -11,6 +11,21 @@ export function asphaltGrain() {
     pixels.data[i + 3] = seed % 16;
   }
   ctx.putImageData(pixels, 0, 0);
+  // Fine stone chips, feathered tar repairs and hairline cracks.
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < 600; i++) {
+    ctx.fillStyle = i % 2 ? '#ffedca19' : '#00091624';
+    ctx.fillRect(random()*256, random()*256, .5 + random()*1.3, 1 + random()*2);
+  }
+  for (let i = 0; i < 4; i++) {
+    let x = random()*256, y = random()*256;
+    ctx.beginPath();
+    ctx.moveTo(x,y);
+    for (let j=0;j<10;j++) ctx.lineTo(x += random()*8-4, y += random()*5);
+    ctx.strokeStyle = '#07111f36';
+    ctx.lineWidth = .85;
+    ctx.stroke();
+  }
   return tile;
 }
 

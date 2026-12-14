@@ -4,11 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#06100c" />
-    <title>NH-48 Express: Wakad to Radha Chowk</title>
+    <title>Traffic Rush India · 2.5D</title>
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d6e3f'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-family='sans-serif' font-weight='800' font-size='22' fill='%23fff'%3ENH48%3C/text%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d6e3f'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-family='sans-serif' font-weight='800' font-size='22' fill='%23fff'%3ETR%3C/text%3E%3C/svg%3E"
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -20,6 +20,8 @@
   <body>
     <div id="app">
       <canvas id="game-canvas"></canvas>
+      <div id="race-shot" aria-hidden="true"></div>
+      <button type="button" id="exit-replay" class="hidden">Replay · ½ speed　✕ Exit</button>
       <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
       <div id="countdown-banner" class="countdown-banner hidden" aria-live="assertive">
         <div class="start-lights" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -31,19 +33,19 @@
         <div class="route-board">
           <header class="gantry-sign">
             <div class="board-heading">
-              <span class="route-shield">NH 48</span>
-              <span class="board-region">Pune Express · 2.5D</span>
+              <span class="route-shield">TR 01</span>
+              <span class="board-region">Highway Sprint · 2.5D</span>
               <a href="/3d.html" class="view-switch-link">3D view <span aria-hidden="true">↗</span></a>
             </div>
 
             <div class="board-destinations">
-              <div class="board-origin"><span class="origin-tag">From</span> <span lang="mr">वाकड</span> <span>Wakad</span></div>
+              <div class="board-origin">River Bridge → City Gate</div>
               <div class="board-destination">
                 <svg class="board-arrow" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 44V8M10 21 24 7l14 14" /></svg>
-                <h1 id="route-title"><span lang="mr">राधा चौक</span> <span class="dest-en">Radha Chowk</span></h1>
+                <h1 id="route-title"><span lang="mr">ट्रॅफिक रश इंडिया</span> <span class="dest-en">Traffic Rush India</span></h1>
                 <span class="board-km"><strong>3.2</strong> km</span>
               </div>
-              <p class="board-distance">Mula Bridge · Metro Line 3 · Balewadi Service Road</p>
+              <p class="board-distance">River Bridge · Metro Works · Market Junction</p>
               <p id="menu-best" class="board-best hidden"></p>
             </div>
           </header>
@@ -51,9 +53,20 @@
           <div class="board-body">
             <div class="mode-tabs" role="tablist" aria-label="Game mode">
               <button id="tab-solo" class="mode-tab active" type="button" role="tab" aria-selected="true">Solo drive</button>
-              <button id="tab-lan" class="mode-tab" type="button" role="tab" aria-selected="false">LAN race <span class="tab-pill">2-4P</span></button>
+              <button id="tab-lan" class="mode-tab" type="button" role="tab" aria-selected="false">Multiplayer <span class="tab-pill">2-4P</span></button>
             </div>
 
+            <div class="event-grid">
+              <label>Route<select id="course"></select></label>
+              <label>Conditions<select id="sky"></select></label>
+              <label data-solo-only>Event<select id="event-mode"><option value="solo">Time trial</option><option value="race">Race 3 rivals</option></select></label>
+              <label data-solo-only class="ghost-toggle"><input id="ghost" type="checkbox" checked /> Best ghost</label>
+            </div>
+            <div class="career-tools" data-solo-only>
+              <button class="dark-btn dark-btn-accent" id="tour">Career</button>
+              <button class="dark-btn" id="garage">Garage <span id="wallet"></span></button>
+              <button class="dark-btn" id="records">Leaderboard</button>
+            </div>
             <div id="lan-panel" class="lan-panel hidden">
               <div id="lan-setup" class="lan-setup">
                 <div class="lan-field">
@@ -61,8 +74,14 @@
                   <input id="lan-name" class="dark-input" type="text" maxlength="16" placeholder="Your name (optional)" autocomplete="off" />
                 </div>
 
+                <div class="public-races">
+                  <button class="primary-btn" id="quick-match" type="button">Quick match</button>
+                  <button class="secondary-btn" id="browse-rooms" type="button">Open rooms</button>
+                  <button class="secondary-btn" id="global-times" type="button">Global times</button>
+                  <p>Quick match joins or hosts your selected event. Public races share your driver name, vehicle and finish time.</p>
+                </div>
                 <button id="lan-host" type="button" class="primary-btn">
-                  <span class="btn-label">Host a LAN room</span> <span class="btn-arrow" aria-hidden="true">→</span>
+                  <span class="btn-label">Host private room</span> <span class="btn-arrow" aria-hidden="true">→</span>
                 </button>
 
                 <div class="lan-divider"><span>or join with a code</span></div>
@@ -71,7 +90,7 @@
                   <input
                     id="lan-code"
                     class="dark-input code-input"
-                    aria-label="5-letter room code"
+                    aria-label="5-character room code"
                     placeholder="CODE"
                     minlength="5"
                     maxlength="5"
@@ -101,6 +120,11 @@
                 </div>
                 <ul id="lan-roster" class="lan-roster" aria-live="polite"></ul>
 
+                <label class="contact-option hidden">
+                  <input id="player-contact" type="checkbox" checked />
+                  <span>Player collisions</span>
+                  <small id="contact-state"></small>
+                </label>
                 <p id="lan-status" class="lan-status" role="status">Waiting for players to join…</p>
 
                 <div id="lan-actions" class="lan-actions">
@@ -149,11 +173,11 @@
             </div>
 
             <div class="board-options">
-              <div id="traffic-label" class="section-label">Pune traffic</div>
+              <div id="traffic-label" class="section-label">Traffic density</div>
               <div class="segmented-row diff-row" id="difficulty-buttons" role="group" aria-labelledby="traffic-label">
-                <button class="seg-btn" type="button" data-difficulty="light" aria-pressed="false">6:30 AM<small>Light</small></button>
-                <button class="seg-btn active" type="button" data-difficulty="moderate" aria-pressed="true">2:00 PM<small>Moderate</small></button>
-                <button class="seg-btn" type="button" data-difficulty="heavy" aria-pressed="false">5:30 PM<small>Rush hour</small></button>
+                <button class="seg-btn" type="button" data-difficulty="light" aria-pressed="false">Light<small>Free flow</small></button>
+                <button class="seg-btn active" type="button" data-difficulty="moderate" aria-pressed="true">Moderate<small>Steady</small></button>
+                <button class="seg-btn" type="button" data-difficulty="heavy" aria-pressed="false">Heavy<small>Rush hour</small></button>
               </div>
             </div>
 
@@ -171,7 +195,7 @@
                   <div><kbd>Space</kbd> Handbrake</div>
                   <div><kbd>F</kbd> Dipper</div>
                   <div><kbd>H</kbd> Horn</div>
-                  <div><kbd>R</kbd> Restart</div>
+                  <div data-solo-only><kbd>R</kbd> Restart</div>
                 </div>
                 <p class="touch-help">Hold an arrow to steer or tap Tilt. Hold Brake at a stop to reverse. Tap Auto to switch to manual gas.</p>
               </details>
@@ -180,8 +204,12 @@
         </div>
       </section>
 
+      <dialog id="career-dialog" aria-labelledby="career-title">
+        <header><h2 id="career-title"></h2><form method="dialog"><button class="dark-btn">Close</button></form></header>
+        <div id="career-body"></div>
+      </dialog>
       <dialog id="race-pause" aria-labelledby="pause-title">
-        <span class="route-shield">NH 48</span>
+        <span class="route-shield">TR 01</span>
         <h1 id="pause-title">Race paused</h1>
         <p id="pause-stats"></p>
         <button type="button" class="primary-btn" id="race-resume">Resume <span>→</span></button>
@@ -202,11 +230,11 @@
             </div>
           </div>
 
-          <section class="navigation-strip" aria-label="Route to Radha Chowk">
-            <span class="route-shield">NH 48</span>
+          <section class="navigation-strip" aria-label="Route to City Gate">
+            <span class="route-shield">TR 01</span>
             <div class="navigation-main">
               <div class="navigation-line">
-                <span class="nav-dest"><span lang="mr">राधा चौक</span> Radha Chowk</span>
+                <span class="nav-dest"><span lang="mr">शहर प्रवेश</span> City Gate</span>
                 <strong><span id="hud-dist">3.20</span><small>km</small></strong>
               </div>
               <div class="route-bar" aria-hidden="true">
@@ -237,7 +265,7 @@
               <span><kbd>Space</kbd> Drift</span>
               <span><kbd>H</kbd> Horn</span>
               <span><kbd>F</kbd> Dipper</span>
-              <span><kbd>Esc</kbd> Pause</span><span><kbd>R</kbd> Restart</span>
+              <span data-solo-only><kbd>Esc</kbd> Pause</span><span data-solo-only><kbd>R</kbd> Restart</span>
             </div>
           </div>
 
@@ -299,15 +327,16 @@
       <section id="end-screen" class="overlay hidden" aria-labelledby="end-title">
         <div class="trip-receipt">
           <header class="receipt-heading">
-            <span class="route-shield">NH 48</span>
+            <span class="route-shield">TR 01</span>
             <span class="receipt-kicker">Trip summary</span>
             <span id="end-badge" class="receipt-status">Complete</span>
             <button id="end-collapse" type="button" class="receipt-collapse hidden" aria-expanded="true">Watch race</button>
           </header>
-          <h1 id="end-title">Radha Chowk reached</h1>
+          <h1 id="end-title">Finish line crossed</h1>
           <p id="end-subtitle" class="receipt-note"></p>
           <p id="lan-winner" class="lan-winner hidden"></p>
           <div id="lan-results" class="lan-results-list hidden"></div>
+          <p id="solo-summary" class="hidden"></p>
           <dl class="receipt-stats">
             <div class="stat-hero"><dt>Score</dt><dd id="stat-score">--</dd></div>
             <div><dt>Time</dt><dd id="stat-time">--</dd></div>
@@ -317,7 +346,8 @@
           </dl>
           <div class="end-actions">
             <button id="restart-btn" type="button" class="primary-btn">Drive again <span aria-hidden="true">→</span></button>
-            <button id="lobby-btn" type="button" class="secondary-btn hidden">Back to LAN lobby</button>
+            <button id="replay-btn" type="button" class="secondary-btn hidden">Replay</button>
+            <button id="lobby-btn" type="button" class="secondary-btn hidden">Back to lobby</button>
             <button id="menu-btn" type="button" class="secondary-btn">Back to route board</button>
           </div>
         </div>

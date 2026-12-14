@@ -1,11 +1,13 @@
+import { HighwayAudio } from './HighwayAudio';
 import type { TDPlayerRideId } from '../topdown/TopDownTypes';
 import { EngineVoice } from './EngineVoice';
 
 function makeSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
-  const n = 512;
+  // Put zero exactly at the centre so silent inputs produce no DC offset.
+  const n = 513;
   const curve = new Float32Array(new ArrayBuffer(n * 4));
   for (let i = 0; i < n; i++) {
-    const x = (i * 2) / n - 1;
+    const x = (i * 2) / (n - 1) - 1;
     curve[i] = Math.tanh(x * amount);
   }
   return curve;
@@ -22,6 +24,7 @@ function makeSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
+  private highway?: HighwayAudio;
   private engine: EngineVoice | null = null;
   private limiter: DynamicsCompressorNode | null = null;
   private worldBus: BiquadFilterNode | null = null;
@@ -140,6 +143,7 @@ export class SoundEngine {
 
     // Only allocate the 2D procedural engine/wind/scrub beds when not using 3D RoadAudio/DriveMix
     if (!useExternalEngine) {
+      this.highway = new HighwayAudio(ctx, worldBus, this.whiteNoiseBuffer, this.noiseBuffer);
       this.engine = new EngineVoice(ctx, this.noiseBuffer);
 
       const windSrc = ctx.createBufferSource();
@@ -246,7 +250,12 @@ export class SoundEngine {
     this.engine?.setRide(ride);
   }
 
+  updateRoad(...args: Parameters<HighwayAudio['update']>) {
+    this.highway?.update(...args);
+  }
+
   stopEngine(): void {
+    this.highway?.stop();
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     this.engine?.silence();

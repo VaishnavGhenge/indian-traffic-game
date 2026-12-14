@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#06100c" />
-    <title>NH-48 Express 3D: Wakad to Radha Chowk</title>
+    <title>Traffic Rush India · 3D</title>
     <link
       rel="icon"
       type="image/svg+xml"
@@ -31,12 +31,12 @@
         <div class="loading-card">
           <div class="gantry-sign loading-sign">
             <div class="board-heading">
-              <span class="route-shield">NH 48</span>
-              <span class="board-region">Pune Express</span>
+              <span class="route-shield">TR 01</span>
+              <span class="board-region">Highway Sprint</span>
             </div>
             <div class="loading-dest">
-              <span lang="mr">राधा चौक</span>
-              <strong>Radha Chowk</strong>
+              <span lang="mr">ट्रॅफिक रश इंडिया</span>
+              <strong>Traffic Rush India</strong>
             </div>
           </div>
           <div class="loading-meta">
@@ -80,7 +80,7 @@
         <div class="route-board">
           <header class="gantry-sign">
             <div class="board-heading">
-              <span class="route-shield">NH 48</span>
+              <span class="route-shield">TR 01</span>
               <label class="quality-label">Graphics
                 <select id="graphics-quality" aria-label="Graphics quality">
                   <option value="low">Low</option><option value="medium">Medium</option>
@@ -91,8 +91,8 @@
             </div>
 
             <div class="board-destinations">
-              <div class="route-origin">Pune &nbsp; / &nbsp; Wakad <span>→</span> 3.2 km</div>
-              <h1 id="route-title">Radha Chowk</h1>
+              <div class="route-origin">Highway Sprint <span>→</span> 3.2 km</div>
+              <h1 id="route-title">Traffic Rush India</h1>
               <p id="menu-best" class="board-best hidden"></p>
             </div>
           </header>
@@ -101,7 +101,7 @@
             <div class="mode-tabs" role="tablist" aria-label="Game mode">
               <button id="tab-solo" class="mode-tab active" type="button" role="tab" aria-selected="true">Free drive</button>
               <button id="tab-timed" class="mode-tab" type="button" role="tab" aria-selected="false">Time trial</button>
-              <button id="tab-lan" class="mode-tab" type="button" role="tab" aria-selected="false">LAN race <span class="tab-pill">2-4P</span></button>
+              <button id="tab-lan" class="mode-tab" type="button" role="tab" aria-selected="false">Multiplayer <span class="tab-pill">2-4P</span></button>
             </div>
 
             <div id="lan-panel" class="lan-panel hidden">
@@ -112,7 +112,7 @@
                 </div>
 
                 <button id="lan-host" type="button" class="primary-btn">
-                  <span class="btn-label">Host a LAN room</span> <span class="btn-arrow" aria-hidden="true">→</span>
+                  <span class="btn-label">Host a room</span> <span class="btn-arrow" aria-hidden="true">→</span>
                 </button>
 
                 <div class="lan-divider"><span>or join with a code</span></div>
@@ -121,7 +121,7 @@
                   <input
                     id="lan-code"
                     class="dark-input code-input"
-                    aria-label="5-letter room code"
+                    aria-label="5-character room code"
                     placeholder="CODE"
                     minlength="5"
                     maxlength="5"
@@ -174,7 +174,7 @@
             </div>
 
             <div class="board-options">
-              <div id="traffic-label" class="section-label">Pune traffic</div>
+              <div id="traffic-label" class="section-label">Traffic density</div>
               <div class="segmented-row diff-row" id="difficulty-buttons" role="group" aria-labelledby="traffic-label">
                 <button class="seg-btn" type="button" data-difficulty="light" aria-pressed="false">Light</button>
                 <button class="seg-btn active" type="button" data-difficulty="moderate" aria-pressed="true">Moderate</button>
@@ -218,7 +218,7 @@
 
       <section id="pause-panel" class="overlay hidden" aria-label="Drive paused">
         <div class="pause-card">
-          <span class="route-shield">NH 48</span>
+          <span class="route-shield">TR 01</span>
           <h1>Drive paused</h1>
           <p class="pause-info" id="pause-info"></p>
           <button id="resume-drive" class="primary-btn">Resume →</button>
@@ -251,11 +251,11 @@
             </div>
           </div>
 
-          <section class="navigation-strip" aria-label="Route to Radha Chowk">
-            <span class="route-shield">NH 48</span>
+          <section class="navigation-strip" aria-label="Route to City Gate">
+            <span class="route-shield">TR 01</span>
             <div class="navigation-main">
               <div class="navigation-line">
-                <span class="nav-dest"><span lang="mr">राधा चौक</span> Radha Chowk</span>
+                <span class="nav-dest"><span lang="mr">शहर प्रवेश</span> City Gate</span>
                 <strong><span id="hud-dist">3.20</span><small>km</small></strong>
               </div>
               <div class="route-bar" aria-hidden="true">
@@ -349,12 +349,12 @@
       <section id="end-screen" class="overlay hidden" aria-labelledby="end-title">
         <div class="trip-receipt">
           <header class="receipt-heading">
-            <span class="route-shield">NH 48</span>
+            <span class="route-shield">TR 01</span>
             <span class="receipt-kicker">Trip summary</span>
             <span id="end-badge" class="receipt-status">Complete</span>
             <button id="end-collapse" type="button" class="receipt-collapse hidden" aria-expanded="true">Watch race</button>
           </header>
-          <h1 id="end-title">Radha Chowk reached</h1>
+          <h1 id="end-title">Finish line crossed</h1>
           <p id="end-subtitle" class="receipt-note"></p>
           <p id="lan-winner" class="lan-winner hidden"></p>
           <div id="lan-results" class="lan-results-list hidden"></div>
@@ -367,7 +367,7 @@
           </dl>
           <div class="end-actions">
             <button id="restart-btn" type="button" class="primary-btn">Drive again <span aria-hidden="true">→</span></button>
-            <button id="lobby-btn" type="button" class="secondary-btn hidden">Back to LAN lobby</button>
+            <button id="lobby-btn" type="button" class="secondary-btn hidden">Back to lobby</button>
             <button id="menu-btn" type="button" class="secondary-btn">Back to route board</button>
           </div>
         </div>

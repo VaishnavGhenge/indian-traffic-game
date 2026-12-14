@@ -396,9 +396,9 @@ export class Streetscape {
     ctx.fillStyle = 'white';
     ctx.textAlign = 'center';
     ctx.font = '700 77px "Noto Sans Devanagari"';
-    ctx.fillText('राधा चौक', 256, 88);
+    ctx.fillText('शहर प्रवेश', 256, 88);
     ctx.font = 'bold 41px Arial';
-    ctx.fillText('RADHA CHOWK', 256, 135);
+    ctx.fillText('CITY GATE', 256, 135);
     const map = new T.CanvasTexture(canvas);
     map.colorSpace = T.SRGBColorSpace;
     const sign = new T.Mesh(pane, new T.MeshStandardMaterial({ map }));

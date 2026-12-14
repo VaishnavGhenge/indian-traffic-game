@@ -1,23 +1,30 @@
+/// <reference types="vite/client" />
 import type { LanClientMsg, LanServerMsg, RoomView, Session } from './LanProtocol';
 
+const origin = import.meta.env.VITE_RACE_ORIGIN || location.origin;
+export const raceEndpoint = new URL('/__lan', origin).href;
+const socketUrl = new URL('/__lan_ws', origin);
+socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+
 export async function lanRequest<T extends RoomView | Session | object>(data: object): Promise<T> {
-  const response = await fetch('/__lan', {
+  const response = await fetch(raceEndpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
-    signal: AbortSignal.timeout(4000),
+    signal: AbortSignal.timeout(15000),
   });
   if (!response.headers.get('Content-Type')?.includes('application/json')) {
-    throw new Error('Open the game from the LAN server started with npm run dev or npm run lan.');
+    throw new Error('Race server unavailable. Try again shortly.');
   }
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'LAN request failed.');
+  if (!response.ok) throw new Error(result.error || 'Race request failed.');
   return result;
 }
 
 export class LanSocket {
   private ws: WebSocket | null = null;
   private closed = false;
+  private pendingConfig?: Extract<LanClientMsg, { t: 'cfg' }>;
   private retryTimer: number | null = null;
   private retryMs = 250;
   private keepaliveTimer: number | null = null;
@@ -38,8 +45,7 @@ export class LanSocket {
 
   private connect(): void {
     if (this.closed) return;
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${location.host}/__lan_ws`);
+    const ws = new WebSocket(socketUrl);
     this.ws = ws;
 
     ws.addEventListener('open', () => {
@@ -49,6 +55,10 @@ export class LanSocket {
       }
       this.retryMs = 250;
       ws.send(JSON.stringify({ t: 'auth', token: this.token } satisfies LanClientMsg));
+      if (this.pendingConfig) {
+        ws.send(JSON.stringify(this.pendingConfig));
+        this.pendingConfig = undefined;
+      }
       this.onState?.('connected');
     });
 
@@ -73,7 +83,13 @@ export class LanSocket {
   }
 
   send(msg: LanClientMsg): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      // HTTP can show the lobby before the socket opens. Preserve the most
+      // recent lobby choices, never stale driving inputs.
+      if (this.closed || msg.t !== 'cfg') return false;
+      this.pendingConfig = { ...this.pendingConfig, ...msg };
+      return true;
+    }
     this.ws.send(JSON.stringify(msg));
     return true;
   }

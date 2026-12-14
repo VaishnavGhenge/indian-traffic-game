@@ -298,3 +298,11 @@
 @media (prefers-reduced-motion:reduce) {
   #start-screen .route-board, #start-screen .board-body > * { animation:none }
 }
+
+#start-screen #route-title { font-size: clamp(28px, 4.2vw, 54px); }
+@media (max-width: 720px) {
+  #start-screen #route-title { font-size: clamp(22px, 6vw, 32px); }
+}
+@media (max-height: 480px) {
+  #start-screen #route-title { font-size: 22px; }
+}

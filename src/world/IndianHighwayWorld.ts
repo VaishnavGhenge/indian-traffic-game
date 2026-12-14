@@ -124,7 +124,7 @@ export class IndianHighwayWorld {
     this.buildDistantPylons();
     this.buildRoadsideLife(assets);
     this.buildRoadsideVegetation(assets);
-    await document.fonts.load('700 54px "Noto Sans Devanagari"', 'वाकड बाणेर बालेवाडी राधा चौक मुळा नदी पुणे फूड कोर्ट म्हाळुंगे');
+    await document.fonts.load('700 54px "Noto Sans Devanagari"', 'उड्डाणपूल बाजार मैदान शहर प्रवेश मुळा नदी फूड कोर्ट म्हाळुंगे');
     this.buildLandmarks(assets);
     this.district = new Streetscape(this.scene, this.road, assets.facades, assets.concrete);
   }
@@ -1255,11 +1255,11 @@ export class IndianHighwayWorld {
   /** Authentic Pune NH-48 Wakad → Mula Bridge → Balewadi → Baner Radha Chowk landmarks */
   private buildLandmarks(assets: HighwayAssets): void {
     // 1. Overhead NH-48 Pune Devanagari Gantries
-    this.buildGantry(115, 'NH-48', 'वाकड   •   बाणेर', 'WAKAD FLYOVER  |  RADHA CHOWK  3.1 KM', 'MULA BRIDGE AHEAD  ·  KEEP LEFT');
-    this.buildGantry(MULA_BRIDGE_START - 12, 'NH-48', 'मुळा नदी पूल', 'MULA RIVER BRIDGE  |  PCMC → PUNE CITY', 'MERGE CAREFULLY');
-    this.buildGantry(930, 'NH-48', 'बालेवाडी   •   बाणेर', 'BALEWADI STADIUM  550 M  |  METRO LINE 3', 'RIGHT LANE WORK AHEAD');
-    this.buildGantry(ROAD_LANDMARKS.balewadiPhata + 95, 'NH-48', 'बालेवाडी फाटा  •  बाणेर', 'BALEWADI PHATA  |  RADHA CHOWK  1.1 KM', 'SPEED CAMERA AHEAD  ·  LIMIT 100');
-    this.buildGantry(ROAD_LANDMARKS.radhaChowk - 330, 'NH-48', 'राधा चौक  ३३० मी.', 'RADHA CHOWK  330 M  |  HOTEL ORCHID', 'BANER / BALEWADI HIGH ST ↙');
+    this.buildGantry(115, 'TR-01', 'उड्डाणपूल   •   बाजार', 'FLYOVER  |  CITY GATE  3.1 KM', 'RIVER BRIDGE AHEAD  ·  KEEP LEFT');
+    this.buildGantry(MULA_BRIDGE_START - 12, 'TR-01', 'नदी पूल', 'RIVER BRIDGE  |  CITY CENTRE ↑', 'MERGE CAREFULLY');
+    this.buildGantry(930, 'TR-01', 'मैदान   •   बाजार', 'CITY STADIUM  550 M  |  METRO LINE 3', 'RIGHT LANE WORK AHEAD');
+    this.buildGantry(ROAD_LANDMARKS.balewadiPhata + 95, 'TR-01', 'बाजार चौक', 'MARKET JUNCTION  |  CITY GATE  1.1 KM', 'SPEED CAMERA AHEAD  ·  LIMIT 100');
+    this.buildGantry(ROAD_LANDMARKS.radhaChowk - 330, 'TR-01', 'शहर प्रवेश  ३३० मी.', 'CITY GATE  330 M  |  HOTEL ORCHID', 'MARKET / HIGH STREET ↙');
 
     // 2. Mula River Bridge (Wakad–Balewadi crossing with river water, piers & concrete parapets)
     this.buildMulaRiverBridge(assets.concrete);

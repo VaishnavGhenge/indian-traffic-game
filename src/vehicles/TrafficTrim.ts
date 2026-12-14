@@ -55,7 +55,7 @@ export function dressTraffic(instance: VehicleInstance, agent: TDAgent, person?:
   };
   if (agent.kind === 'shivneri_bus' || agent.kind === 'pmpml_bus') {
     const coach = agent.kind === 'shivneri_bus';
-    const dest = coach ? 'PUNE • MUMBAI' : agent.id % 2 ? '115  BANER' : '43  WAKAD';
+    const dest = coach ? 'CITY EXPRESS' : agent.id % 2 ? '115  MARKET' : '43  STADIUM';
     for (const side of [-1, 1]) {
       block(coach ? 0x135f9d : 0xffda67, 1.242 * side, 1.171, 0, 0.025, 0.148, 10.42);
       const board = block(0xffffff, 0, coach ? 2.27 : 2.25, 5.604 * side, 1.58, 0.309, 0.035, dest);

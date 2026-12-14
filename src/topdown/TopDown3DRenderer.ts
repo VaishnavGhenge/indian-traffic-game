@@ -195,7 +195,7 @@ export class TopDown3DRenderer implements GameRenderer {
   }
 
   async init(onProgress?: (pct: number, label: string) => void): Promise<void> {
-    onProgress?.(5, 'Loading NH-48 highway & 3D vehicles...');
+    onProgress?.(5, 'Loading highway & 3D vehicles...');
     await Promise.all([
       this.world.init(),
       this.vehicles.loadAll((pct, label) => {

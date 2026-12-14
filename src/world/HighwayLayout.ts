@@ -11,11 +11,11 @@ export const PULL_OFF_END = 1810;
 
 // 5 open Wakad -> Baner slip-ramp openings so BOTH player cars & service-road traffic can enter/exit NH-48!
 export const SERVICE_MERGE_ZONES: ReadonlyArray<{ start: number; end: number; label: string }> = [
-  { start: 190, end: 355, label: 'Wakad Entry' },
-  { start: 445, end: 548, label: 'Mula Bridge Merge' },
-  { start: 1040, end: 1215, label: 'Balewadi Entry' },
-  { start: 2080, end: 2260, label: 'Balewadi Phata Entry' },
-  { start: 2850, end: 3080, label: 'Radha Chowk Re-Entry' },
+  { start: 190, end: 355, label: 'Flyover Entry' },
+  { start: 445, end: 548, label: 'River Bridge Merge' },
+  { start: 1040, end: 1215, label: 'Stadium Entry' },
+  { start: 2080, end: 2260, label: 'Market Junction Entry' },
+  { start: 2850, end: 3080, label: 'City Gate Re-Entry' },
 ];
 
 export function isInServiceMergeZone(s: number): boolean {

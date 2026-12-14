@@ -1,3 +1,5 @@
+import type { Course, Sky } from './Courses';
+import type { Kick } from './HighwayContact';
 import type { TDPlayer } from './TopDownSim';
 import type { TDDifficulty, TDPlayerRideId, TDVehicleKind } from './TopDownTypes';
 
@@ -34,6 +36,7 @@ export type AgentMeta = [
 export type AgentDyn = [number, number, number, number, number, number, number, number, number];
 
 export type Racer = {
+  kind?: TDVehicleKind;
   number: number;
   name: string;
   ride: TDPlayerRideId;
@@ -46,7 +49,10 @@ export type Racer = {
   timeMs?: number;
 };
 
+export type PublicRoom = { code: string; course: Course; sky: Sky; difficulty: TDDifficulty; drivers: number };
+export type RankedTime = { name: string; ride: TDPlayerRideId; timeMs: number };
 export type RoomView = {
+  publicRace?: boolean;
   code: string;
   host: boolean;
   number: number;
@@ -54,20 +60,27 @@ export type RoomView = {
   startsIn: number | null;
   round: number;
   racers: Racer[];
+  serverContacts?: boolean;
+  course?: Course;
+  sky?: Sky;
+  playerContact?: boolean;
+  /** Results only. Departed drivers no longer occupy their lobby slots. */
+  departedFinishers?: Racer[];
 };
 
 export type Session = { token: string; urls: string[]; room: RoomView };
 
 export type LanServerMsg =
   | { t: 'room'; room: RoomView }
+  | { t: 'contact'; r: number; id: number; kick: Kick; rival?: number }
   | { t: 'tick'; r: number; p: PeerTick[]; m?: AgentMeta[]; a: AgentDyn[] }
   | { t: 'err'; error: string }
   | { t: 'left'; reason?: string };
 
 export type LanClientMsg =
   | { t: 'auth'; token: string }
-  | { t: 'pose'; r: number; p: PoseTuple; st: RaceStatus }
-  | { t: 'cfg'; ride?: TDPlayerRideId; difficulty?: TDDifficulty; ready?: boolean; name?: string }
+  | { t: 'pose'; r: number; p: PoseTuple; st: RaceStatus; motion?: [number, number]; signals?: number; ack?: number }
+  | { t: 'cfg'; course?: Course; sky?: Sky; playerContact?: boolean; ride?: TDPlayerRideId; difficulty?: TDDifficulty; ready?: boolean; name?: string }
   | { t: 'start' }
   /** Spectating: centre this client's traffic window on racer number n (null = own position). */
   | { t: 'watch'; n: number | null }

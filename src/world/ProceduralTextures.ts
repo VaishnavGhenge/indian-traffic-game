@@ -186,11 +186,11 @@ export function createDhabaSignTexture(): THREE.CanvasTexture {
   ctx.font = '700 50px "Noto Sans Devanagari", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('पुणे फूड कोर्ट', 256, 74);
+  ctx.fillText('फूड कोर्ट', 256, 74);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '700 22px Inter, sans-serif';
-  ctx.fillText('BALEWADI PHATA  •  MISAL  •  CHAI', 256, 134);
+  ctx.fillText('MARKET JUNCTION  •  MISAL  •  CHAI', 256, 134);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.anisotropy = 8;
@@ -217,10 +217,10 @@ export function createTollBannerTexture(): THREE.CanvasTexture {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '700 50px "Noto Sans Devanagari", sans-serif';
-  ctx.fillText('राधा चौक  •  बाणेर', 512, 78);
+  ctx.fillText('शहर प्रवेश  •  बाजार', 512, 78);
   ctx.fillStyle = '#fef08a';
   ctx.font = '800 30px Inter, sans-serif';
-  ctx.fillText('RADHA CHOWK   |   BANER / BALEWADI HIGH ST ↙   |   KATRAJ ↑', 512, 138);
+  ctx.fillText('CITY GATE   |   MARKET / HIGH STREET ↙   |   CITY CENTRE ↑', 512, 138);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.anisotropy = 8;
@@ -347,7 +347,7 @@ export function createRoadsideSignTexture(kind: 'speed100' | 'curve' | 'no_parki
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '800 32px Inter, sans-serif';
-    ctx.fillText('NH-48', 128, 76);
+    ctx.fillText('TR-01', 128, 76);
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 26px Inter, sans-serif';
     ctx.fillText('NO STOPPING', 128, 152);
@@ -452,10 +452,10 @@ export function createBillboardTexture(variant: 0 | 1 | 2): THREE.CanvasTexture 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '900 44px Inter, sans-serif';
-    ctx.fillText('BANER SKYLINE', 256, 94);
+    ctx.fillText('MARKET SKYLINE', 256, 94);
     ctx.fillStyle = '#fde047';
     ctx.font = '800 24px Inter, sans-serif';
-    ctx.fillText('3 & 4 BHK RESIDENCES  •  WAKAD–BALEWADI', 256, 166);
+    ctx.fillText('3 & 4 BHK RESIDENCES  •  RIVERSIDE', 256, 166);
   } else if (variant === 1) {
     // Balewadi High Street Hoarding
     ctx.fillStyle = '#7c2d12';
@@ -467,10 +467,10 @@ export function createBillboardTexture(variant: 0 | 1 | 2): THREE.CanvasTexture 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '900 40px Inter, sans-serif';
-    ctx.fillText('BALEWADI HIGH ST.', 256, 94);
+    ctx.fillText('HIGH STREET.', 256, 94);
     ctx.fillStyle = '#fbbf24';
     ctx.font = '700 24px Inter, sans-serif';
-    ctx.fillText('CAFES • DINING • EXIT AT RADHA CHOWK', 256, 166);
+    ctx.fillText('CAFES • DINING • EXIT AT CITY GATE', 256, 166);
   } else {
     // Pune Metro Line 3 (PMRDA) Corridor Hoarding
     ctx.fillStyle = '#0f3d6e';
@@ -481,10 +481,10 @@ export function createBillboardTexture(variant: 0 | 1 | 2): THREE.CanvasTexture 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '900 44px Inter, sans-serif';
-    ctx.fillText('PUNE METRO LINE 3', 256, 94);
+    ctx.fillText('CITY METRO LINE 3', 256, 94);
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 24px Inter, sans-serif';
-    ctx.fillText('HINJEWADI  •  BALEWADI  •  SHIVAJINAGAR', 256, 217);
+    ctx.fillText('RIVERSIDE  •  STADIUM  •  CITY GATE', 256, 217);
   }
 
   // Subtle sun-fade dust vignette
@@ -530,13 +530,13 @@ export function createHazardSignTexture(kind: 'roadwork' | 'speedcam'): THREE.Ca
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '900 34px Inter, sans-serif';
-    ctx.fillText('PUNE TRAFFIC CAM', 192, 78);
+    ctx.fillText('TRAFFIC CAM', 192, 78);
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 32px Inter, sans-serif';
     ctx.fillText('LIMIT 100 KM/H', 192, 144);
     ctx.fillStyle = '#bfdbfe';
     ctx.font = '700 22px Inter, sans-serif';
-    ctx.fillText('BALEWADI E-CHALLAN', 192, 202);
+    ctx.fillText('STADIUM E-CHALLAN', 192, 202);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -572,7 +572,7 @@ export function createRoadworkBarrierTexture(): THREE.CanvasTexture {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '800 22px Inter, sans-serif';
-  ctx.fillText('PUNE METRO 3', 128, 54);
+  ctx.fillText('CITY METRO 3', 128, 54);
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -776,10 +776,10 @@ export function createMetroStationSignTexture(marathi: string, english: string):
   ctx.textAlign = 'right';
   ctx.fillStyle = '#f472b6';
   ctx.font = '700 22px Inter, system-ui, sans-serif';
-  ctx.fillText('PUNERI METRO', 986, 74);
+  ctx.fillText('CITY METRO', 986, 74);
   ctx.fillStyle = '#94a3b8';
   ctx.font = '600 18px Inter, system-ui, sans-serif';
-  ctx.fillText('HINJEWADI ↔ SHIVAJINAGAR', 986, 120);
+  ctx.fillText('RIVERSIDE ↔ CITY GATE', 986, 120);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

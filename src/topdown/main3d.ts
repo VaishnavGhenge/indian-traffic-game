@@ -3,7 +3,7 @@ import { setupGraphics } from './GraphicsQuality';
 import { RoadAudio } from '../audio/RoadAudio';
 import type { Weather } from '../world/WeatherRig';
 import '../style.css';
-import { LanSocket, lanRequest } from './LanClient';
+import { LanSocket, lanRequest, raceEndpoint } from './LanClient';
 import type {
   AgentDyn,
   AgentMeta,
@@ -813,7 +813,7 @@ function acceptRoom(room: RoomView): void {
       }
     }
     lobbyBtn.classList.toggle('hidden', false);
-    menuBtn.textContent = 'Leave LAN room';
+    menuBtn.textContent = 'Leave room';
   }
 }
 
@@ -830,7 +830,7 @@ function handleLanMessage(msg: LanServerMsg): void {
       lanStatus.textContent = msg.error;
       break;
     case 'left':
-      leaveLan(msg.reason ?? 'Disconnected from LAN room.');
+      leaveLan(msg.reason ?? 'Disconnected from room.');
       break;
   }
 }
@@ -882,7 +882,7 @@ async function connectLan(action: 'create' | 'join'): Promise<void> {
       wsState => {
         if (!session) return;
         if (wsState === 'reconnecting') {
-          lanStandings.textContent = 'Reconnecting to LAN…';
+          lanStandings.textContent = 'Reconnecting…';
           lastStandingsText = '';
         } else {
           lastPoseSent = 0; // resend pose / pending finish immediately
@@ -1012,7 +1012,7 @@ if (inviteRoomParam) {
   setModeTab('lan');
 }
 window.addEventListener('pagehide', () => {
-  if (session) navigator.sendBeacon('/__lan', JSON.stringify({ action: 'leave', token: session.token }));
+  if (session) navigator.sendBeacon(raceEndpoint, JSON.stringify({ action: 'leave', token: session.token }));
 });
 
 function formatTime(sec: number): string {
@@ -1117,7 +1117,7 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
     restartBtn.classList.toggle('hidden', !session.room.host);
     restartBtn.disabled = true;
     lobbyBtn.classList.remove('hidden');
-    menuBtn.textContent = 'Leave LAN room';
+    menuBtn.textContent = 'Leave room';
   } else {
     restartBtn.classList.remove('hidden');
     restartBtn.disabled = false;
@@ -1138,21 +1138,21 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
     endBadge.textContent = 'Wrecked';
     endBadge.classList.add('crash');
     endTitle.textContent = 'Drive ended';
-    endSubtitle.textContent = 'Heavy impact on NH-48 — watch wrong-side scooters & Metro Line 3 cones.';
+    endSubtitle.textContent = 'Heavy impact — watch wrong-side scooters & Metro Line 3 cones.';
   } else if (outcome === 'timeout') {
     endBadge.textContent = 'Time up';
     endBadge.classList.add('crash');
     endTitle.textContent = 'Clock expired';
     endSubtitle.textContent = session
       ? 'Race time limit reached after the leader finished.'
-      : 'Thread near-misses (+1.5s) and use the Wakad service road to beat the jam!';
+      : 'Thread near-misses (+1.5s) and use the service road to beat the jam!';
   } else {
     const bonus = session || freeDrive ? 0 : Math.round(timeLeft * 40);
     score += bonus;
     endBadge.textContent = 'Complete';
     endBadge.classList.remove('crash');
-    endTitle.textContent = 'Radha Chowk reached';
-    endSubtitle.textContent = session ? `LAN Race · ${formatTime(elapsed)}` : freeDrive ? 'Free drive · Wakad to Radha Chowk' : `Time trial · +${bonus} time bonus`;
+    endTitle.textContent = 'Finish line crossed';
+    endSubtitle.textContent = session ? `Multiplayer · ${formatTime(elapsed)}` : freeDrive ? 'Free drive · Highway Sprint' : `Time trial · +${bonus} time bonus`;
   }
 
   statScore.textContent = Math.round(score).toLocaleString();
@@ -1303,7 +1303,7 @@ function setPaused(value: boolean): void {
     sound.setHorn(false);
     const remaining = Math.max(0,(TD_ROAD_LENGTH-sim.player.s)/1000);
     document.getElementById('pause-info')!.textContent =
-      `${specName.textContent} · ${remaining.toFixed(2)} km to Radha Chowk`;
+      `${specName.textContent} · ${remaining.toFixed(2)} km to City Gate`;
     document.getElementById('resume-drive')?.focus();
   }
 }

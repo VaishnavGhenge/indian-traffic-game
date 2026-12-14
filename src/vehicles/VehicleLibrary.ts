@@ -169,7 +169,7 @@ export class VehicleLibrary {
         onProgress?.(Math.round((++loaded / total) * 95), `Preparing traffic · ${loaded}/${total}`);
       })(),
     ]);
-    onProgress?.(100, 'Preparing NH-48 Expressway...');
+    onProgress?.(100, 'Preparing Highway Sprint...');
   }
 
   /**

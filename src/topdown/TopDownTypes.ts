@@ -361,18 +361,18 @@ export const TD_METRO_WORK_END = 1480;
 export const TD_SPEED_CAM_S = 2360;
 
 export const TD_SERVICE_MERGES: ReadonlyArray<{ start: number; end: number; label: string }> = [
-  { start: 190, end: 355, label: 'Wakad Slip-Ramp' },
-  { start: 445, end: 548, label: 'Mula Bridge Entry' },
-  { start: 1040, end: 1215, label: 'Balewadi Entry' },
-  { start: 2080, end: 2260, label: 'Balewadi Phata Entry' },
-  { start: 2850, end: 3080, label: 'Radha Chowk Re-Entry' },
+  { start: 190, end: 355, label: 'Flyover Slip-Ramp' },
+  { start: 445, end: 548, label: 'River Bridge Entry' },
+  { start: 1040, end: 1215, label: 'Stadium Entry' },
+  { start: 2080, end: 2260, label: 'Market Junction Entry' },
+  { start: 2850, end: 3080, label: 'City Gate Re-Entry' },
 ];
 
 export const TD_LANDMARKS = [
-  { s: 660, name: 'Mula River Bridge' },
+  { s: 660, name: 'River Bridge' },
   { s: 1320, name: 'Metro Line 3 Works' },
-  { s: 2020, name: 'Balewadi Phata' },
-  { s: 3200, name: 'Radha Chowk · Baner' },
+  { s: 2020, name: 'Market Junction' },
+  { s: 3200, name: 'City Gate' },
 ] as const;
 
 export function tdIsInServiceMerge(s: number): boolean {

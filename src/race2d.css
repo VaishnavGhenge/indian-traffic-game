@@ -60,3 +60,78 @@
  #race-pause h1 { font-size:28px }
  #race-pause button { min-height:44px }
 }
+
+/* Keep the game title on one line alongside the distance badge. */
+#route-title .dest-en { font-size: clamp(18px, 6.2vw, 36px); }
+#route-title [lang="mr"] { font-size: clamp(14px, 4.2vw, 21px); }
+
+.contact-option {
+  display:flex;
+  align-items:center;
+  min-height:44px;
+  gap:10px;
+  padding:0 12px;
+  border:1px solid #ffffff26;
+  border-radius:10px;
+  background:#ffffff08;
+  font:600 14px var(--body);
+  cursor:pointer;
+}
+.contact-option input { width:19px; height:19px; accent-color:#ffd144 }
+.contact-option small { margin-left:auto; color:var(--muted) }
+.contact-option:has(input:disabled) { cursor:default }
+
+.event-grid,.career-tools { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px }
+.event-grid label { display:grid;gap:5px;color:var(--muted);font:700 11px var(--mono);text-transform:uppercase;letter-spacing:.07em }
+.event-grid select { min-width:0;width:100%;min-height:44px;border:1px solid var(--line-strong);background:#13232b;border-radius:7px;color:#fff;padding:0 7px;font:700 14px var(--body);cursor:pointer }
+.event-grid .ghost-toggle { display:flex;align-items:center;gap:8px;align-self:end;min-height:44px;cursor:pointer;letter-spacing:0 }
+.ghost-toggle input { accent-color:var(--yellow);width:19px;height:19px }
+.ghost-toggle:has(:disabled) { opacity:.55 }
+.career-tools button { min-width:0;min-height:44px;padding:6px;font-size:13px }
+#wallet,#solo-summary { color:var(--yellow);font:700 12px/1.5 var(--mono) }
+#solo-summary { white-space:pre-line;margin:8px 0 }
+#career-dialog { width:min(420px,94vw);margin:auto;padding:18px;background:#0d1a24;color:white;border:1px solid #ffffff30;border-radius:16px;max-height:91dvh;overflow-y:auto }
+#career-dialog::backdrop { background:#000b;backdrop-filter:blur(5px) }
+#career-dialog header,.career-row { display:flex;gap:10px;align-items:center;justify-content:space-between }
+#career-title { font:italic 800 28px var(--display);text-transform:uppercase }
+#career-body { font:600 14px/1.5 var(--body) }
+#career-body h3 { margin:16px 0 6px;font:700 13px var(--mono);color:var(--yellow);text-transform:uppercase }
+#career-body p { font-size:13px;color:var(--muted);margin:10px 0 }
+.career-row { padding:8px 0;border-bottom:1px solid var(--line);min-height:46px }
+.career-row strong { font:700 14px var(--mono);white-space:nowrap;color:var(--yellow) }
+.career-row button { min-height:44px;flex:none }
+#career-dialog button:disabled { opacity:.6 }
+#start-screen .board-body { overflow:visible }
+#solo-actions { position:sticky;bottom:6px;z-index:2 }
+#start-btn { box-shadow:0 4px 14px #0008 }
+.career-tools { grid-template-columns:.8fr 1.3fr 1.2fr }
+#career-body progress { width:100%;accent-color:var(--yellow);height:10px }
+#career-body .primary-btn { width:100% }
+@media(max-width:360px) { .career-tools { gap:4px } .career-tools button,#wallet { font-size:11px;gap:3px } }
+
+.public-races { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px }
+.public-races .primary-btn,.public-races p { grid-column:1/-1 }
+.public-races .secondary-btn { min-width:0;font-size:13px;padding:8px;min-height:42px }
+.public-races p { margin:0;font-size:12px;line-height:1.5;color:#ccd6dd }
+
+#race-shot { position:fixed;z-index:80;left:50%;top:26%;opacity:0;pointer-events:none;
+  width:max-content;max-width:92vw;padding:.55em 1em;background:#081519ef;color:#ffda51;
+  font:italic 900 clamp(15px,3vw,30px)/1.2 var(--display);text-align:center;text-transform:uppercase;
+  border-inline:5px solid #ffda51;transform:translateX(-50%) skew(-8deg) }
+#race-shot.flag-shot { top:8%;border:0 }
+#race-shot.flag-shot::after { content:"";position:absolute;inset:100% 0 auto;height:12px;
+  background:repeating-conic-gradient(#fff 0 25%,#182128 0 50%) 0 0/12px 12px }
+@media (prefers-reduced-motion:no-preference) {
+  .grid-shot,.flag-shot { animation:race-sweep 1.65s cubic-bezier(.19,.8,.2,1) both }
+  @keyframes race-sweep {
+    0% { opacity:0;transform:translateX(-110%) skew(-8deg) }
+    18%,73% { opacity:1;transform:translateX(-50%) skew(-8deg) }
+    100% { opacity:0;transform:translateX(22%) skew(-8deg) }
+  }
+}
+#exit-replay { position:fixed;z-index:100;top:max(20px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+  border:1px solid #ffda51;border-radius:24px;background:#081519ec;color:#ffda51;white-space:nowrap;padding:14px 22px;font-weight:800 }
+.watching-replay #spectate-bar { display:none }
+#replay-btn:not(.hidden) { grid-column:1/-1 }
+/* Keep the scrollable receipt and all actions above the fixed spectator controls. */
+#end-screen:has(+ #spectate-bar:not(.hidden)) { bottom:calc(80px + env(safe-area-inset-bottom)) }

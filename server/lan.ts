@@ -1,12 +1,15 @@
+import { Rankings } from './Rankings';
+import { isCourse, isSky } from '../src/topdown/Courses';
+import { contact, type Body, type Kick } from '../src/topdown/HighwayContact';
 import { randomBytes, randomInt } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
-import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { Socket } from 'node:net';
-import type { Plugin } from 'vite';
+import type { Plugin, ViteDevServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
 import { TopDownSim, type TDObstacle } from '../src/topdown/TopDownSim';
-import { TD_DIFFICULTIES, TD_PLAYER_SPECS, TD_ROAD_LENGTH, TD_VEHICLE_SPECS } from '../src/topdown/TopDownTypes';
+import { TD_DIFFICULTIES, TD_PLAYER_SPECS, TD_VEHICLE_SPECS } from '../src/topdown/TopDownTypes';
 import type { TDDifficulty, TDPlayerRideId } from '../src/topdown/TopDownTypes';
 import type {
   AgentDyn,
@@ -67,17 +70,17 @@ function sendJson(ws: WebSocket | undefined, msg: LanServerMsg): void {
   ws.send(JSON.stringify(msg));
 }
 
-function parsePoseTuple(raw: unknown): Pose | undefined {
+function parsePoseTuple(raw: unknown, length: number): Pose | undefined {
   if (!Array.isArray(raw) || raw.length < 7) return;
   const [s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean = 0] = raw as PoseTuple;
   if ([s, lateral, speed, heading, steeringAngle, wheelPhase, lean].some(v => typeof v !== 'number' || !Number.isFinite(v))) {
     return;
   }
   return {
-    s: Math.max(0, Math.min(TD_ROAD_LENGTH + 5, s)),
+    s: Math.max(0, Math.min(length + 5, s)),
     lateral: Math.max(-25, Math.min(15, lateral)),
     speed: Math.max(0, Math.min(72, speed)),
-    heading: Math.max(-1.1, Math.min(1.1, heading)),
+    heading: Math.max(-4, Math.min(4, heading)),
     steeringAngle: Math.max(-0.65, Math.min(0.65, steeringAngle)),
     wheelPhase: Math.max(0, Math.min(1_000_000, wheelPhase)),
     braking: braking === 1,
@@ -85,7 +88,7 @@ function parsePoseTuple(raw: unknown): Pose | undefined {
   };
 }
 
-export function lanRacing(): Plugin {
+export function raceServer(gameOrigin?: string) {
   type Member = Omit<Racer, 'host'> & {
     token: string;
     seen: number;
@@ -97,6 +100,12 @@ export function lanRacing(): Plugin {
     watch?: number;
     ws?: WebSocket;
     knownAgents: Set<number>;
+    overhead: boolean;
+    motion?: [number, number];
+    signals: number;
+    contactId: number;
+    checkpoint: number;
+    awaitingSince?: number;
   };
   type Room = {
     code: string;
@@ -107,12 +116,19 @@ export function lanRacing(): Plugin {
     startsAt: number | null;
     updated: number;
     lastBroadcast: number;
+    playerContact: boolean;
+    solidRound: boolean;
+    publicRace: boolean;
     nextPlace: number;
+    departedFinishers: Racer[];
     /** Server time the first racer finished this round, for the DNF grace period. */
     firstFinishAt: number | null;
   };
 
   const rooms = new Map<string, Room>();
+  const rankings = new Rankings();
+  const available = (r: Room) => r.publicRace && !isRacing(r) && r.members.length < 4;
+  const board = (r: Room) => [r.sim.course,r.sim.sky,r.sim.difficulty].join('/');
   const sessions = new Map<string, { room: Room; member: Member }>();
 
   function isRacing(room: Room): boolean {
@@ -158,7 +174,10 @@ export function lanRacing(): Plugin {
       if (age * 1000 > OBSTACLE_MAX_AGE_MS) continue;
       const { halfW, halfL } = rideHalfExtents(member.ride);
       obstacles.push({
-        s: pose.s + pose.speed * Math.min(age, 0.25),
+        s: pose.s + (member.motion?.[0] ?? pose.speed) * Math.min(age, 0.25),
+        vl: member.motion?.[1],
+        horn: !!(member.signals & 1),
+        dipper: !!(member.signals & 2),
         lateral: pose.lateral,
         halfW,
         halfL,
@@ -168,14 +187,62 @@ export function lanRacing(): Plugin {
     room.sim.externalObstacles = obstacles;
   }
 
+  // Resolve each pair once, with both poses predicted to the same instant.
+  // Wait for a pose incorporating the kick before solving another contact.
+  function resolveContacts(room: Room, now: number): void {
+    const drivers: { member: Member; body: Body }[] = [];
+    for (const member of room.members) {
+      const { pose, motion, poseAt, awaitingSince } = member;
+      if (!member.overhead || member.status !== 'racing' || !pose || !motion || !poseAt ||
+          member.ws?.readyState !== WebSocket.OPEN || now - poseAt > 250 ||
+          (awaitingSince !== undefined && now - awaitingSince < 500)) continue;
+      const age = Math.min(0.12, Math.max(0, now - poseAt) / 1000);
+      const [vs, vl] = motion;
+      drivers.push({ member, body: { ...rideHalfExtents(member.ride), mass: TD_PLAYER_SPECS[member.ride].massKg,
+        s: pose.s + age * vs, lateral: pose.lateral + age * vl, heading: pose.heading, vs, vl } });
+      member.awaitingSince = undefined;
+    }
+    function deliver(m: Member, kick: Kick, rival?: number) {
+      m.awaitingSince = now;
+      sendJson(m.ws, { t: 'contact', r: room.round, id: ++m.contactId, kick, rival });
+    }
+    const solid = room.solidRound;
+    for (let i = 0; i < drivers.length; i++) {
+      const a = drivers[i];
+      if (a.member.awaitingSince !== undefined) continue;
+      for (let j = i + 1; solid && j < drivers.length; j++) {
+        const b = drivers[j];
+        if (b.member.awaitingSince !== undefined) continue;
+        const hit = contact(a.body, b.body);
+        if (!hit) continue;
+        deliver(a.member, hit[0], b.member.number);
+        deliver(b.member, hit[1], a.member.number);
+        break;
+      }
+      if (a.member.awaitingSince !== undefined) continue;
+      for (const vehicle of room.sim.agents) {
+        const hit = room.sim.trafficContact(a.body, vehicle);
+        if (!hit) continue;
+        deliver(a.member, hit);
+        break;
+      }
+    }
+  }
+
   function view(room: Room, member: Member, now: number): RoomView {
     return {
       code: room.code,
       host: room.host === member,
       number: member.number,
       difficulty: room.sim.difficulty,
+      course: room.sim.course,
+      sky: room.sim.sky,
       round: room.round,
       startsIn: room.startsAt === null ? null : Math.max(0, (room.startsAt - now) / 1000),
+      publicRace: room.publicRace,
+      serverContacts: member.overhead,
+      playerContact: isRacing(room) ? room.solidRound : room.members.every(m => m.overhead) ? room.playerContact : undefined,
+      departedFinishers: room.departedFinishers,
       racers: room.members.map(({ number, name, ride, ready, pose, status, place, timeMs }) => ({
         number,
         name,
@@ -197,7 +264,11 @@ export function lanRacing(): Plugin {
   }
 
   function leave(room: Room, member: Member): void {
-    sessions.delete(member.token);
+    if (!sessions.delete(member.token)) return;
+    if (member.place !== undefined) {
+      const { number, name, ride, status, place, timeMs } = member;
+      room.departedFinishers.push({ number, name, ride, status, place, timeMs, host: false, ready: false });
+    }
     if (member.ws && member.ws.readyState === WebSocket.OPEN) {
       member.ws.close(1000, 'left');
     }
@@ -284,7 +355,7 @@ export function lanRacing(): Plugin {
   }
 
   function install(server: {
-    httpServer: HttpServer | null;
+    httpServer: ViteDevServer['httpServer'];
     middlewares: { use: (path: string, handler: (req: IncomingMessage, res: ServerResponse) => void) => void };
   }) {
     const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
@@ -300,6 +371,7 @@ export function lanRacing(): Plugin {
         while (room.updated + 25 <= now) {
           room.sim.step(0.025, INPUT_OFF, false);
           room.updated += 25;
+          resolveContacts(room, room.updated);
         }
         if (now - room.lastBroadcast >= 40) {
           broadcastTicks(room, now);
@@ -322,8 +394,13 @@ export function lanRacing(): Plugin {
 
     if (server.httpServer) {
       server.httpServer.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-        if (!req.url || !req.url.startsWith('/__lan_ws')) return; // let Vite HMR handle all other paths
-        if (req.headers.origin && req.headers.host) {
+        if (gameOrigin) {
+          if (req.url !== '/__lan_ws' || req.headers.origin !== gameOrigin || wss.clients.size >= 110) {
+            socket.destroy();
+            return;
+          }
+        } else if (!req.url || !req.url.startsWith('/__lan_ws')) return; // Vite HMR
+        if (!gameOrigin && req.headers.origin && req.headers.host) {
           try {
             if (new URL(req.headers.origin).host !== req.headers.host) {
               socket.destroy();
@@ -347,7 +424,17 @@ export function lanRacing(): Plugin {
     wss.on('connection', ws => {
       let bound: { room: Room; member: Member } | undefined;
 
+      const authDeadline = setTimeout(() => ws.terminate(), 8000);
+      ws.on('error', () => ws.terminate());
+      ws.once('close', () => clearTimeout(authDeadline));
+      let windowStart = Date.now();
+      let messages = 0;
       ws.on('message', raw => {
+        if (Date.now() - windowStart >= 1000) {
+          windowStart = Date.now();
+          messages = 0;
+        }
+        if (++messages > 120) return ws.terminate();
         let msg: LanClientMsg;
         try {
           msg = JSON.parse(String(raw)) as LanClientMsg;
@@ -358,9 +445,11 @@ export function lanRacing(): Plugin {
         const now = Date.now();
 
         if (msg.t === 'auth') {
+          if (bound) return;
+          clearTimeout(authDeadline);
           const entry = typeof msg.token === 'string' ? sessions.get(msg.token) : undefined;
           if (!entry) {
-            sendJson(ws, { t: 'left', reason: 'LAN session expired. Rejoin the room.' });
+            sendJson(ws, { t: 'left', reason: 'Race session expired. Rejoin the room.' });
             ws.close(1000, 'expired');
             return;
           }
@@ -375,7 +464,7 @@ export function lanRacing(): Plugin {
           return;
         }
 
-        if (!bound) return;
+        if (!bound || bound.member.ws !== ws) return;
         const { room, member } = bound;
         member.seen = now;
 
@@ -384,22 +473,40 @@ export function lanRacing(): Plugin {
             if (msg.r !== room.round || room.startsAt === null || room.startsAt > now || member.status !== 'racing') {
               return;
             }
-            const pose = parsePoseTuple(msg.p);
+            const pose = parsePoseTuple(msg.p, room.sim.roadLength);
             if (pose) {
               // Cap forward progress at a plausible rate since the last accepted pose (or the start line).
               const prevS = member.pose?.s ?? START_S;
               const prevAt = member.poseAt ?? room.startsAt;
               const maxS = prevS + (MAX_PLAUSIBLE_SPEED * Math.max(0, now - prevAt)) / 1000 + 20;
               if (pose.s > maxS) pose.s = maxS;
+              if (member.overhead) {
+                const motion = msg.motion;
+                if (Array.isArray(motion) && motion.length === 2 && motion.every(Number.isFinite)) {
+                  member.motion = [Math.max(-12, Math.min(72, motion[0])), Math.max(-15, Math.min(15, motion[1]))];
+                }
+                member.signals = (msg.signals ?? 0) & 3;
+                if (msg.ack === member.contactId) member.awaitingSince = undefined;
+              }
+              // Only public rounds with continuous progress qualify for the board.
+              if (room.publicRace && member.checkpoint >= 0) {
+                const limit = (TD_PLAYER_SPECS[member.ride].maxSpeedKmh + 24) / 3.6;
+                if (now - prevAt > 5000 || pose.s - prevS > limit * (now - prevAt) / 1000 + 16 ||
+                    pose.s - START_S > limit * (now - room.startsAt) / 1000 + 20) member.checkpoint = -1;
+                else if (pose.s >= (member.checkpoint + 1) * room.sim.roadLength / 10) member.checkpoint++;
+              }
               member.pose = pose;
               member.poseAt = now;
             }
-            const minRaceMs = ((TD_ROAD_LENGTH - START_S) / MAX_PLAUSIBLE_SPEED) * 1000;
+            const minRaceMs = ((room.sim.roadLength - START_S) / MAX_PLAUSIBLE_SPEED) * 1000;
             let statusChanged = false;
-            if (msg.st === 'finished' && pose && pose.s >= TD_ROAD_LENGTH && now - room.startsAt >= minRaceMs) {
+            if (msg.st === 'finished' && pose && pose.s >= room.sim.roadLength && now - room.startsAt >= minRaceMs) {
               member.status = 'finished';
               member.place = room.nextPlace++;
               member.timeMs = now - room.startsAt;
+              if (room.publicRace && member.checkpoint >= 10) {
+                rankings.add(board(room), { name: member.name, ride: member.ride, timeMs: member.timeMs });
+              }
               room.firstFinishAt ??= now;
               statusChanged = true;
             } else if (msg.st === 'crashed') {
@@ -430,7 +537,14 @@ export function lanRacing(): Plugin {
             if (typeof msg.ready === 'boolean' && room.host !== member) {
               member.ready = msg.ready;
             }
-            if (room.host === member && isDifficulty(msg.difficulty)) {
+            if (!room.publicRace && room.host === member && room.members.every(m => m.overhead)) {
+              if (isCourse(msg.course)) room.sim.course = msg.course;
+              if (isSky(msg.sky)) room.sim.sky = msg.sky;
+            }
+            if (!room.publicRace && room.host === member && typeof msg.playerContact === 'boolean') {
+              room.playerContact = msg.playerContact;
+            }
+            if (!room.publicRace && room.host === member && isDifficulty(msg.difficulty)) {
               room.sim.difficulty = msg.difficulty;
             }
             broadcastRoom(room, now);
@@ -447,10 +561,12 @@ export function lanRacing(): Plugin {
               return;
             }
             room.sim.reset(room.sim.difficulty, false);
+            room.solidRound = room.playerContact && room.members.every(m => m.overhead);
             room.round++;
             room.updated = room.startsAt = now + 3200;
             room.lastBroadcast = 0;
             room.nextPlace = 1;
+            room.departedFinishers = [];
             room.firstFinishAt = null;
             room.sim.externalObstacles = [];
             for (const player of room.members) {
@@ -460,6 +576,9 @@ export function lanRacing(): Plugin {
               player.place = undefined;
               player.timeMs = undefined;
               player.watch = undefined;
+              player.motion = undefined;
+              player.signals = player.contactId = player.checkpoint = 0;
+              player.awaitingSince = undefined;
               if (player !== room.host) player.ready = false;
               player.knownAgents.clear();
             }
@@ -494,10 +613,17 @@ export function lanRacing(): Plugin {
         res.end(JSON.stringify(body));
       };
       try {
-        if (req.method !== 'POST' || req.headers['sec-fetch-site'] === 'cross-site' ||
-            (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)) {
+        if (gameOrigin) {
+          if (req.headers.origin !== gameOrigin) return reply(403, { error: 'Invalid game origin.' });
+          res.setHeader('Access-Control-Allow-Origin', gameOrigin);
+          res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+          if (req.method === 'OPTIONS') return reply(200, {});
+        } else if (req.headers['sec-fetch-site'] === 'cross-site' ||
+                   (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)) {
           return reply(403, { error: 'Open the game from the LAN host address.' });
         }
+        if (req.method !== 'POST') return reply(405, { error: 'Expected POST.' });
         let raw = '';
         for await (const chunk of req) {
           raw += chunk.toString();
@@ -507,6 +633,24 @@ export function lanRacing(): Plugin {
         if (!data || typeof data !== 'object' || Array.isArray(data)) return reply(400, { error: 'Invalid request.' });
         const now = Date.now();
 
+        if (data.action === 'rooms') {
+          const open = [...rooms.values()].filter(available).map(r => ({
+            course: r.sim.course, sky: r.sim.sky, difficulty: r.sim.difficulty, code: r.code, drivers: r.members.length,
+          }));
+          return reply(200, { rooms: open });
+        }
+        if (data.action === 'rankings' || data.action === 'match') {
+          if (!isCourse(data.course) || !isSky(data.sky) || !isDifficulty(data.difficulty)) {
+            return reply(400, { error: 'Choose a route, weather and traffic level.' });
+          }
+          const key = [data.course,data.sky,data.difficulty].join('/');
+          if (data.action === 'rankings') return reply(200, { rows: rankings.get(key), persistent: rankings.persistent });
+          const match = [...rooms.values()].filter(r => available(r) && board(r) === key)
+            .sort((a,b) => b.members.length - a.members.length)[0];
+          data.action = match ? 'join' : 'create';
+          data.code = match?.code;
+          data.publicRace = true;
+        }
         if (data.action === 'leave') {
           const entry = typeof data.token === 'string' ? sessions.get(data.token) : undefined;
           if (entry) leave(entry.room, entry.member);
@@ -516,10 +660,17 @@ export function lanRacing(): Plugin {
         if (data.action === 'create' || data.action === 'join') {
           if (!isRide(data.ride)) return reply(400, { error: 'Choose a vehicle.' });
           let room = typeof data.code === 'string' ? rooms.get(data.code.trim().toUpperCase()) : undefined;
-          if (data.action === 'join' && !room) return reply(404, { error: 'Room code not found. Check the 5-letter code.' });
-          if (data.action === 'create' && rooms.size >= 24) return reply(409, { error: 'Too many open rooms on this LAN server.' });
+          if (data.action === 'join' && !room) return reply(404, { error: 'Room code not found. Check the 5-character code.' });
+          if (data.action === 'create' && rooms.size >= 24) return reply(409, { error: 'Too many open rooms on this server.' });
           const existing = data.action === 'join' ? room : undefined;
+          if (data.publicRace && data.overhead !== true) return reply(400, { error: 'Use the 2.5D game for public races.' });
           if (existing) {
+            if (existing.publicRace !== (data.publicRace === true)) {
+              return reply(409, { error: existing.publicRace ? 'This room is public. Join it from Open rooms.' : 'Use the private room code to join.' });
+            }
+            if (!data.overhead && (existing.sim.course !== 'city' || existing.sim.sky !== 'clear')) {
+              return reply(409, { error: 'Open this invite in the 2.5D game for this route or weather.' });
+            }
             if (existing.members.length >= 4) return reply(409, { error: 'That room is full (4/4 players).' });
             if (isRacing(existing)) return reply(409, { error: 'That room is currently mid-race. Try again after the round.' });
           }
@@ -533,12 +684,18 @@ export function lanRacing(): Plugin {
             seen: now,
             status: existing && existing.round > 0 ? 'finished' : 'racing',
             knownAgents: new Set<number>(),
+            overhead: data.overhead === true,
+            signals: 0,
+            contactId: 0,
+            checkpoint: 0,
           };
           if (!existing) {
             let code: string;
             do { code = Array.from({ length: 5 }, () => ALPHABET[randomInt(ALPHABET.length)]).join(''); }
             while (rooms.has(code));
             const sim = new TopDownSim();
+            if (member.overhead && isCourse(data.course)) sim.course = data.course;
+            if (member.overhead && isSky(data.sky)) sim.sky = data.sky;
             sim.difficulty = isDifficulty(data.difficulty) ? data.difficulty : 'moderate';
             room = {
               code,
@@ -549,7 +706,11 @@ export function lanRacing(): Plugin {
               startsAt: null,
               updated: now,
               lastBroadcast: 0,
+              playerContact: true,
+              solidRound: false,
+              publicRace: data.publicRace === true,
               nextPlace: 1,
+              departedFinishers: [],
               firstFinishAt: null,
             };
             rooms.set(code, room);
@@ -558,7 +719,7 @@ export function lanRacing(): Plugin {
           sessions.set(member.token, { room: room!, member });
           broadcastRoom(room!, now);
           const port = new URL('http://' + req.headers.host).port;
-          const urls = Object.values(networkInterfaces()).flat().flatMap(address =>
+          const urls = gameOrigin ? [] : Object.values(networkInterfaces()).flat().flatMap(address =>
             address?.family === 'IPv4' && !address.internal
               ? [`http://${address.address}${port ? ':' + port : ''}/`] : []);
           return reply(200, { token: member.token, urls, room: view(room!, member, now) });
@@ -571,5 +732,10 @@ export function lanRacing(): Plugin {
     });
   }
 
+  return install;
+}
+
+export function lanRacing(): Plugin {
+  const install = raceServer();
   return { name: 'lan-racing', configureServer: install, configurePreviewServer: install };
 }

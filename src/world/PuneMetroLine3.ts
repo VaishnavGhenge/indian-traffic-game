@@ -25,8 +25,8 @@ interface StationDef {
 }
 
 const STATIONS: readonly StationDef[] = [
-  { s: 1520, marathi: 'बालेवाडी स्टेडियम', english: 'BALEWADI STADIUM' },
-  { s: 2360, marathi: 'बालेवाडी फाटा', english: 'BALEWADI PHATA' },
+  { s: 1520, marathi: 'शहर स्टेडियम', english: 'CITY STADIUM' },
+  { s: 2360, marathi: 'बाजार चौक', english: 'MARKET JUNCTION' },
 ];
 
 interface MetroTrain {
@@ -109,8 +109,8 @@ export class PuneMetroLine3 {
     // Train 1 (Up-line, highway-side): starts near s=1040m so you catch up & pace it past Mula Bridge.
     // Train 2 (Down-line, outer track): starts near s=2460m heading back toward Wakad/Hinjewadi.
     this.trains.push(
-      this.createTrain(1, TRACK_UP_OFFSET, 1040, 'SHIVAJINAGAR'),
-      this.createTrain(-1, TRACK_DOWN_OFFSET, 2460, 'HINJEWADI'),
+      this.createTrain(1, TRACK_UP_OFFSET, 1040, 'CITY GATE'),
+      this.createTrain(-1, TRACK_DOWN_OFFSET, 2460, 'RIVERSIDE'),
     );
     this.positionTrains();
   }
