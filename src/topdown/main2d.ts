@@ -144,13 +144,13 @@ function setCameraView(mode: Camera2D, persist = true, notify = false): void {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
-  camToggleBtn.textContent = isFpv ? '2.5D' : 'FPV';
+  camToggleBtn.textContent = isFpv ? '3RD' : '1ST';
   camToggleBtn.setAttribute('aria-pressed', String(isFpv));
-  camToggleBtn.setAttribute('aria-label', isFpv ? 'Switch to 2.5D chase view' : 'Switch to first-person view');
+  camToggleBtn.setAttribute('aria-label', isFpv ? 'Switch to third-person view' : 'Switch to first-person view');
   pauseFpvCheck.checked = isFpv;
   if (persist) saveChoices({ camera2d: mode });
   if (notify && state === 'playing') {
-    showToast(isFpv ? 'FIRST PERSON VIEW' : '2.5D CHASE VIEW');
+    showToast(isFpv ? 'FIRST PERSON' : 'THIRD PERSON');
   }
 }
 setCameraView(savedChoices.camera2d ?? 'chase', false);
@@ -196,6 +196,8 @@ if (viewSwitchLink && location.search) {
 
 let state: TDGameState = 'menu';
 let elapsed = 0;
+let stuckFor = 0;
+let stuckHintAt = -Infinity;
 let timeLeft = 98;
 let score = 0;
 let combo = 1;
@@ -2126,6 +2128,13 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
   const res = sim.step(dt, frameInput, true, !!session);
   if (!session) career.record(elapsed + dt, sim.player);
   elapsed = session ? (now - countdownAt) / 1000 : elapsed + dt;
+  // Reverse is a held brake, which nobody finds while wedged against traffic. Say so.
+  const pinned = frameInput.throttle && !sim.player.reverse && Math.abs(sim.player.vLong) < 0.6 && elapsed > 2;
+  stuckFor = pinned ? stuckFor + dt : 0;
+  if (stuckFor > 1.1 && now - stuckHintAt > 9000) {
+    stuckHintAt = now;
+    showToast(touchUI ? 'STUCK? HOLD BRAKE TO REVERSE' : 'STUCK? HOLD S TO REVERSE');
+  }
   if (!session && !rivals) timeLeft = Math.max(0, timeLeft - dt);
   const kmh = sim.player.speed * 3.6;
 

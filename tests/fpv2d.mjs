@@ -37,10 +37,10 @@ try {
   assert.equal(await page.getAttribute('#cam-toggle', 'aria-pressed'), 'true');
   await page.keyboard.press('KeyC');
   assert.equal(await page.getAttribute('#cam-toggle', 'aria-pressed'), 'false');
-  assert.equal(await page.innerText('#cam-toggle'), 'FPV');
+  assert.equal(await page.innerText('#cam-toggle'), '1ST');
   await page.click('#cam-toggle');
   assert.equal(await page.getAttribute('#cam-toggle', 'aria-pressed'), 'true');
-  assert.equal(await page.innerText('#cam-toggle'), '2.5D');
+  assert.equal(await page.innerText('#cam-toggle'), '3RD');
 
   // 4. Bike FPV on Coast
   await page.click('#pause-race');

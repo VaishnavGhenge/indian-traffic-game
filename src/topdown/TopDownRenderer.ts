@@ -2,7 +2,8 @@ import { drawMotorcycle } from './Motorcycle';
 import { drawPanels, drawFracture } from './VehiclePanels';
 import { courses, dark, wet } from './Courses';
 import { canopy } from './RoadArt';
-import type { Racer } from './LanProtocol';
+import type { Pose, Racer } from './LanProtocol';
+import { drawBikeCockpit, drawCarCockpit, drawTraffic, tone, type CockpitState, type MirrorItem, type Project } from './FirstPersonArt';
 import { TD_PLAYER_SPECS } from './TopDownTypes';
 import { TDAgent, TopDownSim } from './TopDownSim';
 import {
@@ -22,6 +23,9 @@ import {
   TD_VEHICLE_SPECS,
   TDVehicleKind,
 } from './TopDownTypes';
+
+/** Driver eye height above the road in metres. */
+const FP_EYE: Partial<Record<TDVehicleKind, number>> = { swift: 1.14, i20: 1.08, creta: 1.3, fortuner: 1.48 };
 
 interface BuildingProp {
   s: number;
@@ -158,6 +162,13 @@ export class TopDownRenderer {
   // Pinhole camera in road coordinates. At the focus plane, one metre
   // across the lane spans zoom pixels. Ground depth also foreshortens.
   private pitch = .62;
+  /** Screen pixels per metre of height, relative to width. The third-person view squashes height. */
+  private rise = .79;
+  /** Paint brightness for upright scenery in first person. */
+  private shade = 1;
+  private focal = 800;
+  private fpYaw = 0;
+  private dimTrees = new Map<number, HTMLCanvasElement[]>();
   private horizon = .095;
   private depth = 1;
   private slope = 0;
@@ -168,7 +179,7 @@ export class TopDownRenderer {
   private toScreen(worldX: number, s: number, elevation = 0): [number, number] {
     const z = this.scaleAt(s), d = s - this.camS;
     return [this.width * .5 + (worldX - this.camX - this.slope * d) * z,
-      this.height * this.anchor - (d * this.pitch + elevation * .79) * z];
+      this.height * this.anchor - (d * this.pitch + elevation * this.rise) * z];
   }
 
   render(sim: TopDownSim, dt: number, nowMs: number, peers: Racer[] = [], touchRace = false): void {
@@ -202,22 +213,12 @@ export class TopDownRenderer {
     const bend = this.route.x(focus.s + 18) - this.route.x(focus.s);
 
     if (fpv) {
-      this.horizon = portrait ? 0.31 : 0.34;
-      this.pitch = 0.24;
-      this.lookAhead = 0;
-      this.anchor = portrait ? 1.0 : 1.06;
-      const baseFpvZoom = Math.max(52, Math.min(this.width / 8.8, this.height / 4.8));
-      const targetZoom = baseFpvZoom * (1 - rush * 0.05 - (boost && motion ? 0.06 : 0));
-      this.resized = false;
-      this.zoom += (targetZoom - this.zoom) * (snap ? 1 : 1 - Math.exp(-8 * dt));
-      this.camS = focus.s + (focusIsBike ? 0.45 : 1.05);
-      // Right-hand-drive Indian driver seat offset for cars; centered for motorcycles.
-      this.camX = focusX + (focusIsBike ? 0 : 0.34);
-      this.pan = 0;
-      const headingYaw = focus === p ? p.heading + p.spin : focus.heading;
-      this.slope = bend / 18 + headingYaw * 0.38;
-      this.depth = this.height * (this.anchor - this.horizon) / (this.zoom * this.pitch);
-    } else {
+      this.renderFirstPerson(sim, dt, nowMs, peers, touchRace, focus, watchedPeer, focusKind, focusIsBike, snap);
+      return;
+    }
+    {
+      this.rise = .79;
+      this.shade = 1;
       this.horizon = .095;
       this.pitch = .62;
       const lead = motion ? 0.022 * rush + (boost ? 0.012 : 0) - (focus.braking ? 0.006 : 0) : 0;
@@ -250,19 +251,13 @@ export class TopDownRenderer {
 
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, sxOff * this.dpr, syOff * this.dpr);
-    if (fpv && focusIsBike && focus === p && motion && Math.abs(p.lean) > 0.005) {
-      ctx.translate(this.width * 0.5, this.height * 0.52);
-      ctx.rotate(-p.lean * 0.22);
-      ctx.translate(-this.width * 0.5, -this.height * 0.52);
-    }
 
     // 1. Warm West Pune 5:30 PM terracotta/ochre earth background
     ctx.fillStyle = this.route === courses.coast ? '#dbbb7e' : this.route === courses.hills ? '#657348' : '#957962';
     ctx.fillRect(-60, -60, this.width + 120, this.height + 120);
-    if (fpv) this.drawHorizon(ctx);
 
-    const viewMinS = fpv ? this.camS + 0.15 : this.camS - this.depth * .53;
-    const viewMaxS = fpv ? this.camS + Math.max(220, this.depth * 9.5) : this.camS + Math.max(185, this.depth * 5);
+    const viewMinS = this.camS - this.depth * .53;
+    const viewMaxS = this.camS + Math.max(185, this.depth * 5);
     this.drawLandscape(ctx, viewMinS, viewMaxS);
 
     // 2. Mula River animated water channel underneath bridge (s = 560..760m)
@@ -292,7 +287,7 @@ export class TopDownRenderer {
       ctx.fillRect(-8, -8, this.width + 16, this.height + 16);
     }
     // Warm street lamps with a separate reflected pool on wet asphalt.
-    for (let s = (fpv ? Math.ceil(viewMinS / 34) : Math.floor(viewMinS / 34)) * 34; s < viewMaxS; s += 34) {
+    for (let s = Math.floor(viewMinS / 34) * 34; s < viewMaxS; s += 34) {
       const [x,y] = this.toScreen(this.route.x(s), s);
       const z = this.scaleAt(s);
       if (this.night) {
@@ -323,7 +318,7 @@ export class TopDownRenderer {
     const blinkLit = Math.floor(nowMs / 220) % 2 === 0;
     const queue: {s:number;draw:()=>void}[] = [];
     // Ambient riders store lean and head turn opposite to the player convention.
-    const minVehS = fpv ? this.camS + 1.15 : viewMinS;
+    const minVehS = viewMinS;
     for (const a of sim.agents) {
       if (a.s < minVehS || a.s > viewMaxS) continue;
       queue.push({s:a.s,draw:()=>this.drawVehicle(ctx, a.kind, a.color, a.s, a.lateral, a.heading,
@@ -332,7 +327,7 @@ export class TopDownRenderer {
     }
     const peerColors = ['#d8f28a', '#67dbe8', '#fbc26e', '#f472b6'];
     for (const { number, name, pose, ride, status, kind } of peers) {
-      if (!pose || (fpv && pose === focus) || pose.s < minVehS || pose.s > viewMaxS) continue;
+      if (!pose || pose.s < minVehS || pose.s > viewMaxS) continue;
       queue.push({s:pose.s,draw:()=>{
         const tint = number === 0 ? '#82eefe' : peerColors[(number - 1) % peerColors.length];
         ctx.save();
@@ -356,14 +351,14 @@ export class TopDownRenderer {
         ctx.restore();
       }});
     }
-    if (!(fpv && focus === p) && p.s >= minVehS && p.s <= viewMaxS) queue.push({s:p.s,draw:()=>this.drawVehicle(
+    if (p.s >= minVehS && p.s <= viewMaxS) queue.push({s:p.s,draw:()=>this.drawVehicle(
       ctx,p.kind,p.paint,p.s,p.lateral,p.heading+p.spin,p.steeringAngle,1,p.braking,0,p.dipperOn,
       p.wheelPhase,'#facc15','#1e293b',p.lean,p.headYaw,true,p.bodyRoll,p.bodyPitch
     )});
     queue.sort((a,b)=>b.s-a.s);
     for(const item of queue) item.draw();
 
-    if (!fpv && (p.draftCharge > .02 || p.boostTimer > 0)) {
+    if (p.draftCharge > .02 || p.boostTimer > 0) {
       const [x,y] = this.toScreen(this.route.x(p.s) + p.lateral,p.s);
       const tail=y+TD_VEHICLE_SPECS[p.kind].length*this.scaleAt(p.s)*.33;
       const boosting=p.boostTimer>0;
@@ -383,45 +378,13 @@ export class TopDownRenderer {
     }
 
     // 7b. Minimal impact sparks
-    if (sim.sparks.length > 0) {
-      ctx.save();
-      ctx.lineCap = 'round';
-      for (let i = 0; i < sim.sparks.length; i++) {
-        const sp = sim.sparks[i];
-        const alpha = Math.max(0, 1 - sp.life / sp.maxLife);
-        const [x, y] = this.toScreen(this.route.x(sp.s) + sp.lat, sp.s);
-        if (sp.shard) {
-          const t=sp.life/sp.maxLife, z=this.scaleAt(sp.s);
-          const height=motion ? Math.abs(Math.sin(t*8))*(1-t)*z*.88 : 0;
-          ctx.save();
-          ctx.globalAlpha=Math.min(1,alpha*4);
-          ctx.translate(x,y);
-          ctx.fillStyle='#10152180';
-          ctx.fillRect(-.15*z,-.06*z,.32*z,.12*z);
-          ctx.translate(0,-height);
-          if(motion)ctx.rotate(t*13+i);
-          ctx.scale(z,z);
-          ctx.fillStyle=sp.shard==='glass'?'#bcecff':sp.shard==='trim'?'#191d29':p.paint;
-          ctx.beginPath();ctx.moveTo(-.16,-.07);ctx.lineTo(.13,-.035);ctx.lineTo(.075,.09);ctx.lineTo(-.12,.055);ctx.fill();
-          ctx.restore();
-          continue;
-        }
-        const [tx, ty] = this.toScreen(this.route.x(sp.s - sp.vs * 0.03) + sp.lat - sp.vlat * 0.03, sp.s - sp.vs * 0.03);
-        ctx.strokeStyle = `rgba(255, 214, 102, ${(alpha * 0.9).toFixed(2)})`;
-        ctx.lineWidth = Math.max(1.2, 0.1 * this.zoom);
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(tx, ty);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+    this.drawSparks(ctx, sim, motion, -Infinity);
 
     // 8. Overhead structures: Pune Metro Line 3 Viaduct, NH-48 Devanagari Gantries, Radha Chowk Interchange
     this.drawOverheadStructures(ctx, viewMinS, viewMaxS);
 
     // Blend the far end of the road into the route skyline.
-    if (!fpv) this.drawHorizon(ctx);
+    this.drawHorizon(ctx);
 
     // In compact views the HUD can hide the next vehicle until late in a pass.
     if(touchRace && !p.reverse && p.speed>10){
@@ -475,297 +438,661 @@ export class TopDownRenderer {
 
     ctx.restore();
 
-    if (fpv) {
+  }
+
+  private drawSparks(ctx: CanvasRenderingContext2D, sim: TopDownSim, motion: boolean, minS: number): void {
+    if (sim.sparks.length > 0) {
       ctx.save();
-      ctx.setTransform(this.dpr, 0, 0, this.dpr, sxOff * this.dpr * 0.45, syOff * this.dpr * 0.45);
-      this.drawFirstPersonCockpit(ctx, sim, focusKind, focusIsBike, nowMs, touchRace);
+      ctx.lineCap = 'round';
+      for (let i = 0; i < sim.sparks.length; i++) {
+        const sp = sim.sparks[i];
+        if (sp.s < minS) continue;
+        const alpha = Math.max(0, 1 - sp.life / sp.maxLife);
+        const [x, y] = this.toScreen(this.route.x(sp.s) + sp.lat, sp.s);
+        if (sp.shard) {
+          const t=sp.life/sp.maxLife, z=this.scaleAt(sp.s);
+          const height=motion ? Math.abs(Math.sin(t*8))*(1-t)*z*.88 : 0;
+          ctx.save();
+          ctx.globalAlpha=Math.min(1,alpha*4);
+          ctx.translate(x,y);
+          ctx.fillStyle='#10152180';
+          ctx.fillRect(-.15*z,-.06*z,.32*z,.12*z);
+          ctx.translate(0,-height);
+          if(motion)ctx.rotate(t*13+i);
+          ctx.scale(z,z);
+          ctx.fillStyle=sp.shard==='glass'?'#bcecff':sp.shard==='trim'?'#191d29':sim.player.paint;
+          ctx.beginPath();ctx.moveTo(-.16,-.07);ctx.lineTo(.13,-.035);ctx.lineTo(.075,.09);ctx.lineTo(-.12,.055);ctx.fill();
+          ctx.restore();
+          continue;
+        }
+        const [tx, ty] = this.toScreen(this.route.x(sp.s - sp.vs * 0.03) + sp.lat - sp.vlat * 0.03, sp.s - sp.vs * 0.03);
+        ctx.strokeStyle = `rgba(255, 214, 102, ${(alpha * 0.9).toFixed(2)})`;
+        ctx.lineWidth = Math.max(1.2, 0.1 * Math.min(this.zoom, this.scaleAt(sp.s)));
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }
 
-  private drawFirstPersonCockpit(
-    ctx: CanvasRenderingContext2D,
-    sim: TopDownSim,
-    kind: TDVehicleKind,
-    isBike: boolean,
-    nowMs: number,
-    touchRace: boolean
-  ): void {
-    const p = sim.player;
-    const w = this.width;
-    const h = this.height;
-    const boosting = p.boostTimer > 0;
-    const dashH = touchRace ? Math.min(64, h * 0.11) : Math.min(92, h * 0.135);
-    const dashTop = h - dashH;
+  /** Driver's-eye pass. The camera is a pinhole at eye height on the vehicle,
+   * looking along its heading, so the road and traffic keep true proportions. */
+  private renderFirstPerson(sim: TopDownSim, dt: number, nowMs: number, peers: Racer[], touchRace: boolean,
+    focus: Pose, watched: Racer | undefined, focusKind: TDVehicleKind, focusIsBike: boolean, snap: boolean): void {
+    const ctx = this.ctx, p = sim.player, w = this.width, h = this.height;
+    const own = focus === p, motion = !this.calm, portrait = h > w;
+    const rush = motion ? Math.max(0, Math.min(1, (focus.speed - 23) / 22)) : 0;
+    const boost = own && p.boostTimer > 0;
+    const eyeH = focusIsBike ? 1.3 : FP_EYE[focusKind] ?? 1.14;
+    const targetF = Math.max(.62 * w, .6 * h) * (1 - rush * .05 - (boost && motion ? .05 : 0));
+    this.focal += (targetF - this.focal) * (snap ? 1 : 1 - Math.exp(-6 * dt));
+    const reach = 4;
+    this.rise = 1;
+    this.depth = reach;
+    this.zoom = this.focal / reach;
+    this.pitch = eyeH / reach;
+    const dive = motion && own ? p.bodyPitch : 0;
+    this.horizon = (portrait ? .37 : touchRace ? .4 : .42) - dive * .01;
+    this.anchor = this.horizon + eyeH * this.zoom / h;
+    const eyeS = focus.s + (focusIsBike ? .2 : .1);
+    this.camS = eyeS + reach;
+    const tangent = (this.route.x(eyeS + 5) - this.route.x(eyeS - 3)) / 8;
+    const yaw = own ? p.heading + p.spin * .5 : focus.heading;
+    const aim = tangent + Math.tan(Math.max(-.55, Math.min(.55, yaw)));
+    this.fpYaw += (aim - this.fpYaw) * (snap ? 1 : 1 - Math.exp(-14 * dt));
+    this.slope = this.fpYaw;
+    const seat = focusIsBike ? 0 : .36;
+    const eyeX = this.route.x(eyeS) + focus.lateral + seat;
+    this.camX = eyeX + this.slope * reach;
+    this.pan = 0;
+    this.lookAhead = 0;
+    this.resized = false;
+    this.shade = this.night ? (this.rainy ? .3 : .36) : this.rainy ? .8 : 1;
+    const lean = own ? p.lean : focus.lean ?? 0;
+    const roll = !motion ? 0 : focusIsBike ? -lean * .5 : own ? -p.bodyRoll * .012 : 0;
+    const shake = motion && own ? p.cameraShake * p.cameraShake * 4 : 0;
+    const sxOff = shake > 0.1 ? (Math.random() - 0.5) * shake : 0;
+    const syOff = shake > 0.1 ? (Math.random() - 0.5) * shake : 0;
+    const hy = h * this.horizon, M = Math.max(w, h) * .45;
+    const minS = eyeS + 1.06, nearS = eyeS + 1.12, maxS = eyeS + 420;
+    const T = (c: string) => this.T(c);
+    const city = this.route === courses.city, coast = this.route === courses.coast;
 
-    if (isBike) {
-      // Motorcycle FPV: windscreen lip, mirrors, tilting handlebars & digital cluster
-      const leanShift = -p.lean * Math.min(34, w * 0.05);
-      const steerTurn = p.steeringAngle * 0.48;
-      ctx.save();
-      ctx.translate(w * 0.5 + leanShift, h - dashH * 0.42);
-      ctx.rotate(steerTurn);
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, sxOff * this.dpr, syOff * this.dpr);
+    if (roll) { ctx.translate(w / 2, hy); ctx.rotate(roll); ctx.translate(-w / 2, -hy); }
 
-      // Tinted windscreen visor lip
-      const visorW = Math.min(260, w * 0.42);
-      const visorH = Math.min(72, h * 0.12);
-      const visorGrad = ctx.createLinearGradient(0, -visorH * 1.45, 0, 12);
-      visorGrad.addColorStop(0, 'rgba(12, 24, 38, 0.16)');
-      visorGrad.addColorStop(1, 'rgba(8, 16, 28, 0.72)');
-      ctx.fillStyle = visorGrad;
-      ctx.beginPath();
-      ctx.moveTo(-visorW * 0.56, 16);
-      ctx.quadraticCurveTo(0, -visorH * 1.55, visorW * 0.56, 16);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(220, 238, 255, 0.35)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+    this.drawSkyFP(ctx, M);
+    ctx.fillStyle = coast ? '#dbbb7e' : this.route === courses.hills ? '#657348' : '#957962';
+    ctx.fillRect(-M, hy, w + 2 * M, h - hy + M);
+    this.drawLandscape(ctx, minS, maxS, 'flat');
+    if (maxS > TD_MULA_START - 40 && minS < TD_MULA_END + 40) this.drawMulaRiver(ctx, nowMs);
+    this.drawHighwaySurface(ctx, minS, maxS, false);
+    this.drawMarkingsFP(ctx, minS, Math.min(maxS, eyeS + 300));
+    this.drawSkidMarks(ctx, sim, minS, maxS);
+    if (maxS > TD_METRO_WORK_START && minS < TD_METRO_WORK_END) {
+      this.drawRibbon(ctx, Math.max(minS, TD_METRO_WORK_START + 22), TD_METRO_WORK_END,
+        TD_FORWARD_LANES[2] - 1.78, -TD_MEDIAN_HALF - 0.2, 'rgba(30, 64, 175, 0.35)', 12);
+    }
+    if (maxS > TD_SPEED_CAM_S && minS < TD_SPEED_CAM_S) {
+      this.drawRibbon(ctx, TD_SPEED_CAM_S - 0.5, TD_SPEED_CAM_S + 0.5, TD_FORWARD_LANES[0] - 1.8, -TD_MEDIAN_HALF - 0.2, '#f8fafc', 2);
+    }
+    this.drawStencilsFP(ctx, eyeS, eyeH, Math.min(maxS, eyeS + 170));
 
-      // Wing mirrors on stalks
-      const barSpan = Math.min(340, w * 0.44);
-      for (const side of [-1, 1]) {
-        ctx.strokeStyle = '#1e293b';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(side * barSpan * 0.48, -4);
-        ctx.lineTo(side * barSpan * 0.72, -visorH * 1.05);
-        ctx.stroke();
-        ctx.fillStyle = '#0f172a';
-        this.roundRect(ctx, side * barSpan * 0.72 - (side > 0 ? 12 : 42), -visorH * 1.05 - 16, 54, 24, 8);
-        ctx.fill();
-        ctx.fillStyle = this.night ? '#1e293b' : '#47657a';
-        this.roundRect(ctx, side * barSpan * 0.72 - (side > 0 ? 8 : 38), -visorH * 1.05 - 12, 46, 16, 5);
-        ctx.fill();
-      }
+    // Darken the ground only. Upright scenery is toned through its paint so the sky keeps its colour.
+    if (this.night || this.rainy) {
+      ctx.fillStyle = this.night ? '#020923ad' : '#112d494d';
+      ctx.fillRect(-M, hy, w + 2 * M, h - hy + M);
+    }
+    const haze = ctx.createLinearGradient(0, hy - 3, 0, hy + h * .06);
+    haze.addColorStop(0, this.night ? '#27325acc' : this.rainy ? '#a3b3bacc' : this.route === courses.hills ? '#9db3a4cc' : city ? '#c9bfb0cc' : '#cfd9d0cc');
+    haze.addColorStop(1, this.night ? '#27325a00' : '#c9c3b600');
+    ctx.fillStyle = haze;
+    ctx.fillRect(-M, hy - 3, w + 2 * M, h * .06 + 3);
 
-      // Handlebars & grips
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 10;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-barSpan, 14);
-      ctx.quadraticCurveTo(-barSpan * 0.45, -10, 0, -4);
-      ctx.quadraticCurveTo(barSpan * 0.45, -10, barSpan, 14);
-      ctx.stroke();
-
-      // Rubber grips
-      ctx.strokeStyle = '#0b121e';
-      ctx.lineWidth = 15;
-      ctx.beginPath();
-      ctx.moveTo(-barSpan, 14);
-      ctx.lineTo(-barSpan * 0.68, 2);
-      ctx.moveTo(barSpan, 14);
-      ctx.lineTo(barSpan * 0.68, 2);
-      ctx.stroke();
-
-      // Digital bike instrument pod
-      ctx.fillStyle = '#0a1420';
-      ctx.strokeStyle = boosting ? '#64ffef' : '#475569';
-      ctx.lineWidth = 2;
-      this.roundRect(ctx, -46, -34, 92, 34, 8);
-      ctx.fill();
-      ctx.stroke();
-      const rpmW = Math.round(74 * p.rpmNorm);
-      ctx.fillStyle = boosting ? '#64ffef' : p.rpmNorm > 0.84 ? '#fb7185' : '#ffd144';
-      ctx.fillRect(-37, -26, rpmW, 5);
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 12px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(`${Math.round(Math.abs(p.vLong) * 3.6)} KM/H`, 0, -8);
-      ctx.restore();
-    } else {
-      // Car FPV: painted bonnet/hood, A-pillars, rain wipers, cracked glass, RHD dashboard & steering wheel
-      const hoodTop = dashTop - Math.min(44, h * 0.068);
-      const hoodSpan = Math.min(w * 0.78, 760);
-
-      // Painted car bonnet visible through lower windshield
-      const hoodGrad = ctx.createLinearGradient(w * 0.5, hoodTop, w * 0.5, dashTop + 8);
-      hoodGrad.addColorStop(0, p.paint);
-      hoodGrad.addColorStop(1, '#111827');
-      ctx.fillStyle = hoodGrad;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.5 - hoodSpan * 0.36, hoodTop);
-      ctx.quadraticCurveTo(w * 0.5, hoodTop - 10, w * 0.5 + hoodSpan * 0.36, hoodTop);
-      ctx.lineTo(w * 0.5 + hoodSpan * 0.5, dashTop + 8);
-      ctx.lineTo(w * 0.5 - hoodSpan * 0.5, dashTop + 8);
-      ctx.closePath();
-      ctx.fill();
-
-      // Metallic specular reflection + i20 rally stripe on hood
-      const sheen = ctx.createLinearGradient(w * 0.5 - hoodSpan * 0.4, hoodTop, w * 0.5 + hoodSpan * 0.4, hoodTop);
-      sheen.addColorStop(0, 'rgba(0,0,0,0.34)');
-      sheen.addColorStop(0.22, 'rgba(255,255,255,0.22)');
-      sheen.addColorStop(0.5, 'rgba(255,255,255,0.05)');
-      sheen.addColorStop(0.78, 'rgba(255,255,255,0.16)');
-      sheen.addColorStop(1, 'rgba(0,0,0,0.36)');
-      ctx.fillStyle = sheen;
-      ctx.fill();
-
-      if (kind === 'i20') {
-        ctx.fillStyle = 'rgba(220, 38, 38, 0.85)';
-        ctx.beginPath();
-        ctx.moveTo(w * 0.5 - hoodSpan * 0.06, hoodTop - 4);
-        ctx.lineTo(w * 0.5 + hoodSpan * 0.06, hoodTop - 4);
-        ctx.lineTo(w * 0.5 + hoodSpan * 0.085, dashTop + 6);
-        ctx.lineTo(w * 0.5 - hoodSpan * 0.085, dashTop + 6);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Animated windshield wipers in rain/storm
-      if (this.rainy) {
-        const sweep = 0.5 + 0.5 * Math.sin(nowMs * 0.0075);
-        const bladeLen = Math.min(250, Math.min(w, h) * 0.36);
-        ctx.strokeStyle = '#0b1420e6';
-        ctx.lineWidth = 4;
-        ctx.lineCap = 'round';
-        for (const px of [w * 0.32, w * 0.68]) {
-          const ang = -0.18 - sweep * 1.45;
-          ctx.beginPath();
-          ctx.moveTo(px, dashTop + 4);
-          ctx.lineTo(px + Math.cos(ang) * bladeLen, dashTop + 4 + Math.sin(ang) * bladeLen);
-          ctx.stroke();
+    if (this.night) {
+      // Street-lamp pools, then our own beams.
+      for (let s = Math.ceil((eyeS + 7) / 34) * 34; s < eyeS + 230; s += 34) {
+        const z = this.scaleAt(s);
+        for (const side of [-1, 1]) {
+          const [x, y] = this.toScreen(this.route.x(s) + side * 3.2, s);
+          const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, z * 8);
+          pool.addColorStop(0, 'rgba(255,200,106,.3)');
+          pool.addColorStop(1, 'rgba(255,193,92,0)');
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.scale(1, Math.min(1, eyeH / (s - eyeS)) * 1.6);
+          ctx.fillStyle = pool;
+          ctx.fillRect(-z * 8, -z * 8, z * 16, z * 16);
+          ctx.restore();
         }
       }
-
-      // Cracked windshield overlay when damaged
-      if (this.damage >= 0.45) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(220, 244, 255, 0.55)';
-        ctx.lineWidth = 1.4;
-        const cx = w * 0.22;
-        const cy = h * 0.36;
-        ctx.beginPath();
-        for (let i = 0; i < 9; i++) {
-          const a = i * 0.72 + 0.2;
-          const len = 28 + (i % 3) * 26 * this.damage;
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Subtle windshield A-pillars framing the far left & right edges
-      const pillarW = Math.min(34, w * 0.036);
-      ctx.fillStyle = '#0b121ce8';
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(pillarW * 1.5, 0);
-      ctx.lineTo(pillarW * 0.6, dashTop + 10);
-      ctx.lineTo(0, dashTop + 10);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.moveTo(w, 0);
-      ctx.lineTo(w - pillarW * 1.5, 0);
-      ctx.lineTo(w - pillarW * 0.6, dashTop + 10);
-      ctx.lineTo(w, dashTop + 10);
-      ctx.closePath();
-      ctx.fill();
-
-      // Sleek dark dashboard cowl
-      const dashGrad = ctx.createLinearGradient(0, dashTop - 12, 0, h);
-      dashGrad.addColorStop(0, '#182230');
-      dashGrad.addColorStop(0.28, '#0c131d');
-      dashGrad.addColorStop(1, '#060a10');
-      ctx.fillStyle = dashGrad;
-      ctx.beginPath();
-      ctx.moveTo(0, dashTop + 8);
-      ctx.quadraticCurveTo(w * 0.5, dashTop - 14, w, dashTop + 8);
-      ctx.lineTo(w, h + 10);
-      ctx.lineTo(0, h + 10);
-      ctx.closePath();
-      ctx.fill();
-
-      // Accent trim line along top of dash (glows cyan when boosting)
-      ctx.strokeStyle = boosting ? 'rgba(100, 255, 239, 0.85)' : 'rgba(255, 255, 255, 0.16)';
-      ctx.lineWidth = boosting ? 2.5 : 1.5;
-      ctx.beginPath();
-      ctx.moveTo(0, dashTop + 8);
-      ctx.quadraticCurveTo(w * 0.5, dashTop - 14, w, dashTop + 8);
-      ctx.stroke();
-
-      // Rotating steering wheel (Indian RHD right-of-center on desktop, centered on narrow mobile)
-      const wheelX = touchRace && w < 640 ? w * 0.5 : w * 0.64;
-      const wheelR = touchRace ? Math.min(48, w * 0.12) : Math.min(78, Math.min(w, h) * 0.125);
-      const wheelY = h - dashH * 0.16;
+      const throwM = own && p.dipperOn ? 85 : 48, oneEyed = own && this.damage >= .45;
+      const yN = this.toScreen(0, eyeS + 2.4)[1], yF = this.toScreen(0, eyeS + throwM)[1];
+      const beam = ctx.createLinearGradient(0, yN, 0, yF);
+      beam.addColorStop(0, 'rgba(255,238,196,.34)');
+      beam.addColorStop(.55, 'rgba(255,238,196,.17)');
+      beam.addColorStop(1, 'rgba(255,238,196,0)');
       ctx.save();
-      ctx.translate(wheelX, wheelY);
-      ctx.rotate(p.steeringAngle * 3.1);
-
-      // Wheel spokes
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = Math.max(7, wheelR * 0.15);
-      ctx.lineCap = 'round';
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = beam;
       ctx.beginPath();
-      ctx.moveTo(-wheelR * 0.85, 0);
-      ctx.lineTo(wheelR * 0.85, 0);
-      ctx.moveTo(0, 0);
-      ctx.lineTo(0, wheelR * 0.85);
-      ctx.stroke();
-
-      // Outer steering rim
-      ctx.strokeStyle = '#111827';
-      ctx.lineWidth = Math.max(10, wheelR * 0.19);
-      ctx.beginPath();
-      ctx.arc(0, 0, wheelR, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, wheelR - Math.max(4, wheelR * 0.08), 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Motorsport top-center yellow alignment band
-      ctx.strokeStyle = '#ffd144';
-      ctx.lineWidth = Math.max(10, wheelR * 0.19);
-      ctx.beginPath();
-      ctx.arc(0, 0, wheelR, -Math.PI * 0.5 - 0.14, -Math.PI * 0.5 + 0.14);
-      ctx.stroke();
-
-      // Center horn boss
-      ctx.fillStyle = '#1e293b';
-      ctx.beginPath();
-      ctx.arc(0, 0, wheelR * 0.28, 0, Math.PI * 2);
+      const edge: [number, number][] = [];
+      for (let d = 2.4; d <= throwM; d += 3.8) {
+        const z = this.scaleAt(eyeS + d), y = this.toScreen(0, eyeS + d)[1];
+        const half = 1.5 + 4.6 * d / throwM, mid = w / 2 - seat * z;
+        edge.push([mid + half * z, y]);
+        const lx = mid - (oneEyed ? half * .25 : half) * z;
+        if (d === 2.4) ctx.moveTo(lx, y); else ctx.lineTo(lx, y);
+      }
+      for (let i = edge.length - 1; i >= 0; i--) ctx.lineTo(edge[i][0], edge[i][1]);
+      ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = boosting ? '#64ffef' : '#64748b';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
       ctx.restore();
     }
 
-    // Compact FPV draft / boost meter centered above the dash/handlebars
-    if (p.draftCharge > 0.02 || boosting) {
-      const progress = boosting ? Math.min(1, p.boostTimer / 5.2) : Math.min(1, p.draftCharge / 0.7);
-      const barW = Math.min(140, w * 0.34);
-      const bx = w * 0.5 - barW * 0.5;
-      const by = dashTop - (isBike ? 48 : 30);
-      ctx.fillStyle = 'rgba(7, 22, 37, 0.85)';
-      this.roundRect(ctx, bx - 3, by - 3, barW + 6, 12, 6);
+    this.drawLandscape(ctx, minS, maxS, 'upright');
+    this.drawBuildings25D(ctx, minS, maxS);
+    this.drawStructuresFP(ctx, minS, maxS);
+
+    // Everything standing on the road is painted far to near. Along any forward
+    // sight line distance grows with s, so one sort settles all overlaps.
+    const queue: { s: number; draw: () => void }[] = [];
+    const tiles = this.treeTiles();
+    const lamp = this.night ? '#fff0b4' : T('#c4cbd0');
+    for (let s = Math.ceil(minS / 2) * 2; s <= eyeS + 270; s += 2) {
+      const far = s - eyeS > 130;
+      if (far && s % 4) continue;
+      const seed = Math.abs(Math.imul(s, 1597334677));
+      queue.push({ s, draw: () => {
+        const z = this.scaleAt(s);
+        const [x, y] = this.toScreen(this.route.x(s), s);
+        const span = (1.55 + seed % 12 / 30) * z * (far ? 1.5 : 1);
+        ctx.drawImage(tiles[seed % 3], x - span * .5 + ((seed >> 3) % 5 - 2) * .1 * z, y - span * .84, span, span);
+        if (s % 4 === 0 && (!far || s % 8 === 0) && (s < TD_MULA_START - 12 || s > TD_MULA_END + 12)) {
+          for (const sign of [-1, 1]) {
+            if (coast && sign < 0) continue;
+            if (city && sign > 0 && s > 960 && s < 2260) continue;
+            const tx = x + sign * (25.7 + seed % 9 * .28) * z, r = z * (2.5 + seed % 17 * .1);
+            if (tx + r < 0 || tx - r > w) continue;
+            ctx.fillStyle = T('#4a3828');
+            ctx.fillRect(tx - .2 * z, y - 3.4 * z, .4 * z, 3.4 * z);
+            ctx.drawImage(tiles[(seed + sign + 1) % 3], tx - r, y - 3 * z - r * 1.5, 2 * r, 2 * r);
+          }
+        }
+        if (coast && s % 14 === 0) this.drawPalm(ctx, x - 24 * z, y, z);
+      } });
+    }
+    for (let s = Math.ceil(minS / 34) * 34; s < maxS - 60; s += 34) {
+      queue.push({ s, draw: () => {
+        const z = this.scaleAt(s);
+        const [x, y] = this.toScreen(this.route.x(s), s);
+        ctx.fillStyle = T('#39434f');
+        ctx.fillRect(x - z * .09, y - 8.6 * z, z * .18, 8.6 * z);
+        ctx.fillRect(x - 2.9 * z, y - 8.6 * z, 5.8 * z, z * .13);
+        ctx.fillStyle = lamp;
+        for (const side of [-1, 1]) {
+          ctx.fillRect(x + (side * 2.75 - .5) * z, y - 8.62 * z, z, z * .22);
+          if (this.night && z > 1.6) {
+            const lx = x + side * 2.75 * z, ly = y - 8.5 * z, r = z * 2.4;
+            const g = ctx.createRadialGradient(lx, ly, 0, lx, ly, r);
+            g.addColorStop(0, 'rgba(255,222,150,.75)');
+            g.addColorStop(1, 'rgba(255,200,110,0)');
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.fillStyle = g;
+            ctx.fillRect(lx - r, ly - r, r * 2, r * 2);
+            ctx.restore();
+          }
+        }
+      } });
+    }
+    // Concrete barrier between the highway and the service road, open at the slip ramps.
+    const face = eyeX > this.route.x(eyeS) + TD_DIVIDER_X ? .32 : -.32;
+    for (let seg = Math.floor(minS / 6) * 6; seg < eyeS + 190; seg += 6) {
+      if (TD_SERVICE_MERGES.some(z => seg + 6 > z.start && seg < z.end)) continue;
+      queue.push({ s: seg + 3, draw: () => {
+        const a = Math.max(seg, minS);
+        this.drawRibbon(ctx, a, seg + 6, TD_DIVIDER_X - .32, TD_DIVIDER_X + .32, T('#eeebe2'), 6, .85);
+        this.drawWall(ctx, a, seg + 6, TD_DIVIDER_X + face, 0, .85, T('#cdc8bb'));
+        this.drawWall(ctx, a, seg + 6, TD_DIVIDER_X + face, 0, .12, T('#3a3d42'));
+      } });
+    }
+    // Work-zone cones and barricades.
+    if (maxS > TD_METRO_WORK_START && minS < TD_METRO_WORK_END) {
+      const lane2Left = TD_FORWARD_LANES[2] - 1.78;
+      for (let s = TD_METRO_WORK_START; s <= TD_METRO_WORK_END; s += 8) {
+        if (s < nearS || s > eyeS + 260) continue;
+        const taper = Math.min(1, (s - TD_METRO_WORK_START) / 26);
+        const lat = -TD_MEDIAN_HALF - 0.35 + taper * (lane2Left + TD_MEDIAN_HALF + 0.35);
+        queue.push({ s, draw: () => {
+          const z = this.scaleAt(s);
+          const [x, y] = this.toScreen(this.route.x(s) + lat, s);
+          ctx.fillStyle = T('#22262c');
+          ctx.fillRect(x - .26 * z, y - .05 * z, .52 * z, .07 * z);
+          ctx.fillStyle = T('#f97316');
+          ctx.beginPath(); ctx.moveTo(x - .2 * z, y - .04 * z); ctx.lineTo(x - .04 * z, y - .78 * z);
+          ctx.lineTo(x + .04 * z, y - .78 * z); ctx.lineTo(x + .2 * z, y - .04 * z); ctx.fill();
+          ctx.fillStyle = T('#f8fafc');
+          ctx.fillRect(x - .12 * z, y - .5 * z, .24 * z, .14 * z);
+        } });
+      }
+      for (const bs of [TD_METRO_WORK_START + 30, TD_METRO_WORK_START + 75, TD_METRO_WORK_START + 125]) {
+        if (bs < nearS || bs > maxS - 60) continue;
+        queue.push({ s: bs, draw: () => {
+          const z = this.scaleAt(bs);
+          const [x, y] = this.toScreen(this.route.x(bs) + TD_FORWARD_LANES[2], bs);
+          ctx.fillStyle = T('#2b3038');
+          for (const side of [-1, 1]) ctx.fillRect(x + side * 1.2 * z - .06 * z, y - .3 * z, .12 * z, .3 * z);
+          ctx.fillStyle = T('#1d4ed8');
+          ctx.fillRect(x - 1.4 * z, y - 1.25 * z, 2.8 * z, .98 * z);
+          ctx.fillStyle = T('#ec4899');
+          ctx.fillRect(x - 1.4 * z, y - 1.25 * z, 2.8 * z, .26 * z);
+          ctx.fillStyle = T('#f8fafc');
+          ctx.fillRect(x - 1.25 * z, y - .78 * z, 2.5 * z, .16 * z);
+        } });
+      }
+    }
+    if (TD_SPEED_CAM_S > nearS && TD_SPEED_CAM_S < maxS - 60) {
+      queue.push({ s: TD_SPEED_CAM_S, draw: () => {
+        const z = this.scaleAt(TD_SPEED_CAM_S);
+        const [x, y] = this.toScreen(this.route.x(TD_SPEED_CAM_S) + TD_MAIN_LEFT_EDGE + .5, TD_SPEED_CAM_S);
+        ctx.fillStyle = T('#5b6672');
+        ctx.fillRect(x - .08 * z, y - 5.4 * z, .16 * z, 5.4 * z);
+        ctx.fillRect(x, y - 5.4 * z, 3.4 * z, .14 * z);
+        ctx.fillStyle = T('#e8edf1');
+        ctx.fillRect(x + 2.7 * z, y - 5.3 * z, .9 * z, .55 * z);
+        ctx.fillStyle = Math.floor(nowMs / 450) % 2 === 0 ? '#ef4444' : '#7f1d1d';
+        ctx.beginPath(); ctx.arc(x + 3.15 * z, y - 5.02 * z, Math.max(1.5, .14 * z), 0, Math.PI * 2); ctx.fill();
+      } });
+    }
+    for (const g of this.gantries()) {
+      if (g.s < nearS + 1 || g.s > maxS - 40) continue;
+      queue.push({ s: g.s, draw: () => {
+        const z = this.scaleAt(g.s), cx = this.route.x(g.s);
+        const [lx, gy] = this.toScreen(cx + TD_MAIN_LEFT_EDGE - .6, g.s);
+        const [rx] = this.toScreen(cx - TD_MEDIAN_HALF + .6, g.s);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, (g.s - eyeS - 2) / 5));
+        ctx.fillStyle = T('#657280');
+        for (const x of [lx, rx]) ctx.fillRect(x - .16 * z, gy - 7.6 * z, .32 * z, 7.6 * z);
+        ctx.fillRect(lx, gy - 7.6 * z, rx - lx, .22 * z);
+        ctx.fillRect(lx, gy - 6.1 * z, rx - lx, .22 * z);
+        const bx = lx + (rx - lx) * .09, bw = (rx - lx) * .82, by = gy - 8 * z, bh = 2.3 * z;
+        ctx.fillStyle = T(g.bg ?? '#0c6639');
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeStyle = T('#f8fafc');
+        ctx.lineWidth = Math.max(1, .07 * z);
+        ctx.strokeRect(bx + .12 * z, by + .12 * z, bw - .24 * z, bh - .24 * z);
+        if (z > 5) {
+          ctx.fillStyle = T('#ffffff');
+          ctx.font = `700 ${(z * .78).toFixed(1)}px Inter, system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(g.label, bx + bw / 2, by + bh / 2, bw - .6 * z);
+        }
+        ctx.restore();
+      } });
+    }
+
+    const blinkLit = Math.floor(nowMs / 220) % 2 === 0;
+    const vehicle = (kind: TDVehicleKind, color: string, s: number, lateral: number, heading: number, direction: 1 | -1,
+      braking: boolean, blinker: number, helmet: string, jacket: string, tilt: number, beam: boolean,
+      alpha = 1, tag = '') => {
+      const spec = TD_VEHICLE_SPECS[kind], hl = spec.length / 2;
+      if (s + hl < nearS + .3 || s - hl > maxS - 40 || (spec.isTwoWheeler && s < nearS)) return;
+      queue.push({ s, draw: () => {
+        const tanH = Math.tan(Math.max(-.5, Math.min(.5, heading)));
+        const P: Project = (a, b, up) => {
+          const at = Math.max(s + a, nearS);
+          return this.toScreen(this.route.x(at) + lateral + b + (at - s) * tanH, at, up);
+        };
+        const px = this.scaleAt(Math.max(s - hl, nearS));
+        const c0 = P(-hl, 0, 0)[0], c1 = P(hl, 0, 0)[0], pad = px * (spec.width + 1);
+        if (Math.max(c0, c1) < -pad || Math.min(c0, c1) > w + pad) return;
+        const lit = this.night ? Math.min(1, this.shade + .55 * Math.max(0, 1 - (s - eyeS) / 44)) : this.shade;
+        const facing = direction === -1;
+        ctx.globalAlpha = alpha;
+        drawTraffic(ctx, P, px, { kind, spec, color, facing, braking, blinker: facing ? -blinker : blinker,
+          night: this.night, wet: this.rainy, beam, shade: lit, helmet, jacket, lean: facing ? -tilt : tilt });
+        if (tag && s - eyeS < 70) {
+          const [tx, ty] = P(0, 0, spec.height + .4);
+          ctx.font = '700 12px system-ui';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'alphabetic';
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = '#0c1b16';
+          ctx.strokeText(tag, tx, ty, 90);
+          ctx.fillStyle = color;
+          ctx.fillText(tag, tx, ty, 90);
+        }
+        ctx.globalAlpha = 1;
+      } });
+    };
+    const mirror: MirrorItem[] = [];
+    const behind = (kind: TDVehicleKind, color: string, s: number, lateral: number, lamps: boolean) => {
+      const d = focus.s - s;
+      if (d < 1.5 || d > 95) return;
+      const spec = TD_VEHICLE_SPECS[kind];
+      mirror.push({ x: lateral - focus.lateral, d, w: spec.width, h: spec.height, color: tone(color, Math.max(.5, this.shade)), lamps });
+    };
+    for (const a of sim.agents) {
+      vehicle(a.kind, a.color, a.s, a.lateral, a.heading, a.direction, a.braking, blinkLit ? a.blinker : 0,
+        a.helmetColor, a.jacketColor, -a.lean, a.wrongSide);
+      if (a.direction === 1) behind(a.kind, a.color, a.s, a.lateral, this.night);
+    }
+    const peerColors = ['#d8f28a', '#67dbe8', '#fbc26e', '#f472b6'];
+    for (const { number, name, pose, ride, status, kind } of peers) {
+      if (!pose || pose === focus) continue;
+      const tint = number === 0 ? '#82eefe' : peerColors[(number - 1) % peerColors.length];
+      const type = kind ?? TD_PLAYER_SPECS[ride].kind;
+      vehicle(type, tint, pose.s, pose.lateral, pose.heading, 1, pose.braking,
+        blinkLit && Math.abs(pose.heading) > .065 ? pose.heading > 0 ? 1 : -1 : 0, tint, '#1e293b', pose.lean ?? 0, false,
+        number === 0 ? .33 : sim.solidRivals && status === 'racing' ? 1 : .64, number === 0 ? 'PB' : name || 'P' + number);
+      if (number !== 0) behind(type, tint, pose.s, pose.lateral, this.night);
+    }
+    if (!own) {
+      vehicle(p.kind, p.paint, p.s, p.lateral, p.heading + p.spin, 1, p.braking, 0, '#facc15', '#1e293b', p.lean, p.dipperOn);
+      behind(p.kind, p.paint, p.s, p.lateral, this.night);
+    }
+    queue.sort((a, b) => b.s - a.s);
+    for (const item of queue) item.draw();
+
+    this.drawSparks(ctx, sim, motion, minS + 1.5);
+
+    // Slipstream rush: streaks pull away from the vanishing point.
+    if (boost && motion) {
+      const vx = w / 2, n = 18, t = nowMs * .0034;
+      ctx.strokeStyle = 'rgba(130,255,251,.3)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const a = i * 2.399 + .4, k = (t + i * .37) % 1;
+        const r0 = Math.max(w, h) * (.22 + k * .5), r1 = r0 * 1.22;
+        ctx.moveTo(vx + Math.cos(a) * r0, hy + Math.sin(a) * r0 * .7);
+        ctx.lineTo(vx + Math.cos(a) * r1, hy + Math.sin(a) * r1 * .7);
+      }
+      ctx.stroke();
+    }
+
+    if (this.rainy) {
+      const count = Math.min(this.budget < 1.1 ? 160 : 440, Math.round(w * h / 1900));
+      const phase = nowMs * (this.reducedMotion.matches ? 0.55 : 1);
+      ctx.strokeStyle = this.night ? '#b3e2ff63' : '#d2edff80';
+      ctx.lineWidth = .9;
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const y = (i * 431.75 + phase * (.57 + i % 5 * .07)) % (h + 44) - 22;
+        const x = (i * 181.37 + w - y * .19) % w;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - 3, y + 10 + rush * 9);
+      }
+      ctx.stroke();
+    }
+    if (this.night || this.rainy) ctx.fillStyle = this.night ? '#05103830' : '#99b7cf26';
+    else {
+      const sun = ctx.createLinearGradient(w, 0, 0, h);
+      sun.addColorStop(0, 'rgba(255, 198, 122, 0.14)');
+      sun.addColorStop(0.55, 'rgba(255, 210, 150, 0.03)');
+      sun.addColorStop(1, 'rgba(20, 28, 38, 0.1)');
+      ctx.fillStyle = sun;
+    }
+    ctx.fillRect(-M, -M, w + 2 * M, h + 2 * M);
+    ctx.restore();
+
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, sxOff * this.dpr * .4, syOff * this.dpr * .4);
+    const boosting = own && p.boostTimer > 0;
+    const state: CockpitState = {
+      kind: focusKind,
+      paint: own ? p.paint : TD_PLAYER_SPECS[watched?.ride ?? 'swift'].paint,
+      steer: focus.steeringAngle,
+      lean,
+      speedKmh: (own ? Math.abs(p.vLong) : focus.speed) * 3.6,
+      topKmh: own ? p.topSpeedKmh : 160,
+      rpm: own ? p.rpmNorm : Math.min(1, focus.speed / 45),
+      gear: !own ? '' : p.reverse ? 'R' : String(p.gear),
+      charge: !own ? -1 : boosting ? p.boostTimer / 5.2 : p.draftCharge > .02 ? p.draftCharge / .7 : -1,
+      boosting,
+      night: this.night,
+      wet: this.rainy,
+      damage: own ? this.damage : 0,
+      now: nowMs,
+      touch: touchRace,
+      motion,
+      shade: this.shade,
+      nav: Math.max(0, (this.route.length - focus.s) / 1000).toFixed(1) + ' km',
+      mirror,
+    };
+    if (focusIsBike) drawBikeCockpit(ctx, w, h, state);
+    else drawCarCockpit(ctx, w, h, state);
+    ctx.restore();
+  }
+
+  private T(color: string): string {
+    return this.shade > .99 ? color : tone(color, this.shade);
+  }
+
+  private treeTiles(): HTMLCanvasElement[] {
+    if (this.shade > .99) return this.trees;
+    const key = Math.round(this.shade * 20);
+    let set = this.dimTrees.get(key);
+    if (!set) {
+      set = this.trees.map(src => {
+        const tile = document.createElement('canvas');
+        tile.width = src.width;
+        tile.height = src.height;
+        const g = tile.getContext('2d')!;
+        g.drawImage(src, 0, 0);
+        g.globalCompositeOperation = 'source-atop';
+        g.fillStyle = `rgba(3,9,28,${(1 - this.shade).toFixed(2)})`;
+        g.fillRect(0, 0, tile.width, tile.height);
+        return tile;
+      });
+      this.dimTrees.set(key, set);
+    }
+    return set;
+  }
+
+  private drawSkyFP(ctx: CanvasRenderingContext2D, M: number): void {
+    const w = this.width, hy = this.height * this.horizon;
+    const pan = -this.slope * this.focal, wide = w + 2 * M;
+    const wrap = (x: number, room: number) => ((x % (wide + room)) + wide + room) % (wide + room) - M - room / 2;
+    const hills = this.route === courses.hills;
+    const sky = ctx.createLinearGradient(0, -M * .2, 0, hy);
+    if (this.night) { sky.addColorStop(0, '#040918'); sky.addColorStop(.7, '#16204a'); sky.addColorStop(1, '#2a3560'); }
+    else if (this.rainy) { sky.addColorStop(0, '#44586a'); sky.addColorStop(.7, '#8ea2ad'); sky.addColorStop(1, '#aebcc1'); }
+    else { sky.addColorStop(0, '#3f8fc7'); sky.addColorStop(.55, '#8cc4e2'); sky.addColorStop(.88, '#f6dfb6'); sky.addColorStop(1, '#ffd9a2'); }
+    ctx.fillStyle = sky;
+    ctx.fillRect(-M, -M, wide, hy + M + 2);
+    if (this.night && !this.rainy) {
+      ctx.fillStyle = '#e8eeffb0';
+      for (let i = 0; i < 70; i++) {
+        ctx.fillRect(wrap(i * 197.3 + pan * .9, 0), hy * (.03 + (i * .618034 % 1) * .82), i % 9 ? 1.2 : 2, i % 9 ? 1.2 : 2);
+      }
+    }
+    if (this.night || !this.rainy) {
+      const sx = wrap(w * .7 + M + pan * .9, 300), sy = hy * .4, sr = Math.min(w, this.height) * .034;
+      const halo = ctx.createRadialGradient(sx, sy, 0, sx, sy, sr * 5.5);
+      halo.addColorStop(0, this.night ? 'rgba(214,224,255,.3)' : 'rgba(255,240,196,.6)');
+      halo.addColorStop(1, this.night ? 'rgba(214,224,255,0)' : 'rgba(255,236,190,0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(sx - sr * 5.5, sy - sr * 5.5, sr * 11, sr * 11);
+      ctx.fillStyle = this.night ? '#eeeaff' : '#fff6d4';
+      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
+    }
+    if (!this.night) {
+      ctx.fillStyle = this.rainy ? 'rgba(84,102,116,.34)' : 'rgba(255,255,255,.5)';
+      for (let i = 0; i < 8; i++) {
+        const x = wrap(i * 331.7 + pan * .85, 500), y = hy * (.1 + (i * .37 % 1) * .52), s = w * (.06 + (i % 3) * .03);
+        ctx.beginPath();
+        ctx.ellipse(x, y, s, s * .2, 0, 0, Math.PI * 2);
+        ctx.ellipse(x + s * .5, y + s * .07, s * .7, s * .16, 0, 0, Math.PI * 2);
+        ctx.ellipse(x - s * .45, y + s * .05, s * .6, s * .14, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    for (let layer = 0; layer < 2; layer++) {
+      ctx.fillStyle = this.night ? ['#222b49', '#17273c'][layer] : hills ? ['#7f999f', '#4a6a61'][layer]
+        : this.rainy ? ['#8395a1', '#6b7f8c'][layer] : ['#93a5b4', '#6f8494'][layer];
+      ctx.beginPath();
+      ctx.moveTo(-M, hy + 2);
+      for (let x = -M; x <= w + M + 12; x += 12) {
+        const t = x - pan * (.82 + layer * .12);
+        const wave = .45 * Math.sin(t * .011 + layer * 2) + .2 * Math.cos(t * .031 + layer) + .35 * Math.sin(t * .0043);
+        const peak = (hills ? .17 : .055) - layer * (hills ? .06 : .02);
+        ctx.lineTo(x, hy - Math.max(3, hy * (peak + wave * (hills ? .085 : .028))));
+      }
+      ctx.lineTo(w + M + 12, hy + 2);
+      ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = boosting ? '#64ffef' : progress >= 1 ? '#aaff69' : '#ffcb47';
-      this.roundRect(ctx, bx, by, Math.max(4, barW * progress), 6, 3);
-      ctx.fill();
+    }
+    if (this.route === courses.city) {
+      const unit = Math.max(22, w * .027);
+      const first = Math.floor((-M - pan) / unit);
+      for (let i = first; i < first + wide / unit + 2; i++) {
+        const x = i * unit + pan;
+        const bh = hy * (.04 + .15 * Math.abs(Math.sin(i * 5.34))) * (i % 7 === 0 ? 1.5 : 1);
+        ctx.fillStyle = this.night ? '#111d38' : this.rainy ? (i % 2 ? '#5d7180' : '#6f7f8a') : i % 2 ? '#6d8192' : '#8792a0';
+        ctx.fillRect(x, hy - bh, unit * .86, bh + 2);
+        if (this.night) {
+          ctx.fillStyle = '#ffc779';
+          for (let j = hy - bh + 4; j < hy - 4; j += 7) if ((i * 7 + j | 0) % 3) ctx.fillRect(x + unit * .16, j, unit * .5, 1.5);
+        }
+      }
+    }
+  }
+
+  private drawMarkingsFP(ctx: CanvasRenderingContext2D, s0: number, s1: number): void {
+    const quad = (a: number, b: number, lat: number, half: number) => {
+      const xa = this.route.x(a), xb = this.route.x(b);
+      const k = Math.max(half, .6 / this.scaleAt(a)), j = Math.max(half, .6 / this.scaleAt(b));
+      const [x1, y1] = this.toScreen(xa + lat - k, a), [x2] = this.toScreen(xa + lat + k, a);
+      const [x3, y3] = this.toScreen(xb + lat + j, b), [x4] = this.toScreen(xb + lat - j, b);
+      ctx.moveTo(x1, y1); ctx.lineTo(x2, y1); ctx.lineTo(x3, y3); ctx.lineTo(x4, y3); ctx.closePath();
+    };
+    const lanes = [-TD_MEDIAN_HALF - TD_LANE_WIDTH, -TD_MEDIAN_HALF - 2 * TD_LANE_WIDTH,
+      TD_MEDIAN_HALF + TD_LANE_WIDTH, TD_MEDIAN_HALF + 2 * TD_LANE_WIDTH];
+    ctx.fillStyle = '#eceee6d6';
+    ctx.beginPath();
+    for (let s = Math.floor(s0 / 10) * 10; s < s1; s += 10) {
+      const a = Math.max(s, s0), b = s + 3.8;
+      if (b <= a) continue;
+      for (const lx of lanes) quad(a, b, lx, .08);
+      if (a < TD_MULA_START - 16 || a > TD_MULA_END + 16) quad(a, b, TD_SERVICE_CENTER, .07);
+    }
+    ctx.fill();
+    ctx.fillStyle = '#1b1d20';
+    ctx.beginPath();
+    for (let s = Math.floor(s0 / 6) * 6; s < Math.min(s1, s0 + 200); s += 6) {
+      const a = Math.max(s, s0), b = s + 3;
+      if (b <= a) continue;
+      for (const mx of [-TD_MEDIAN_HALF, TD_MEDIAN_HALF]) quad(a, b, mx, .15);
+    }
+    ctx.fill();
+  }
+
+  private drawStencilsFP(ctx: CanvasRenderingContext2D, eyeS: number, eyeH: number, maxS: number): void {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const st of this.stencils()) {
+      const d = st.s - eyeS;
+      if (d < 6 || st.s > maxS) continue;
+      const z = this.scaleAt(st.s), flat = Math.min(1, 3.4 * eyeH / d);
+      if (z * .75 * flat < 2.5) continue;
+      const [x, y] = this.toScreen(this.route.x(st.s) + st.lat, st.s);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(1, flat);
+      ctx.fillStyle = st.color ?? 'rgba(241, 245, 249, 0.5)';
+      ctx.font = `800 ${(z * .75).toFixed(1)}px system-ui`;
+      ctx.fillText(st.text, 0, 0, z * 7.5);
+      ctx.restore();
+    }
+    const end = this.route.length;
+    if (end > eyeS + 2 && end < eyeS + 400) {
+      const cx = this.route.x(end);
+      for (let row = 0; row < 2; row++) {
+        const a = Math.max(eyeS + 1.2, end - .8 + row * .8), b = end + row * .8;
+        if (b <= a) continue;
+        let idx = row;
+        for (let lat = TD_MAIN_LEFT_EDGE; lat < -TD_MEDIAN_HALF; lat += .8, idx++) {
+          const [x1, y1] = this.toScreen(cx + lat, a), [x2] = this.toScreen(cx + lat + .8, a);
+          const [x3, y3] = this.toScreen(cx + lat + .8, b), [x4] = this.toScreen(cx + lat, b);
+          ctx.fillStyle = idx % 2 === 0 ? '#f8fafc' : '#111827';
+          ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y1); ctx.lineTo(x3, y3); ctx.lineTo(x4, y3); ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Vertical face along the road between two heights. */
+  private drawWall(ctx: CanvasRenderingContext2D, sStart: number, sEnd: number, lat: number, h0: number, h1: number, fill: string, step = 6): void {
+    if (sEnd <= sStart) return;
+    const stops: number[] = [];
+    for (let s = sStart; s < sEnd; s = (Math.floor(s / step) + 1) * step) stops.push(s);
+    stops.push(sEnd);
+    ctx.beginPath();
+    for (let i = 0; i < stops.length; i++) {
+      const [x, y] = this.toScreen(this.route.x(stops[i]) + lat, stops[i], h0);
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    for (let i = stops.length - 1; i >= 0; i--) {
+      const [x, y] = this.toScreen(this.route.x(stops[i]) + lat, stops[i], h1);
+      ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+
+  /** Bridge parapets and the elevated metro line, seen from the road. */
+  private drawStructuresFP(ctx: CanvasRenderingContext2D, minS: number, maxS: number): void {
+    const ba = Math.max(minS, TD_MULA_START), bb = Math.min(maxS, TD_MULA_END);
+    if (bb > ba) {
+      for (const lat of [TD_MAIN_LEFT_EDGE - .35, -TD_MAIN_LEFT_EDGE + .35]) {
+        this.drawRibbon(ctx, ba, bb, lat - .35, lat + .35, this.T('#d6d0c3'), 6, 1.1);
+        this.drawWall(ctx, ba, bb, lat - Math.sign(lat) * .35, 0, 1.1, this.T('#b9b3a6'));
+      }
+    }
+    const m0 = Math.max(980, minS), m1 = Math.min(2240, maxS);
+    if (this.route !== courses.city || m1 <= m0) return;
+    const lat = -TD_MAIN_LEFT_EDGE + 9.2;
+    this.drawRibbon(ctx, m0, m1, lat - 3.6, lat + 3.6, this.T('#77726a'), 18, 9);
+    this.drawWall(ctx, m0, m1, lat - 3.6, 9, 10.7, this.T('#c8c3ba'), 18);
+    this.drawWall(ctx, m0, m1, lat - 3.6, 10.25, 10.7, this.T('#ec4899'), 18);
+    const c0 = Math.max(1492, minS), c1 = Math.min(1548, maxS);
+    if (c1 > c0) {
+      this.drawWall(ctx, c0, c1, lat - 5.2, 10.7, 14.6, this.T('#1e3a5f'), 14);
+      this.drawWall(ctx, c0, c1, lat - 5.2, 11.6, 13.4, this.night ? '#ffd493' : this.T('#6f93ad'), 14);
+    }
+    for (let s = Math.floor(m1 / 28) * 28; s >= m0; s -= 28) {
+      const z = this.scaleAt(s);
+      const [x, y] = this.toScreen(this.route.x(s) + lat, s);
+      ctx.fillStyle = this.T('#a9a399');
+      ctx.fillRect(x - .9 * z, y - 9 * z, 1.8 * z, 9 * z);
+      ctx.fillStyle = this.T('#8f897f');
+      ctx.fillRect(x - 2.3 * z, y - 9 * z, 4.6 * z, .9 * z);
     }
   }
 
   private drawMulaRiver(ctx: CanvasRenderingContext2D, nowMs: number): void {
     const [, yTop] = this.toScreen(0, TD_MULA_END + 10);
-    const [, yBot] = this.toScreen(0, TD_MULA_START - 10);
+    const yBot = Math.min(this.toScreen(0, TD_MULA_START - 10)[1], this.height * 1.6);
     // Muddy riverbanks
     ctx.fillStyle = '#58513c';
-    ctx.fillRect(0, yTop - 18, this.width, yBot - yTop + 36);
+    ctx.fillRect(-this.width * .5, yTop - 18, this.width * 2, yBot - yTop + 36);
     // Deep blue-teal Mula River water
     const grad = ctx.createLinearGradient(0, yTop, 0, yBot);
     grad.addColorStop(0, '#1e4252');
     grad.addColorStop(0.5, '#2b5d70');
     grad.addColorStop(1, '#1c3e4d');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, yTop, this.width, yBot - yTop);
+    ctx.fillRect(-this.width * .5, yTop, this.width * 2, yBot - yTop);
 
     // Subtle animated golden-hour river ripples
     ctx.strokeStyle = 'rgba(255, 224, 172, 0.22)';
@@ -781,7 +1108,7 @@ export class TopDownRenderer {
     }
   }
 
-  private drawRibbon(ctx: CanvasRenderingContext2D, sStart: number, sEnd: number, leftOff: number, rightOff: number, fill: string | CanvasGradient, step = 12): void {
+  private drawRibbon(ctx: CanvasRenderingContext2D, sStart: number, sEnd: number, leftOff: number, rightOff: number, fill: string | CanvasGradient, step = 12, elev = 0): void {
     if (sEnd <= sStart) return;
     ctx.beginPath();
     // Match both edges to the same world grid and keep curves smooth near the car.
@@ -789,13 +1116,13 @@ export class TopDownRenderer {
     let first = true;
     for (let s = sStart; s <= sEnd; s = Math.min((Math.floor(s/spacing)+1)*spacing,sEnd)) {
       const cx = this.route.x(s);
-      const [sx, sy] = this.toScreen(cx + leftOff, s);
+      const [sx, sy] = this.toScreen(cx + leftOff, s, elev);
       if (first) { ctx.moveTo(sx, sy); first = false; } else ctx.lineTo(sx, sy);
       if (s === sEnd) break;
     }
     for (let s = sEnd; s >= sStart; s = Math.max((Math.ceil(s/spacing)-1)*spacing,sStart)) {
       const cx = this.route.x(s);
-      const [sx, sy] = this.toScreen(cx + rightOff, s);
+      const [sx, sy] = this.toScreen(cx + rightOff, s, elev);
       ctx.lineTo(sx, sy);
       if (s === sStart) break;
     }
@@ -804,7 +1131,7 @@ export class TopDownRenderer {
     ctx.fill();
   }
 
-  private drawHighwaySurface(ctx: CanvasRenderingContext2D, minS: number, maxS: number): void {
+  private drawHighwaySurface(ctx: CanvasRenderingContext2D, minS: number, maxS: number, markings = true): void {
     const s0 = Math.max(-40, Math.floor(minS / 10) * 10);
     const s1 = Math.min(this.route.length + 350, Math.ceil(maxS / 10) * 10);
 
@@ -872,6 +1199,9 @@ export class TopDownRenderer {
       this.drawRibbon(ctx, ba, bb, -TD_MAIN_LEFT_EDGE, -TD_MAIN_LEFT_EDGE + 0.7, '#cbc5b8');
     }
 
+    // First person paints its markings as ground quads so they taper with distance.
+    if (!markings) return;
+
     // Crisp dashed lane markings (main lanes + service road + slip-ramp merge dashes)
     // Keep the road ahead readable while easing the fastest passing
     // markings out of view below the player.
@@ -933,20 +1263,7 @@ export class TopDownRenderer {
     for(let s=Math.ceil(maxS/2)*2;s>=minS;s-=2){
       const z=this.scaleAt(s);
       const [x,y]=this.toScreen(this.route.x(s),s);
-      if(this.route===courses.coast && s%14===0){
-        const tx=x-24*z;
-        ctx.save();ctx.translate(tx,y);ctx.scale(z,z);
-        ctx.strokeStyle='#694b31';ctx.lineWidth=.45;
-        ctx.beginPath();ctx.moveTo(0,0);ctx.quadraticCurveTo(.3,-3,1.35,-6);ctx.stroke();
-        ctx.translate(1.35,-6);
-        for(let j=0;j<9;j++){
-          ctx.rotate(2.4);
-          ctx.beginPath();ctx.moveTo(0,0);ctx.quadraticCurveTo(1.75,-1.2,3.4,.55);
-          ctx.quadraticCurveTo(1.1,-.15,0,.4);
-          ctx.fillStyle=['#245647','#548342','#96aa4a'][j%3];ctx.fill();
-        }
-        ctx.restore();
-      }
+      if(this.route===courses.coast && s%14===0) this.drawPalm(ctx,x-24*z,y,z);
       const seed=Math.abs(Math.imul(s,1597334677));
       const span=(2.2+seed%12/40)*z;
       // Fade the repeating shrub detail into the continuous green median.
@@ -974,6 +1291,20 @@ export class TopDownRenderer {
       }
 
     }
+  }
+
+  private drawPalm(ctx:CanvasRenderingContext2D,tx:number,y:number,z:number){
+    ctx.save();ctx.translate(tx,y);ctx.scale(z,z);
+    ctx.strokeStyle=this.T('#694b31');ctx.lineWidth=.45;
+    ctx.beginPath();ctx.moveTo(0,0);ctx.quadraticCurveTo(.3,-3,1.35,-6);ctx.stroke();
+    ctx.translate(1.35,-6);
+    for(let j=0;j<9;j++){
+      ctx.rotate(2.4);
+      ctx.beginPath();ctx.moveTo(0,0);ctx.quadraticCurveTo(1.75,-1.2,3.4,.55);
+      ctx.quadraticCurveTo(1.1,-.15,0,.4);
+      ctx.fillStyle=this.T(['#245647','#548342','#96aa4a'][j%3]);ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawTyreSmoke(ctx: CanvasRenderingContext2D, sim: TopDownSim, dt: number, now: number) {
@@ -1072,8 +1403,8 @@ export class TopDownRenderer {
     }
   }
 
-  private drawRoadStencils(ctx: CanvasRenderingContext2D, minS: number, maxS: number): void {
-    const stencils: Array<{ s: number; lat: number; text: string; color?: string }> = [
+  private stencils(): Array<{ s: number; lat: number; text: string; color?: string }> {
+    return [
       { s: 55, lat: TD_FORWARD_LANES[1], text: this.route.code + ' · START' },
       { s: 255, lat: TD_SERVICE_CENTER, text: 'SERVICE MERGE ↗', color: 'rgba(250, 204, 21, 0.65)' },
       { s: 575, lat: TD_FORWARD_LANES[1], text: 'RIVER BRIDGE' },
@@ -1081,6 +1412,10 @@ export class TopDownRenderer {
       { s: 2295, lat: TD_FORWARD_LANES[1], text: 'SPEED CAM · 100', color: 'rgba(253, 224, 71, 0.72)' },
       { s: this.route.length - 8, lat: TD_FORWARD_LANES[1], text: this.route.name.toUpperCase() + ' · FINISH' },
     ];
+  }
+
+  private drawRoadStencils(ctx: CanvasRenderingContext2D, minS: number, maxS: number): void {
+    const stencils = this.stencils();
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1458,6 +1793,15 @@ export class TopDownRenderer {
     ctx.restore();
   }
 
+  private gantries(): Array<{ s: number; label: string; bg?: string }> {
+    return [
+      { s: 115, label: this.route.code + '  |  ' + this.route.name.toUpperCase() + ' ' + ((this.route.length-115)/1000).toFixed(1) + ' KM' },
+      { s: 910, label: this.route.work.toUpperCase()+' AHEAD' },
+      { s: 2080, label: this.route.landmark.toUpperCase()+'  |  '+this.route.name.toUpperCase() + ' ' + ((this.route.length-2080)/1000).toFixed(1) + ' KM' },
+      { s: this.route.length, label: this.route.name.toUpperCase() + '  |  FINISH', bg: '#0b663a' },
+    ];
+  }
+
   private drawOverheadStructures(ctx: CanvasRenderingContext2D, minS: number, maxS: number): void {
     // 1. Pune Metro Line 3 Elevated Viaduct (Right / West side, s = 980..2240m)
     const m0 = Math.max(980, minS);
@@ -1476,12 +1820,7 @@ export class TopDownRenderer {
     }
 
     // 2. Overhead NH-48 Pune Gantries + Radha Chowk Finish Skywalk
-    const gantries: Array<{ s: number; label: string; bg?: string }> = [
-      { s: 115, label: this.route.code + '  |  ' + this.route.name.toUpperCase() + ' ' + ((this.route.length-115)/1000).toFixed(1) + ' KM' },
-      { s: 910, label: this.route.work.toUpperCase()+' AHEAD' },
-      { s: 2080, label: this.route.landmark.toUpperCase()+'  |  '+this.route.name.toUpperCase() + ' ' + ((this.route.length-2080)/1000).toFixed(1) + ' KM' },
-      { s: this.route.length, label: this.route.name.toUpperCase() + '  |  FINISH', bg: '#0b663a' },
-    ];
+    const gantries = this.gantries();
     for (const g of gantries) {
       if (g.s < minS || g.s > maxS) continue;
       const cx = this.route.x(g.s);
@@ -1514,8 +1853,9 @@ export class TopDownRenderer {
     }
   }
 
-  private drawLandscape(ctx: CanvasRenderingContext2D, min:number, max:number) {
+  private drawLandscape(ctx: CanvasRenderingContext2D, min:number, max:number, part: 'all' | 'flat' | 'upright' = 'all') {
     if(this.route === courses.coast) {
+      if(part === 'upright') return;
       // Sea and surf follow the coastal bends on the west of the road.
       this.drawRibbon(ctx,min,max,-950,-24,'#187e96');
       this.drawRibbon(ctx,min,max,-37,-25,'#33b4b3');
@@ -1528,21 +1868,23 @@ export class TopDownRenderer {
         ctx.fillRect(x-11*z,y,z*2.7,Math.max(.6,z*.06));
       }
     } else if(this.route === courses.hills){
+      const tiles=this.treeTiles();
       for(const sign of [-1,1]){
-        for(let j=0;j<3;j++){
+        if(part !== 'upright') for(let j=0;j<3;j++){
           const offset=24+j*6;
           this.drawRibbon(ctx,min,max,sign*offset,sign*(offset+6),['#a79668','#796b53','#394e37'][j]);
         }
+        if(part === 'flat') continue;
         for(let s=Math.floor(max/6)*6;s>=min;s-=6){
           const z=this.scaleAt(s);
           const [x,y]=this.toScreen(this.route.x(s)+sign*(29+Math.sin(s)*2),s);
           if(x+z*9<0||x-z*9>this.width)continue;
           const h=z*(5+Math.sin(s*.44)*3);
-          ctx.fillStyle='#414c37';ctx.beginPath();ctx.moveTo(x-6*z,y);
+          ctx.fillStyle=this.T('#414c37');ctx.beginPath();ctx.moveTo(x-6*z,y);
           ctx.lineTo(x-2*z,y-h);ctx.lineTo(x+2*z,y-h*.88);ctx.lineTo(x+6*z,y);ctx.fill();
-          ctx.fillStyle='#908672';ctx.beginPath();ctx.moveTo(x-6*z,y);
+          ctx.fillStyle=this.T('#908672');ctx.beginPath();ctx.moveTo(x-6*z,y);
           ctx.lineTo(x-2*z,y-h);ctx.lineTo(x+z,y);ctx.fill();
-          ctx.drawImage(this.trees[Math.abs(s/6)%3],x-z*4,y-h-2*z,z*6,z*5);
+          ctx.drawImage(tiles[Math.abs(s/6)%3],x-z*4,y-h-2*z,z*6,z*5);
         }
       }
     }
@@ -1552,53 +1894,6 @@ export class TopDownRenderer {
     const h=this.height*this.horizon, w=this.width;
     const city=this.route===courses.city, hills=this.route===courses.hills;
     const drift = this.calm ? 0 : this.camX;
-    const fpv = this.cameraMode === 'fpv' && !this.replaying;
-    if (fpv) {
-      const sky = ctx.createLinearGradient(0, 0, 0, h + 16);
-      sky.addColorStop(0, this.night ? '#08122b' : this.rainy ? '#5c7385' : '#65a8cf');
-      sky.addColorStop(0.86, this.night ? '#333d68' : this.rainy ? '#8fa5af' : '#ffdfae');
-      sky.addColorStop(1, this.night ? '#27365200' : '#e6d7bd00');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h + 16);
-      ctx.fillStyle = this.night ? '#eeeaff' : this.rainy ? '#dae4e66b' : '#fff4c9';
-      ctx.beginPath();
-      ctx.arc(w * 0.68 - drift * 0.45, h * 0.44, Math.min(42, h * 0.16), 0, Math.PI * 2);
-      ctx.fill();
-      for (let layer = 0; layer < 2; layer++) {
-        ctx.fillStyle = this.night ? ['#222b49', '#17273c'][layer] : hills ? ['#7a969c', '#45675e'][layer] : ['#8b98a6', '#5e7386'][layer];
-        ctx.beginPath();
-        ctx.moveTo(0, h + 2);
-        for (let x = 0; x <= w + 8; x += 8) {
-          const t = x + drift * (0.8 + layer);
-          const wave = 0.45 * Math.sin(t * 0.018 + layer) + 0.15 * Math.cos(t * 0.053 + layer) + 0.4 * Math.sin(t * 0.007);
-          const peak = (hills ? 0.34 : 0.14) - layer * 0.05;
-          ctx.lineTo(x, h - Math.max(4, h * (peak + wave * (hills ? 0.16 : 0.06))));
-        }
-        ctx.lineTo(w + 8, h + 2);
-        ctx.closePath();
-        ctx.fill();
-      }
-      if (city) {
-        const unit = Math.min(44, h * 0.2);
-        const first = Math.floor((drift * 1.1) / unit);
-        for (let i = first - 1; i < first + w / unit + 2; i++) {
-          const x = i * unit - drift * 1.1;
-          const bh = h * (0.14 + 0.32 * Math.abs(Math.sin(i * 5.34)));
-          const top = h - bh;
-          ctx.fillStyle = this.night ? '#111d38' : i % 2 ? '#485f73' : '#6a7781';
-          ctx.fillRect(x, top, unit * 0.9, bh + 2);
-          ctx.fillStyle = this.night ? '#ffc779' : '#ffd49c';
-          ctx.fillRect(x, top, 1, bh + 2);
-          for (let j = top + 4; j < h - 3; j += 6) ctx.fillRect(x + unit * 0.18, j, unit * 0.36, 1);
-        }
-      }
-      const haze = ctx.createLinearGradient(0, h - 2, 0, h + 26);
-      haze.addColorStop(0, this.night ? '#273652cc' : hills ? '#617c70cc' : city ? '#778392cc' : '#749ca4cc');
-      haze.addColorStop(1, this.night ? '#30395a00' : '#c9b8a000');
-      ctx.fillStyle = haze;
-      ctx.fillRect(0, h - 2, w, 28);
-      return;
-    }
     const sky=ctx.createLinearGradient(0,0,0,h*2.1);
     sky.addColorStop(0,this.night?'#08122b':this.rainy?'#647b8b':'#72b2d3');
     sky.addColorStop(.44,this.night?'#38406a':this.rainy?'#93a7af':'#ffdfae');
@@ -1647,23 +1942,24 @@ export class TopDownRenderer {
       const [x,y]=foot(near,inner),[u,v]=foot(far,inner);
       const [right]=foot(near,outer),[back]=foot(far,outer);
       if(Math.max(x,u,right,back)<0||Math.min(x,u,right,back)>this.width)continue;
-      const h=b.h*this.scaleAt(near)*.79,k=b.h*this.scaleAt(far)*.79;
+      const h=b.h*this.scaleAt(near)*this.rise,k=b.h*this.scaleAt(far)*this.rise;
       const glass=b.kind==='it';
       const face=(a:number,t:number,c:number,d:number,e:number,f:number,g:number,j:number,paint:string)=>{
         ctx.fillStyle=paint;ctx.beginPath();ctx.moveTo(a,t);ctx.lineTo(c,d);ctx.lineTo(e,f);ctx.lineTo(g,j);ctx.closePath();ctx.fill();
       };
       face(x,y,u,v,back,v,right,y,'#17243277');
-      face(x,y,u,v,u,v-k,x,y-h,glass?'#244253':'#948579');
-      ctx.fillStyle=glass?'#456477':b.color;
+      face(x,y,u,v,u,v-k,x,y-h,this.T(glass?'#244253':'#948579'));
+      ctx.fillStyle=this.T(glass?'#456477':b.color);
       ctx.fillRect(x,y-h,right-x,h);
       const floors=Math.max(2,Math.round(b.h/3.5));
       for(let i=0;i<floors;i++){
         const t=(i+.18)/floors, bot=(i+.75)/floors;
-        const pane=this.night&&i%3!==0?'#ffd493':glass?'#172f45':'#4b565e';
+        const pane=this.night&&i%3!==0?'#ffd493':this.T(glass?'#172f45':'#4b565e');
         face(x,y-h*t,u,v-k*t,u,v-k*bot,x,y-h*bot,pane);
         ctx.fillStyle=pane;
         for(let j=0;j<6;j++)ctx.fillRect(x+(right-x)*(j+.15)/6,y-h*bot,(right-x)*.112,h*(bot-t));
       }
+      if(this.rise>=1)continue;
       face(x,y-h,u,v-k,back,v-k,right,y-h,'#d8cfbd');
       ctx.fillStyle='#373f4c';ctx.fillRect(x+(right-x)*.2,y-h-5,(right-x)*.24,5);
     }
