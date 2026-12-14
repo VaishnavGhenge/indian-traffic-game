@@ -413,7 +413,7 @@ export class TopDownRenderer {
     sunGrad.addColorStop(1, 'rgba(20, 28, 38, 0.1)');
     if (this.rainy) {
       const count = Math.min(this.budget < 1.1 ? 160 : 440, Math.round(this.width * this.height / 1900));
-      const phase = motion ? nowMs : 0;
+      const phase = nowMs * (this.reducedMotion.matches ? 0.55 : 1);
       ctx.strokeStyle = this.night ? '#b3e2ff63' : '#d2edff80';
       ctx.lineWidth = .9;
       ctx.beginPath();
@@ -1031,7 +1031,7 @@ export class TopDownRenderer {
       ctx.fillStyle = '#101a26';
       ctx.fillRect(-w*.115,l*.42,w*.23,l*.026);
       if (isPlayer || this.budget > 1) {
-        const sweep = this.rainy && !this.calm ? .5+.5*Math.sin(this.clock*.009) : 0;
+        const sweep = this.rainy ? .5+.5*Math.sin(this.clock*.009) : 0;
         ctx.strokeStyle = '#07111ed6'; ctx.lineWidth = Math.max(.75,w*.027);
         ctx.beginPath();
         for (const start of [-.32,.015]) {
