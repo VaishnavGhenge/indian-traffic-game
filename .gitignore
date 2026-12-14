@@ -5,3 +5,5 @@ dist/
 *.log
 
 server/cloud/race.cjs
+.vercel
+.env*
