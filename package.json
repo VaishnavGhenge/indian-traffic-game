@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "npm@11.10.0",
   "scripts": {
     "dev": "vite",
     "build:race": "esbuild server/online.ts --platform=node --bundle --outfile=server/cloud/race.cjs",
@@ -15,6 +16,7 @@
     "@types/ws": "^8.18.2",
     "esbuild": "^0.25.12",
     "playwright-core": "^1.65.2",
+    "turbo": "^2.11.14",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "ws": "^8.23.1"
