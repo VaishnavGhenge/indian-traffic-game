@@ -366,6 +366,13 @@ export const TD_SERVICE_MERGES: ReadonlyArray<{ start: number; end: number; labe
   { start: 1040, end: 1215, label: 'Stadium Entry' },
   { start: 2080, end: 2260, label: 'Market Junction Entry' },
   { start: 2850, end: 3080, label: 'City Gate Re-Entry' },
+  // Second half of the doubled routes.
+  { start: 3560, end: 3740, label: 'Ring Road Entry' },
+  { start: 4330, end: 4510, label: 'Depot Entry' },
+  { start: 5120, end: 5300, label: 'Flyover Slip-Ramp' },
+  { start: 5930, end: 6150, label: 'Bypass Re-Entry' },
+  { start: 6860, end: 7040, label: 'Harbour Entry' },
+  { start: 7680, end: 7900, label: 'Terminal Re-Entry' },
 ];
 
 export const TD_LANDMARKS = [
@@ -374,6 +381,17 @@ export const TD_LANDMARKS = [
   { s: 2020, name: 'Market Junction' },
   { s: 3200, name: 'City Gate' },
 ] as const;
+
+/**
+ * Driving difficulty. `follow` is the share of each bend the car takes by itself,
+ * `settle` scales how hard it straightens along the road with the steering released.
+ */
+export type TDHandling = 'easy' | 'medium' | 'hard';
+export const TD_HANDLING: Record<TDHandling, { label: string; follow: number; settle: number }> = {
+  easy: { label: 'Easy', follow: 1, settle: 1 },
+  medium: { label: 'Medium', follow: 0.55, settle: 0.6 },
+  hard: { label: 'Hard', follow: 0, settle: 0.18 },
+};
 
 export function tdIsInServiceMerge(s: number): boolean {
   for (let i = 0; i < TD_SERVICE_MERGES.length; i++) {
@@ -387,12 +405,16 @@ export function tdHasServiceRoad(s: number): boolean {
   return s < TD_MULA_START - 12 || s > TD_MULA_END + 12;
 }
 
-/** Gentle analytical highway centerline X(s) for Wakad -> Mula Bridge -> Balewadi -> Radha Chowk */
-export function tdRoadCenterX(s: number): number {
+/**
+ * Analytical highway centerline X(s): two long sweeps plus medium and short bends.
+ * The road runs straight off the grid and into the finish of a route `length` metres long.
+ */
+export function tdRoadCenterX(s: number, length = TD_ROAD_LENGTH): number {
   const bStart = Math.max(0, Math.min(1, (s - 100) / 260));
-  const bEnd = 1 - Math.max(0, Math.min(1, (s - 2860) / 260));
+  const bEnd = 1 - Math.max(0, Math.min(1, (s - (length - 340)) / 260));
   const env = bStart * bStart * (3 - 2 * bStart) * (bEnd * bEnd * (3 - 2 * bEnd));
-  return env * (Math.sin(s * 0.00175) * 40 + Math.sin(s * 0.0041 + 0.85) * 12);
+  return env * (Math.sin(s * 0.00175) * 40 + Math.sin(s * 0.0041 + 0.85) * 12 +
+    Math.sin(s * 0.0098 + 2.1) * 9 + Math.sin(s * 0.0205 + 0.4) * 2.6);
 }
 
 export function tdRoadSlopeX(s: number): number {

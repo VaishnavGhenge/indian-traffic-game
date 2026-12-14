@@ -1,8 +1,10 @@
 import { courses, skies, type Course, type Sky } from './Courses';
 import {
   TD_DIFFICULTIES,
+  TD_HANDLING,
   TD_PLAYER_SPECS,
   type TDDifficulty,
+  type TDHandling,
   type TDPlayerRideId,
 } from './TopDownTypes';
 
@@ -15,6 +17,7 @@ export interface SavedChoices {
   sky?: Sky;
   event?: 'solo' | 'race';
   difficulty?: TDDifficulty;
+  handling?: TDHandling;
   ride?: TDPlayerRideId;
   soloCar?: string;
   ghost?: boolean;
@@ -41,6 +44,7 @@ export function loadChoices(): SavedChoices {
     if (hasOwn(skies, parsed.sky)) out.sky = parsed.sky as Sky;
     if (parsed.event === 'solo' || parsed.event === 'race') out.event = parsed.event;
     if (hasOwn(TD_DIFFICULTIES, parsed.difficulty)) out.difficulty = parsed.difficulty as TDDifficulty;
+    if (hasOwn(TD_HANDLING, parsed.handling)) out.handling = parsed.handling as TDHandling;
     if (hasOwn(TD_PLAYER_SPECS, parsed.ride)) out.ride = parsed.ride as TDPlayerRideId;
     if (typeof parsed.soloCar === 'string' && parsed.soloCar.length > 0) out.soloCar = parsed.soloCar;
     if (typeof parsed.ghost === 'boolean') out.ghost = parsed.ghost;

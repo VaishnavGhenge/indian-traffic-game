@@ -40,6 +40,7 @@ export class RaceMinimap {
   private markersGroup: SVGGElement;
   private gapList: HTMLDivElement;
   private roadLength = 3200;
+  private centerX: (s: number) => number = tdRoadCenterX;
   private minX = -60;
   private maxX = 60;
   private dotNodes = new Map<string, { g: SVGGElement; circle: SVGCircleElement; ring?: SVGCircleElement; text: SVGTextElement }>();
@@ -93,7 +94,8 @@ export class RaceMinimap {
     this.setRoute(3200);
   }
 
-  setRoute(roadLength: number): void {
+  setRoute(roadLength: number, x?: (s: number) => number): void {
+    this.centerX = x ?? ((s) => tdRoadCenterX(s, roadLength));
     this.roadLength = Math.max(200, roadLength);
     const samples = 48;
     let minX = Infinity;
@@ -101,7 +103,7 @@ export class RaceMinimap {
     const raw: Array<[number, number]> = [];
     for (let i = 0; i <= samples; i++) {
       const s = (i / samples) * this.roadLength;
-      const x = tdRoadCenterX(s);
+      const x = this.centerX(s);
       raw.push([x, s]);
       if (x < minX) minX = x;
       if (x > maxX) maxX = x;
@@ -141,7 +143,7 @@ export class RaceMinimap {
 
   private pointAt(s: number): { x: number; y: number } {
     const clamped = Math.max(0, Math.min(this.roadLength, s));
-    return this.project(tdRoadCenterX(clamped), clamped);
+    return this.project(this.centerX(clamped), clamped);
   }
 
   update(racers: MinimapRacer[]): void {

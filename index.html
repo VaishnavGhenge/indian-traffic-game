@@ -41,7 +41,7 @@
               <div class="route-caption">
                 <span class="route-shield">TR 01</span>
                 <strong class="board-origin">River Bridge → City Gate</strong>
-                <span class="board-km"><strong>3.2</strong> km</span>
+                <span class="board-km"><strong>6.4</strong> km</span>
               </div>
               <p class="board-distance"></p>
               <p id="menu-best" class="board-best hidden"></p>
@@ -188,6 +188,15 @@
               </div>
             </div>
 
+            <div class="board-options handling">
+              <div id="handling-label" class="section-label">Difficulty</div>
+              <div class="segmented-row diff-row" id="handling-buttons" role="group" aria-labelledby="handling-label">
+                <button class="seg-btn active" type="button" data-handling="easy" aria-pressed="true">Easy<small>Follows the road</small></button>
+                <button class="seg-btn" type="button" data-handling="medium" aria-pressed="false">Medium<small>Bends push wide</small></button>
+                <button class="seg-btn" type="button" data-handling="hard" aria-pressed="false">Hard<small>Steer every bend</small></button>
+              </div>
+            </div>
+
             <div class="board-options view-mode">
               <div id="camera-label" class="section-label">View</div>
               <div class="segmented-row camera-row" id="camera-buttons" role="group" aria-labelledby="camera-label">
@@ -266,7 +275,7 @@
             <div class="navigation-main">
               <div class="navigation-line">
                 <span class="nav-dest"><span lang="mr">शहर प्रवेश</span> City Gate</span>
-                <strong><span id="hud-dist">3.20</span><small>km</small></strong>
+                <strong><span id="hud-dist">6.40</span><small>km</small></strong>
               </div>
               <div class="route-bar" aria-hidden="true">
                 <div id="route-fill" class="route-fill"></div>

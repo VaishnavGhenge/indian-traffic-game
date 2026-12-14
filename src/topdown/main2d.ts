@@ -36,6 +36,7 @@ import {
   TD_SPEED_CAM_S,
   TD_VEHICLE_SPECS,
   TDDifficulty,
+  type TDHandling,
   TDGameState,
   TDPlayerRideId,
 } from './TopDownTypes';
@@ -504,11 +505,12 @@ if (savedChoices.event) eventSelect.value = savedChoices.event;
 if (typeof savedChoices.ghost === 'boolean') ghostCheck.checked = savedChoices.ghost;
 
 function boardKey() {
-  return [sim.course, sim.sky, selectedDiff, eventSelect.value].join('/');
+  // The route length is part of the key: times set on the old half-length routes do not compare.
+  return [sim.course, sim.sky, selectedDiff, eventSelect.value, courses[sim.course].length].join('/');
 }
 function refreshEvent() {
   const route = courses[sim.course];
-  minimap.setRoute(route.length);
+  minimap.setRoute(route.length, route.x);
   courseSelect.value = sim.course;
   skySelect.value = sim.sky;
   document.querySelectorAll('.route-shield').forEach(el => el.textContent = route.code);
@@ -1581,6 +1583,19 @@ vehicleBtns.forEach((btn) => {
 });
 updateRideCard(selectedRide);
 syncDiffUI(selectedDiff, false);
+
+const handlingBtns = document.querySelectorAll<HTMLButtonElement>('#handling-buttons .seg-btn');
+function setHandling(mode: TDHandling, persist = true): void {
+  sim.handling = mode;
+  handlingBtns.forEach((btn) => {
+    const on = btn.dataset.handling === mode;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+  if (persist) saveChoices({ handling: mode });
+}
+setHandling(savedChoices.handling ?? 'easy', false);
+handlingBtns.forEach((btn) => btn.addEventListener('click', () => setHandling((btn.dataset.handling as TDHandling) || 'easy')));
 
 diffBtns.forEach((btn) => {
   btn.addEventListener('click', () => {

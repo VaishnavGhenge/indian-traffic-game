@@ -19,7 +19,7 @@ try {
     await p.keyboard.press('ArrowDown');
     await p.keyboard.press('Enter');
     assert.equal(await p.inputValue('#course'),'hills');
-    assert.equal(await p.innerText('.board-km strong'),'2.6');
+    assert.equal(await p.innerText('.board-km strong'),'5.2');
     await p.click('#course');
     await p.keyboard.press('ArrowDown');
     await p.keyboard.press('Escape');
@@ -46,7 +46,7 @@ try {
   await p.selectOption('#course','coast');
   await p.selectOption('#sky','storm');
   await p.selectOption('#event-mode','race');
-  assert.equal(await p.innerText('.board-km strong'),'4.2');
+  assert.equal(await p.innerText('.board-km strong'),'8.4');
   assert.ok(await p.isVisible('[data-weather=storm] svg'));
   assert.match(await p.innerText('#start-btn'),/Race 3 rivals/i);
   for (const [width,height] of [[1366,768],[900,800],[390,844],[320,568],[568,320],[844,390]]) {
@@ -84,7 +84,7 @@ try {
   assert.match(await p.innerText('#spec-name'),/Pulsar/i);
   assert.equal(await p.getAttribute('[data-car=pulsar]','aria-pressed'),'true');
   assert.equal(await p.getAttribute('[data-difficulty=heavy]','aria-pressed'),'true');
-  assert.equal(await p.innerText('.board-km strong'),'4.2');
+  assert.equal(await p.innerText('.board-km strong'),'8.4');
   assert.match(await p.innerText('#start-btn'),/Race 3 rivals/i);
   await p.selectOption('#sky','night');
   await p.reload({waitUntil:'domcontentloaded'});

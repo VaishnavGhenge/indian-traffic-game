@@ -102,7 +102,7 @@ try {
     await guest.waitForFunction(() => document.querySelector('#course').value === 'hills');
     await host.selectOption('#sky', 'storm');
     await guest.waitForFunction(() => document.querySelector('#sky').value === 'storm');
-    assert.equal(await guest.innerText('.board-km strong'), '2.6');
+    assert.equal(await guest.innerText('.board-km strong'), '5.2');
     console.log('Host route and night rain synced to guest');
     await host.uncheck('#player-contact');
     await guest.waitForSelector('#player-contact:not(:checked)');
@@ -167,9 +167,9 @@ try {
       return camera === peer;
     });
     console.log('Multiplayer controls, points and spectator camera passed');
-    await host.waitForSelector('.lan-result-row.winner', { timeout: 65000 });
+    await host.waitForSelector('.lan-result-row.winner', { timeout: 110000 });
     const duration = (Date.now() - started) / 1000;
-    assert.ok(duration > 33 && duration < 41, `10 FPS finish took ${duration}s`);
+    assert.ok(duration > 69 && duration < 77, `10 FPS finish took ${duration}s`);
     console.log('10 FPS finish passed in', duration, 'seconds');
     await guest.click('#spectate-results');
     await guest.waitForSelector('.lan-result-row.winner');
