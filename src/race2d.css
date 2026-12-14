@@ -8,6 +8,15 @@
 #race-pause h1 { font:italic 900 42px/1 Rush,var(--display); text-transform:uppercase; margin:0 }
 #race-pause p { font:600 14px var(--body); margin:0; color:#c3d2e2 }
 #race-pause .route-shield { justify-self:start }
+.pause-toggles { display:flex; flex-wrap:nowrap; justify-content:space-between; align-items:center; gap:10px }
+.pause-toggles label { font-size:13px; white-space:nowrap; min-height:36px }
+#cam-toggle {
+  position:fixed; z-index:25; pointer-events:auto; min-width:52px; height:44px; padding:0 11px;
+  top:98px; right:76px; border-radius:12px; background:#0a1721ed;
+  color:#ffd144; font:800 12px/1 var(--mono); letter-spacing:.06em; border:1px solid #ffd14466;
+  cursor:pointer;
+}
+#cam-toggle[aria-pressed="true"] { background:#ffd144; color:#0b1722; border-color:#ffd144 }
 #pause-race {
   position:fixed; z-index:25; pointer-events:auto; width:44px; height:44px;
   top:98px; right:24px; border-radius:12px; background:#0a1721ed;
@@ -22,6 +31,7 @@
 #hud .route-marker.passed { background:#ffd04f }
 .touch-active #hud .hud-top { max-width: min(45vw,340px); width:calc(100% - 144px) }
 .touch-active #pause-race { top:var(--touch-top-inset); right:var(--touch-right-inset) }
+.touch-active #cam-toggle { top:calc(var(--touch-top-inset) + 50px); right:var(--touch-right-inset); min-width:44px; padding:0 7px; font-size:11px }
 .touch-active #hud:has(#pause-race:not([hidden])) .hud-bottom { right:calc(var(--touch-right-inset) + 50px) }
 .touch-active #hud .speedo-cluster { width:88px; padding:5px; position:relative }
 .touch-active #hud .speed-dial { margin-right:22px }

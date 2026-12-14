@@ -172,6 +172,8 @@
 .board-body .spec-track {width:100%;height:4px;border-radius:4px;mask:none;order:2;overflow:hidden}
 .board-body .spec-fill {background:var(--yellow)}
 .board-body .diff-row .seg-btn {display:flex;justify-content:center;align-items:center;gap:8px}
+.board-body .camera-row {grid-template-columns:repeat(2,1fr)}
+.board-body .camera-row .seg-btn {display:flex;justify-content:center;align-items:center;gap:8px}
 .traffic-bars {display:flex;align-items:end;gap:2px;transform:skew(-14deg)}
 .traffic-bars b {width:4px;height:8px;background:currentColor}
 .traffic-bars b:nth-child(2) {height:12px}

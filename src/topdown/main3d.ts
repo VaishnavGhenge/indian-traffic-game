@@ -1,6 +1,6 @@
 import { TurnSignals } from './TurnSignals';
 import { setupGraphics } from './GraphicsQuality';
-import { loadChoices, saveChoices } from './Preferences';
+import { loadChoices, saveChoices, type Camera3D } from './Preferences';
 import { RaceMinimap, type MinimapRacer } from './RaceMinimap';
 import { RoadAudio } from '../audio/RoadAudio';
 import type { Weather } from '../world/WeatherRig';
@@ -148,11 +148,32 @@ conditions.forEach(button => button.addEventListener('click', () => {
   renderer.setWeather(weather);
 }));
 
+const cameraBtns = document.querySelectorAll<HTMLButtonElement>('#camera-buttons .seg-btn');
+function syncCameraUI(mode: Camera3D): void {
+  cameraBtns.forEach(btn => {
+    const active = btn.dataset.camera === mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+function setCamera3D(mode: Camera3D, persist = true): void {
+  renderer.setCamera(mode);
+  syncCameraUI(mode);
+  hud.classList.toggle('cabin', mode === 'cockpit' && selectedRide !== 'pulsar');
+  if (persist) saveChoices({ camera3d: mode });
+}
+setCamera3D(savedChoices.camera3d ?? 'chase', false);
+cameraBtns.forEach(btn => btn.addEventListener('click', () => {
+  setCamera3D((btn.dataset.camera as Camera3D) || 'chase');
+}));
+
 function cycleCamera(): void {
   if (paused || state !== 'playing') return;
   const mode = renderer.toggleCamera();
-  hud.classList.toggle('cabin', mode === 'cockpit');
-  showToast(mode === 'cockpit' ? 'COCKPIT' : mode === 'hood' ? 'HOOD CAMERA' : 'CHASE CAMERA');
+  syncCameraUI(mode);
+  saveChoices({ camera3d: mode });
+  hud.classList.toggle('cabin', mode === 'cockpit' && sim.player.rideId !== 'pulsar');
+  showToast(mode === 'cockpit' ? 'FIRST PERSON (COCKPIT)' : mode === 'hood' ? 'HOOD CAMERA' : 'CHASE CAMERA');
 }
 document.querySelector('#camera-drive')!.addEventListener('click', cycleCamera);
 
@@ -1079,6 +1100,7 @@ function startRun(): void {
   const localRacer = session?.room.racers.find(racer => racer.number === session?.room.number);
   const activeRide = localRacer?.ride ?? selectedRide;
   sim.setPlayerRide(activeRide);
+  hud.classList.toggle('cabin', renderer.getCamera() === 'cockpit' && activeRide !== 'pulsar');
   windowButton.classList.toggle('hidden', activeRide === 'pulsar');
   sound.setVehicleProfile(TD_PLAYER_SPECS[activeRide].soundProfile);
   sim.reset(session?.room.difficulty ?? selectedDiff, !session);
@@ -1698,7 +1720,8 @@ function loop(now: number): void {
         hudDraftTag.textContent = sim.player.draftCharge >= 0.7 ? 'PULL OUT!' : 'DRAFT';
       } else {
         if (sim.player.draftCharge >= 0.7 && sim.player.boostTimer <= 0) {
-          sim.player.boostTimer = 2.0;
+          const fullBonus = Math.max(0, (sim.player.draftCharge - 0.7) / 0.3);
+          sim.player.boostTimer = 4.0 + fullBonus * 1.2;
           sim.player.draftCharge = 0;
           sound.playBoost();
           score += 150 * combo;
@@ -1708,7 +1731,7 @@ function loop(now: number): void {
         }
         if (sim.player.boostTimer > 0) {
           hudDraftTag.classList.remove('hidden');
-          hudDraftTag.textContent = 'BOOST!';
+          hudDraftTag.textContent = `BOOST ${sim.player.boostTimer.toFixed(1)}s`;
         } else {
           hudDraftTag.classList.add('hidden');
         }
@@ -1722,7 +1745,7 @@ function loop(now: number): void {
           score += res.passes * 75 * combo;
           if (cleanPasses >= 3) {
             cleanPasses %= 3;
-            sim.player.boostTimer += 2;
+            sim.player.boostTimer = Math.min(7.5, sim.player.boostTimer + 3.5);
             sound.playBoost();
             showToast('CLEAN TRIPLE · BOOST!');
           } else if (!res.nearMiss) {
@@ -1752,6 +1775,9 @@ function loop(now: number): void {
         const bonusSec = dbl ? 3.0 : 1.5;
         const pts = (dbl ? 300 : 150) * combo;
         timeLeft += bonusSec;
+        if (sim.player.boostTimer > 0) {
+          sim.player.boostTimer = Math.min(7.5, sim.player.boostTimer + 1.2);
+        }
         score += pts;
         sound.playChime(1 + combo * 0.08);
         hudCombo.textContent = `×${combo}`;

@@ -1,7 +1,7 @@
 import { awards, cups, standings } from './Championship';
 import { Career, specials, prices, upgrades, type Upgrade } from './Career';
 import { courses, skies, wet, type Course, type Sky } from './Courses';
-import { loadChoices, saveChoices } from './Preferences';
+import { loadChoices, saveChoices, type Camera2D } from './Preferences';
 import { RaceMinimap, type MinimapRacer } from './RaceMinimap';
 import { Rivals } from './Rivals';
 import '../style.css';
@@ -132,6 +132,38 @@ cameraSwitches.forEach(input => input.addEventListener('change', () => {
   syncCameraSwitches();
   try { localStorage.setItem('rush-steady-camera', input.checked ? '1' : '0'); } catch { /* Session only */ }
 }));
+
+const cameraBtns = document.querySelectorAll<HTMLButtonElement>('#camera-buttons .seg-btn');
+const camToggleBtn = document.getElementById('cam-toggle') as HTMLButtonElement;
+const pauseFpvCheck = document.getElementById('pause-fpv') as HTMLInputElement;
+function setCameraView(mode: Camera2D, persist = true, notify = false): void {
+  overhead.setCamera(mode);
+  const isFpv = mode === 'fpv';
+  cameraBtns.forEach(btn => {
+    const active = btn.dataset.camera === mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  camToggleBtn.textContent = isFpv ? '2.5D' : 'FPV';
+  camToggleBtn.setAttribute('aria-pressed', String(isFpv));
+  camToggleBtn.setAttribute('aria-label', isFpv ? 'Switch to 2.5D chase view' : 'Switch to first-person view');
+  pauseFpvCheck.checked = isFpv;
+  if (persist) saveChoices({ camera2d: mode });
+  if (notify && state === 'playing') {
+    showToast(isFpv ? 'FIRST PERSON VIEW' : '2.5D CHASE VIEW');
+  }
+}
+setCameraView(savedChoices.camera2d ?? 'chase', false);
+cameraBtns.forEach(btn => btn.addEventListener('click', () => {
+  setCameraView((btn.dataset.camera as Camera2D) || 'chase');
+}));
+camToggleBtn.addEventListener('click', () => {
+  setCameraView(overhead.cameraMode === 'fpv' ? 'chase' : 'fpv', true, true);
+  camToggleBtn.blur();
+});
+pauseFpvCheck.addEventListener('change', () => {
+  setCameraView(pauseFpvCheck.checked ? 'fpv' : 'chase', true, false);
+});
 let replay = new RaceReplay();
 const replayBtn = document.getElementById('replay-btn')!;
 const exitReplay = document.getElementById('exit-replay')!;
@@ -1627,9 +1659,8 @@ window.addEventListener('keydown', (e) => {
     if (!e.repeat) hornUntil = performance.now() + 150;
   }
   if (e.code === 'KeyF') input.dipper = true;
-  if (!e.repeat && e.code === 'KeyC' && renderer.toggleCamera) {
-    const mode = renderer.toggleCamera();
-    if (state === 'playing') showToast(mode === 'hood' ? 'HOOD CAMERA' : 'CHASE CAMERA');
+  if (!e.repeat && e.code === 'KeyC') {
+    setCameraView(overhead.cameraMode === 'fpv' ? 'chase' : 'fpv', true, true);
   }
   if (!e.repeat && !session && state === 'playing' && e.code === 'KeyR') startRun();
 });
@@ -2137,7 +2168,8 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
     hudDraftTag.textContent = sim.player.draftCharge >= 0.7 ? 'PULL OUT!' : 'DRAFT';
   } else {
     if (sim.player.draftCharge >= 0.7 && sim.player.boostTimer <= 0) {
-      sim.player.boostTimer = 2.0;
+      const fullBonus = Math.max(0, (sim.player.draftCharge - 0.7) / 0.3);
+      sim.player.boostTimer = 4.0 + fullBonus * 1.2;
       sim.player.draftCharge = 0;
       sound.playBoost();
       score += 150 * combo;
@@ -2147,7 +2179,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
     }
     if (sim.player.boostTimer > 0) {
       hudDraftTag.classList.remove('hidden');
-      hudDraftTag.textContent = 'BOOST!';
+      hudDraftTag.textContent = `BOOST ${sim.player.boostTimer.toFixed(1)}s`;
     } else {
       hudDraftTag.classList.add('hidden');
     }
@@ -2173,6 +2205,9 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
     const bonusSec = dbl ? 3.0 : 1.5;
     const pts = (dbl ? 300 : 150) * combo;
     if (!session && !rivals) timeLeft += bonusSec;
+    if (sim.player.boostTimer > 0) {
+      sim.player.boostTimer = Math.min(7.5, sim.player.boostTimer + 1.2);
+    }
     score += pts;
     sound.playChime(1 + combo * 0.08);
     hudCombo.textContent = `×${combo}`;

@@ -65,6 +65,19 @@ export class TopDownRenderer {
     if (next !== this.budget) { this.budget = next; this.resize(); }
   }
   steadyCamera = false;
+  cameraMode: 'chase' | 'fpv' = 'chase';
+  toggleCamera(): 'chase' | 'fpv' {
+    this.cameraMode = this.cameraMode === 'chase' ? 'fpv' : 'chase';
+    this.resized = true;
+    return this.cameraMode;
+  }
+  setCamera(mode: 'chase' | 'fpv'): 'chase' | 'fpv' {
+    if (this.cameraMode !== mode) {
+      this.cameraMode = mode;
+      this.resized = true;
+    }
+    return this.cameraMode;
+  }
   private get calm() { return this.steadyCamera || this.reducedMotion.matches; }
   private trees=[0,1,2].map(canopy);
   private anchor=.76;
@@ -172,7 +185,11 @@ export class TopDownRenderer {
     this.clock = nowMs;
     this.adapt(dt);
     const p = sim.player;
-    const focus = this.replaying ? p : peers.find(peer => peer.number === this.spectateTarget)?.pose ?? p;
+    const watchedPeer = this.replaying ? undefined : peers.find(peer => peer.number === this.spectateTarget);
+    const focus = watchedPeer?.pose ?? p;
+    const fpv = this.cameraMode === 'fpv' && !this.replaying;
+    const focusKind = focus === p ? p.kind : (watchedPeer?.kind ?? TD_PLAYER_SPECS[watchedPeer?.ride ?? 'swift'].kind);
+    const focusIsBike = TD_VEHICLE_SPECS[focusKind].isTwoWheeler;
     const speedNorm = this.calm ? 1 : Math.min(1, focus.speed / 44);
     // Fit more traffic ahead at speed. Keep the car clear of the portrait control banks.
     const portrait = touchRace && this.height > this.width;
@@ -181,44 +198,71 @@ export class TopDownRenderer {
     const boost = focus === p && p.boostTimer > 0;
     const snap = this.resized || Math.abs(this.camS - focus.s) > 30;
     if (snap) this.smoke.length = 0;
-    const lead = motion ? 0.022 * rush + (boost ? 0.012 : 0) - (focus.braking ? 0.006 : 0) : 0;
-    this.lookAhead += (lead - this.lookAhead) * (snap || !motion ? 1 : 1 - Math.exp(-4 * dt));
-    const anchor = portrait ? Math.max(.52, Math.min(.69, 1 - 174 / this.height)) : touchRace ? .67 : .73;
-    this.anchor = Math.min(portrait ? .71 : .80, anchor + (portrait ? Math.min(0, this.lookAhead) : this.lookAhead));
-    const sweep = motion && !boost ? this.opening ** 2 : 0;
-    const finish = motion && !this.replaying && nowMs >= this.finishAt
-      ? Math.sin(Math.PI * Math.min(1, (nowMs - this.finishAt) / 2400)) : 0;
-    const bikeZoom = focus === p && TD_VEHICLE_SPECS[p.kind].isTwoWheeler ? 1.15 : 1;
-    const targetZoom = bikeZoom * (1 + .27 * sweep + .22 * finish) * Math.max(1,Math.min(31 - 4 * speedNorm, this.width / 15.8, this.height / (18 + 2.5 * speedNorm)));
     const focusX = this.route.x(focus.s) + focus.lateral;
-    this.resized=false;
-    this.zoom += (targetZoom * (1 - rush * .025 - (boost && motion ? .025 : 0)) - this.zoom) * (snap ? 1 : 1 - Math.exp(-6 * dt));
-    this.camS = focus.s;
     const bend = this.route.x(focus.s + 18) - this.route.x(focus.s);
-    // Let the car cross the screen during a lane change. Follow it further
-    // onto the service road so the controls stay clear of the vehicle.
-    const offset = Math.max(-3, Math.min(3, (focus.lateral - TD_FORWARD_LANES[1]) * .65));
-    const sideways = focus.speed * Math.sin(focus === p ? p.heading : focus.heading);
-    const anticipate = motion ? Math.max(-1.15, Math.min(1.15, sideways * .10)) : 0;
-    this.pan += (anticipate - this.pan) * (snap ? 1 : 1 - Math.exp(-6 * dt));
-    const targetX = focusX - offset - (portrait ? .55 : 1.3) * sweep - 3 * finish + (touchRace ? 0 : 1.4) + bend * .07 + this.pan;
-    this.camX += (targetX - this.camX) * (snap ? 1 : 1 - Math.exp(-9 * dt));
 
-    this.slope = bend / 18;
-    this.depth = this.height * (this.anchor - this.horizon) / (this.zoom * this.pitch);
+    if (fpv) {
+      this.horizon = portrait ? 0.31 : 0.34;
+      this.pitch = 0.24;
+      this.lookAhead = 0;
+      this.anchor = portrait ? 1.0 : 1.06;
+      const baseFpvZoom = Math.max(52, Math.min(this.width / 8.8, this.height / 4.8));
+      const targetZoom = baseFpvZoom * (1 - rush * 0.05 - (boost && motion ? 0.06 : 0));
+      this.resized = false;
+      this.zoom += (targetZoom - this.zoom) * (snap ? 1 : 1 - Math.exp(-8 * dt));
+      this.camS = focus.s + (focusIsBike ? 0.45 : 1.05);
+      // Right-hand-drive Indian driver seat offset for cars; centered for motorcycles.
+      this.camX = focusX + (focusIsBike ? 0 : 0.34);
+      this.pan = 0;
+      const headingYaw = focus === p ? p.heading + p.spin : focus.heading;
+      this.slope = bend / 18 + headingYaw * 0.38;
+      this.depth = this.height * (this.anchor - this.horizon) / (this.zoom * this.pitch);
+    } else {
+      this.horizon = .095;
+      this.pitch = .62;
+      const lead = motion ? 0.022 * rush + (boost ? 0.012 : 0) - (focus.braking ? 0.006 : 0) : 0;
+      this.lookAhead += (lead - this.lookAhead) * (snap || !motion ? 1 : 1 - Math.exp(-4 * dt));
+      const anchor = portrait ? Math.max(.52, Math.min(.69, 1 - 174 / this.height)) : touchRace ? .67 : .73;
+      this.anchor = Math.min(portrait ? .71 : .80, anchor + (portrait ? Math.min(0, this.lookAhead) : this.lookAhead));
+      const sweep = motion && !boost ? this.opening ** 2 : 0;
+      const finish = motion && !this.replaying && nowMs >= this.finishAt
+        ? Math.sin(Math.PI * Math.min(1, (nowMs - this.finishAt) / 2400)) : 0;
+      const bikeZoom = focus === p && focusIsBike ? 1.15 : 1;
+      const targetZoom = bikeZoom * (1 + .27 * sweep + .22 * finish) * Math.max(1,Math.min(31 - 4 * speedNorm, this.width / 15.8, this.height / (18 + 2.5 * speedNorm)));
+      this.resized=false;
+      this.zoom += (targetZoom * (1 - rush * .025 - (boost && motion ? .025 : 0)) - this.zoom) * (snap ? 1 : 1 - Math.exp(-6 * dt));
+      this.camS = focus.s;
+      // Let the car cross the screen during a lane change. Follow it further
+      // onto the service road so the controls stay clear of the vehicle.
+      const offset = Math.max(-3, Math.min(3, (focus.lateral - TD_FORWARD_LANES[1]) * .65));
+      const sideways = focus.speed * Math.sin(focus === p ? p.heading : focus.heading);
+      const anticipate = motion ? Math.max(-1.15, Math.min(1.15, sideways * .10)) : 0;
+      this.pan += (anticipate - this.pan) * (snap ? 1 : 1 - Math.exp(-6 * dt));
+      const targetX = focusX - offset - (portrait ? .55 : 1.3) * sweep - 3 * finish + (touchRace ? 0 : 1.4) + bend * .07 + this.pan;
+      this.camX += (targetX - this.camX) * (snap ? 1 : 1 - Math.exp(-9 * dt));
+
+      this.slope = bend / 18;
+      this.depth = this.height * (this.anchor - this.horizon) / (this.zoom * this.pitch);
+    }
     const shake = motion && focus === p ? p.cameraShake * p.cameraShake * 4 : 0;
     const sxOff = shake > 0.1 ? (Math.random() - 0.5) * shake : 0;
     const syOff = shake > 0.1 ? (Math.random() - 0.5) * shake : 0;
 
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, sxOff * this.dpr, syOff * this.dpr);
+    if (fpv && focusIsBike && focus === p && motion && Math.abs(p.lean) > 0.005) {
+      ctx.translate(this.width * 0.5, this.height * 0.52);
+      ctx.rotate(-p.lean * 0.22);
+      ctx.translate(-this.width * 0.5, -this.height * 0.52);
+    }
 
     // 1. Warm West Pune 5:30 PM terracotta/ochre earth background
     ctx.fillStyle = this.route === courses.coast ? '#dbbb7e' : this.route === courses.hills ? '#657348' : '#957962';
-    ctx.fillRect(-20, -20, this.width + 40, this.height + 40);
+    ctx.fillRect(-60, -60, this.width + 120, this.height + 120);
+    if (fpv) this.drawHorizon(ctx);
 
-    const viewMinS = this.camS - this.depth * .53;
-    const viewMaxS = this.camS + Math.max(185, this.depth * 5);
+    const viewMinS = fpv ? this.camS + 0.15 : this.camS - this.depth * .53;
+    const viewMaxS = fpv ? this.camS + Math.max(220, this.depth * 9.5) : this.camS + Math.max(185, this.depth * 5);
     this.drawLandscape(ctx, viewMinS, viewMaxS);
 
     // 2. Mula River animated water channel underneath bridge (s = 560..760m)
@@ -248,7 +292,7 @@ export class TopDownRenderer {
       ctx.fillRect(-8, -8, this.width + 16, this.height + 16);
     }
     // Warm street lamps with a separate reflected pool on wet asphalt.
-    for (let s = Math.floor(viewMinS / 34) * 34; s < viewMaxS; s += 34) {
+    for (let s = (fpv ? Math.ceil(viewMinS / 34) : Math.floor(viewMinS / 34)) * 34; s < viewMaxS; s += 34) {
       const [x,y] = this.toScreen(this.route.x(s), s);
       const z = this.scaleAt(s);
       if (this.night) {
@@ -279,15 +323,16 @@ export class TopDownRenderer {
     const blinkLit = Math.floor(nowMs / 220) % 2 === 0;
     const queue: {s:number;draw:()=>void}[] = [];
     // Ambient riders store lean and head turn opposite to the player convention.
+    const minVehS = fpv ? this.camS + 1.15 : viewMinS;
     for (const a of sim.agents) {
-      if (a.s < viewMinS || a.s > viewMaxS) continue;
+      if (a.s < minVehS || a.s > viewMaxS) continue;
       queue.push({s:a.s,draw:()=>this.drawVehicle(ctx, a.kind, a.color, a.s, a.lateral, a.heading,
         a.steeringAngle, a.direction, a.braking, blinkLit ? a.blinker : 0, a.wrongSide,
         a.wheelPhase, a.helmetColor, a.jacketColor, -a.lean, -a.headYaw, false)});
     }
     const peerColors = ['#d8f28a', '#67dbe8', '#fbc26e', '#f472b6'];
     for (const { number, name, pose, ride, status, kind } of peers) {
-      if (!pose || pose.s < viewMinS || pose.s > viewMaxS) continue;
+      if (!pose || (fpv && pose === focus) || pose.s < minVehS || pose.s > viewMaxS) continue;
       queue.push({s:pose.s,draw:()=>{
         const tint = number === 0 ? '#82eefe' : peerColors[(number - 1) % peerColors.length];
         ctx.save();
@@ -311,18 +356,18 @@ export class TopDownRenderer {
         ctx.restore();
       }});
     }
-    if (p.s >= viewMinS && p.s <= viewMaxS) queue.push({s:p.s,draw:()=>this.drawVehicle(
+    if (!(fpv && focus === p) && p.s >= minVehS && p.s <= viewMaxS) queue.push({s:p.s,draw:()=>this.drawVehicle(
       ctx,p.kind,p.paint,p.s,p.lateral,p.heading+p.spin,p.steeringAngle,1,p.braking,0,p.dipperOn,
       p.wheelPhase,'#facc15','#1e293b',p.lean,p.headYaw,true,p.bodyRoll,p.bodyPitch
     )});
     queue.sort((a,b)=>b.s-a.s);
     for(const item of queue) item.draw();
 
-    if (p.draftCharge > .02 || p.boostTimer > 0) {
+    if (!fpv && (p.draftCharge > .02 || p.boostTimer > 0)) {
       const [x,y] = this.toScreen(this.route.x(p.s) + p.lateral,p.s);
       const tail=y+TD_VEHICLE_SPECS[p.kind].length*this.scaleAt(p.s)*.33;
       const boosting=p.boostTimer>0;
-      const progress=boosting?p.boostTimer/2:Math.min(1,p.draftCharge/.7);
+      const progress=boosting?Math.min(1,p.boostTimer/5.2):Math.min(1,p.draftCharge/.7);
       ctx.save();
       ctx.translate(x,tail);
       if(boosting){
@@ -376,7 +421,7 @@ export class TopDownRenderer {
     this.drawOverheadStructures(ctx, viewMinS, viewMaxS);
 
     // Blend the far end of the road into the route skyline.
-    this.drawHorizon(ctx);
+    if (!fpv) this.drawHorizon(ctx);
 
     // In compact views the HUD can hide the next vehicle until late in a pass.
     if(touchRace && !p.reverse && p.speed>10){
@@ -426,9 +471,286 @@ export class TopDownRenderer {
       ctx.stroke();
     }
     ctx.fillStyle = this.night ? '#05103842' : this.rainy ? '#99b7cf26' : sunGrad;
-    ctx.fillRect(0, 0, this.width, this.height);
+    ctx.fillRect(-60, -60, this.width + 120, this.height + 120);
 
     ctx.restore();
+
+    if (fpv) {
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, sxOff * this.dpr * 0.45, syOff * this.dpr * 0.45);
+      this.drawFirstPersonCockpit(ctx, sim, focusKind, focusIsBike, nowMs, touchRace);
+      ctx.restore();
+    }
+  }
+
+  private drawFirstPersonCockpit(
+    ctx: CanvasRenderingContext2D,
+    sim: TopDownSim,
+    kind: TDVehicleKind,
+    isBike: boolean,
+    nowMs: number,
+    touchRace: boolean
+  ): void {
+    const p = sim.player;
+    const w = this.width;
+    const h = this.height;
+    const boosting = p.boostTimer > 0;
+    const dashH = touchRace ? Math.min(64, h * 0.11) : Math.min(92, h * 0.135);
+    const dashTop = h - dashH;
+
+    if (isBike) {
+      // Motorcycle FPV: windscreen lip, mirrors, tilting handlebars & digital cluster
+      const leanShift = -p.lean * Math.min(34, w * 0.05);
+      const steerTurn = p.steeringAngle * 0.48;
+      ctx.save();
+      ctx.translate(w * 0.5 + leanShift, h - dashH * 0.42);
+      ctx.rotate(steerTurn);
+
+      // Tinted windscreen visor lip
+      const visorW = Math.min(260, w * 0.42);
+      const visorH = Math.min(72, h * 0.12);
+      const visorGrad = ctx.createLinearGradient(0, -visorH * 1.45, 0, 12);
+      visorGrad.addColorStop(0, 'rgba(12, 24, 38, 0.16)');
+      visorGrad.addColorStop(1, 'rgba(8, 16, 28, 0.72)');
+      ctx.fillStyle = visorGrad;
+      ctx.beginPath();
+      ctx.moveTo(-visorW * 0.56, 16);
+      ctx.quadraticCurveTo(0, -visorH * 1.55, visorW * 0.56, 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(220, 238, 255, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Wing mirrors on stalks
+      const barSpan = Math.min(340, w * 0.44);
+      for (const side of [-1, 1]) {
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(side * barSpan * 0.48, -4);
+        ctx.lineTo(side * barSpan * 0.72, -visorH * 1.05);
+        ctx.stroke();
+        ctx.fillStyle = '#0f172a';
+        this.roundRect(ctx, side * barSpan * 0.72 - (side > 0 ? 12 : 42), -visorH * 1.05 - 16, 54, 24, 8);
+        ctx.fill();
+        ctx.fillStyle = this.night ? '#1e293b' : '#47657a';
+        this.roundRect(ctx, side * barSpan * 0.72 - (side > 0 ? 8 : 38), -visorH * 1.05 - 12, 46, 16, 5);
+        ctx.fill();
+      }
+
+      // Handlebars & grips
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-barSpan, 14);
+      ctx.quadraticCurveTo(-barSpan * 0.45, -10, 0, -4);
+      ctx.quadraticCurveTo(barSpan * 0.45, -10, barSpan, 14);
+      ctx.stroke();
+
+      // Rubber grips
+      ctx.strokeStyle = '#0b121e';
+      ctx.lineWidth = 15;
+      ctx.beginPath();
+      ctx.moveTo(-barSpan, 14);
+      ctx.lineTo(-barSpan * 0.68, 2);
+      ctx.moveTo(barSpan, 14);
+      ctx.lineTo(barSpan * 0.68, 2);
+      ctx.stroke();
+
+      // Digital bike instrument pod
+      ctx.fillStyle = '#0a1420';
+      ctx.strokeStyle = boosting ? '#64ffef' : '#475569';
+      ctx.lineWidth = 2;
+      this.roundRect(ctx, -46, -34, 92, 34, 8);
+      ctx.fill();
+      ctx.stroke();
+      const rpmW = Math.round(74 * p.rpmNorm);
+      ctx.fillStyle = boosting ? '#64ffef' : p.rpmNorm > 0.84 ? '#fb7185' : '#ffd144';
+      ctx.fillRect(-37, -26, rpmW, 5);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 12px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${Math.round(Math.abs(p.vLong) * 3.6)} KM/H`, 0, -8);
+      ctx.restore();
+    } else {
+      // Car FPV: painted bonnet/hood, A-pillars, rain wipers, cracked glass, RHD dashboard & steering wheel
+      const hoodTop = dashTop - Math.min(44, h * 0.068);
+      const hoodSpan = Math.min(w * 0.78, 760);
+
+      // Painted car bonnet visible through lower windshield
+      const hoodGrad = ctx.createLinearGradient(w * 0.5, hoodTop, w * 0.5, dashTop + 8);
+      hoodGrad.addColorStop(0, p.paint);
+      hoodGrad.addColorStop(1, '#111827');
+      ctx.fillStyle = hoodGrad;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5 - hoodSpan * 0.36, hoodTop);
+      ctx.quadraticCurveTo(w * 0.5, hoodTop - 10, w * 0.5 + hoodSpan * 0.36, hoodTop);
+      ctx.lineTo(w * 0.5 + hoodSpan * 0.5, dashTop + 8);
+      ctx.lineTo(w * 0.5 - hoodSpan * 0.5, dashTop + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Metallic specular reflection + i20 rally stripe on hood
+      const sheen = ctx.createLinearGradient(w * 0.5 - hoodSpan * 0.4, hoodTop, w * 0.5 + hoodSpan * 0.4, hoodTop);
+      sheen.addColorStop(0, 'rgba(0,0,0,0.34)');
+      sheen.addColorStop(0.22, 'rgba(255,255,255,0.22)');
+      sheen.addColorStop(0.5, 'rgba(255,255,255,0.05)');
+      sheen.addColorStop(0.78, 'rgba(255,255,255,0.16)');
+      sheen.addColorStop(1, 'rgba(0,0,0,0.36)');
+      ctx.fillStyle = sheen;
+      ctx.fill();
+
+      if (kind === 'i20') {
+        ctx.fillStyle = 'rgba(220, 38, 38, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5 - hoodSpan * 0.06, hoodTop - 4);
+        ctx.lineTo(w * 0.5 + hoodSpan * 0.06, hoodTop - 4);
+        ctx.lineTo(w * 0.5 + hoodSpan * 0.085, dashTop + 6);
+        ctx.lineTo(w * 0.5 - hoodSpan * 0.085, dashTop + 6);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Animated windshield wipers in rain/storm
+      if (this.rainy) {
+        const sweep = 0.5 + 0.5 * Math.sin(nowMs * 0.0075);
+        const bladeLen = Math.min(250, Math.min(w, h) * 0.36);
+        ctx.strokeStyle = '#0b1420e6';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        for (const px of [w * 0.32, w * 0.68]) {
+          const ang = -0.18 - sweep * 1.45;
+          ctx.beginPath();
+          ctx.moveTo(px, dashTop + 4);
+          ctx.lineTo(px + Math.cos(ang) * bladeLen, dashTop + 4 + Math.sin(ang) * bladeLen);
+          ctx.stroke();
+        }
+      }
+
+      // Cracked windshield overlay when damaged
+      if (this.damage >= 0.45) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(220, 244, 255, 0.55)';
+        ctx.lineWidth = 1.4;
+        const cx = w * 0.22;
+        const cy = h * 0.36;
+        ctx.beginPath();
+        for (let i = 0; i < 9; i++) {
+          const a = i * 0.72 + 0.2;
+          const len = 28 + (i % 3) * 26 * this.damage;
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Subtle windshield A-pillars framing the far left & right edges
+      const pillarW = Math.min(34, w * 0.036);
+      ctx.fillStyle = '#0b121ce8';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(pillarW * 1.5, 0);
+      ctx.lineTo(pillarW * 0.6, dashTop + 10);
+      ctx.lineTo(0, dashTop + 10);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(w, 0);
+      ctx.lineTo(w - pillarW * 1.5, 0);
+      ctx.lineTo(w - pillarW * 0.6, dashTop + 10);
+      ctx.lineTo(w, dashTop + 10);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sleek dark dashboard cowl
+      const dashGrad = ctx.createLinearGradient(0, dashTop - 12, 0, h);
+      dashGrad.addColorStop(0, '#182230');
+      dashGrad.addColorStop(0.28, '#0c131d');
+      dashGrad.addColorStop(1, '#060a10');
+      ctx.fillStyle = dashGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, dashTop + 8);
+      ctx.quadraticCurveTo(w * 0.5, dashTop - 14, w, dashTop + 8);
+      ctx.lineTo(w, h + 10);
+      ctx.lineTo(0, h + 10);
+      ctx.closePath();
+      ctx.fill();
+
+      // Accent trim line along top of dash (glows cyan when boosting)
+      ctx.strokeStyle = boosting ? 'rgba(100, 255, 239, 0.85)' : 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = boosting ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, dashTop + 8);
+      ctx.quadraticCurveTo(w * 0.5, dashTop - 14, w, dashTop + 8);
+      ctx.stroke();
+
+      // Rotating steering wheel (Indian RHD right-of-center on desktop, centered on narrow mobile)
+      const wheelX = touchRace && w < 640 ? w * 0.5 : w * 0.64;
+      const wheelR = touchRace ? Math.min(48, w * 0.12) : Math.min(78, Math.min(w, h) * 0.125);
+      const wheelY = h - dashH * 0.16;
+      ctx.save();
+      ctx.translate(wheelX, wheelY);
+      ctx.rotate(p.steeringAngle * 3.1);
+
+      // Wheel spokes
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = Math.max(7, wheelR * 0.15);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-wheelR * 0.85, 0);
+      ctx.lineTo(wheelR * 0.85, 0);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, wheelR * 0.85);
+      ctx.stroke();
+
+      // Outer steering rim
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = Math.max(10, wheelR * 0.19);
+      ctx.beginPath();
+      ctx.arc(0, 0, wheelR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, wheelR - Math.max(4, wheelR * 0.08), 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Motorsport top-center yellow alignment band
+      ctx.strokeStyle = '#ffd144';
+      ctx.lineWidth = Math.max(10, wheelR * 0.19);
+      ctx.beginPath();
+      ctx.arc(0, 0, wheelR, -Math.PI * 0.5 - 0.14, -Math.PI * 0.5 + 0.14);
+      ctx.stroke();
+
+      // Center horn boss
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(0, 0, wheelR * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = boosting ? '#64ffef' : '#64748b';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Compact FPV draft / boost meter centered above the dash/handlebars
+    if (p.draftCharge > 0.02 || boosting) {
+      const progress = boosting ? Math.min(1, p.boostTimer / 5.2) : Math.min(1, p.draftCharge / 0.7);
+      const barW = Math.min(140, w * 0.34);
+      const bx = w * 0.5 - barW * 0.5;
+      const by = dashTop - (isBike ? 48 : 30);
+      ctx.fillStyle = 'rgba(7, 22, 37, 0.85)';
+      this.roundRect(ctx, bx - 3, by - 3, barW + 6, 12, 6);
+      ctx.fill();
+      ctx.fillStyle = boosting ? '#64ffef' : progress >= 1 ? '#aaff69' : '#ffcb47';
+      this.roundRect(ctx, bx, by, Math.max(4, barW * progress), 6, 3);
+      ctx.fill();
+    }
   }
 
   private drawMulaRiver(ctx: CanvasRenderingContext2D, nowMs: number): void {
@@ -562,20 +884,22 @@ export class TopDownRenderer {
     const dashStart = Math.floor(s0 / dashStep) * dashStep;
     ctx.beginPath();
     for (let s = dashStart; s < s1; s += dashStep) {
-      ctx.beginPath();
-      ctx.lineWidth = Math.max(.5,.14*this.scaleAt(s));
       const sEnd = s + 3.8;
-      const cx0 = this.route.x(s);
+      if (sEnd <= s0) continue;
+      const sA = Math.max(s, s0);
+      ctx.beginPath();
+      ctx.lineWidth = Math.max(.5,.14*this.scaleAt(sA));
+      const cx0 = this.route.x(sA);
       const cx1 = this.route.x(sEnd);
       for (const lx of [-TD_MEDIAN_HALF - TD_LANE_WIDTH, -TD_MEDIAN_HALF - 2 * TD_LANE_WIDTH, TD_MEDIAN_HALF + TD_LANE_WIDTH, TD_MEDIAN_HALF + 2 * TD_LANE_WIDTH]) {
-        const [x0, y0] = this.toScreen(cx0 + lx, s);
+        const [x0, y0] = this.toScreen(cx0 + lx, sA);
         const [x1, y1] = this.toScreen(cx1 + lx, sEnd);
         ctx.moveTo(x0, y0);
         ctx.lineTo(x1, y1);
       }
       // Left service road centerline dash
-      if (s < TD_MULA_START - 16 || s > TD_MULA_END + 16) {
-        const [x0, y0] = this.toScreen(cx0 + TD_SERVICE_CENTER, s);
+      if (sA < TD_MULA_START - 16 || sA > TD_MULA_END + 16) {
+        const [x0, y0] = this.toScreen(cx0 + TD_SERVICE_CENTER, sA);
         const [x1, y1] = this.toScreen(cx1 + TD_SERVICE_CENTER, sEnd);
         ctx.moveTo(x0, y0);
         ctx.lineTo(x1, y1);
@@ -588,13 +912,16 @@ export class TopDownRenderer {
 
     ctx.beginPath();
     for (let s = Math.floor(s0 / 6) * 6; s < s1; s += 6) {
+      const sEnd = s + 3;
+      if (sEnd <= s0) continue;
+      const sA = Math.max(s, s0);
       ctx.beginPath();
-      ctx.lineWidth = Math.max(.65,.28*this.scaleAt(s));
-      const cx0 = this.route.x(s);
-      const cx1 = this.route.x(s + 3);
+      ctx.lineWidth = Math.max(.65,.28*this.scaleAt(sA));
+      const cx0 = this.route.x(sA);
+      const cx1 = this.route.x(sEnd);
       for (const mx of [-TD_MEDIAN_HALF, TD_MEDIAN_HALF]) {
-        const [x0, y0] = this.toScreen(cx0 + mx, s);
-        const [x1, y1] = this.toScreen(cx1 + mx, s + 3);
+        const [x0, y0] = this.toScreen(cx0 + mx, sA);
+        const [x1, y1] = this.toScreen(cx1 + mx, sEnd);
         ctx.moveTo(x0, y0);
         ctx.lineTo(x1, y1);
       }
@@ -1225,6 +1552,53 @@ export class TopDownRenderer {
     const h=this.height*this.horizon, w=this.width;
     const city=this.route===courses.city, hills=this.route===courses.hills;
     const drift = this.calm ? 0 : this.camX;
+    const fpv = this.cameraMode === 'fpv' && !this.replaying;
+    if (fpv) {
+      const sky = ctx.createLinearGradient(0, 0, 0, h + 16);
+      sky.addColorStop(0, this.night ? '#08122b' : this.rainy ? '#5c7385' : '#65a8cf');
+      sky.addColorStop(0.86, this.night ? '#333d68' : this.rainy ? '#8fa5af' : '#ffdfae');
+      sky.addColorStop(1, this.night ? '#27365200' : '#e6d7bd00');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h + 16);
+      ctx.fillStyle = this.night ? '#eeeaff' : this.rainy ? '#dae4e66b' : '#fff4c9';
+      ctx.beginPath();
+      ctx.arc(w * 0.68 - drift * 0.45, h * 0.44, Math.min(42, h * 0.16), 0, Math.PI * 2);
+      ctx.fill();
+      for (let layer = 0; layer < 2; layer++) {
+        ctx.fillStyle = this.night ? ['#222b49', '#17273c'][layer] : hills ? ['#7a969c', '#45675e'][layer] : ['#8b98a6', '#5e7386'][layer];
+        ctx.beginPath();
+        ctx.moveTo(0, h + 2);
+        for (let x = 0; x <= w + 8; x += 8) {
+          const t = x + drift * (0.8 + layer);
+          const wave = 0.45 * Math.sin(t * 0.018 + layer) + 0.15 * Math.cos(t * 0.053 + layer) + 0.4 * Math.sin(t * 0.007);
+          const peak = (hills ? 0.34 : 0.14) - layer * 0.05;
+          ctx.lineTo(x, h - Math.max(4, h * (peak + wave * (hills ? 0.16 : 0.06))));
+        }
+        ctx.lineTo(w + 8, h + 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (city) {
+        const unit = Math.min(44, h * 0.2);
+        const first = Math.floor((drift * 1.1) / unit);
+        for (let i = first - 1; i < first + w / unit + 2; i++) {
+          const x = i * unit - drift * 1.1;
+          const bh = h * (0.14 + 0.32 * Math.abs(Math.sin(i * 5.34)));
+          const top = h - bh;
+          ctx.fillStyle = this.night ? '#111d38' : i % 2 ? '#485f73' : '#6a7781';
+          ctx.fillRect(x, top, unit * 0.9, bh + 2);
+          ctx.fillStyle = this.night ? '#ffc779' : '#ffd49c';
+          ctx.fillRect(x, top, 1, bh + 2);
+          for (let j = top + 4; j < h - 3; j += 6) ctx.fillRect(x + unit * 0.18, j, unit * 0.36, 1);
+        }
+      }
+      const haze = ctx.createLinearGradient(0, h - 2, 0, h + 26);
+      haze.addColorStop(0, this.night ? '#273652cc' : hills ? '#617c70cc' : city ? '#778392cc' : '#749ca4cc');
+      haze.addColorStop(1, this.night ? '#30395a00' : '#c9b8a000');
+      ctx.fillStyle = haze;
+      ctx.fillRect(0, h - 2, w, 28);
+      return;
+    }
     const sky=ctx.createLinearGradient(0,0,0,h*2.1);
     sky.addColorStop(0,this.night?'#08122b':this.rainy?'#647b8b':'#72b2d3');
     sky.addColorStop(.44,this.night?'#38406a':this.rainy?'#93a7af':'#ffdfae');

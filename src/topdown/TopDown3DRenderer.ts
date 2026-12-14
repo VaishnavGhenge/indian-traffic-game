@@ -17,7 +17,7 @@ export interface GameRenderer {
   resize(): void;
   render(sim: TopDownSim, dt: number, nowMs: number, peers?: readonly Racer[], compact?: boolean): void;
   init?(onProgress?: (pct: number, label: string) => void): Promise<void>;
-  toggleCamera?(): 'chase' | 'hood' | 'cockpit';
+  toggleCamera?(): 'chase' | 'hood' | 'cockpit' | 'fpv';
   /** LAN spectating: follow this peer's car with the chase camera (null = local player). */
   setSpectateTarget?(peerNumber: number | null): void;
 }
@@ -111,9 +111,18 @@ export class TopDown3DRenderer implements GameRenderer {
   preview(enabled: boolean): void {
     this.showroom = enabled;
     this.camInitialized = false;
-    if (enabled) this.cameraMode = 'chase';
   }
   private cameraMode: 'chase' | 'hood' | 'cockpit' = 'chase';
+
+  getCamera(): 'chase' | 'hood' | 'cockpit' {
+    return this.cameraMode;
+  }
+
+  setCamera(mode: 'chase' | 'hood' | 'cockpit'): 'chase' | 'hood' | 'cockpit' {
+    this.cameraMode = mode;
+    this.camInitialized = false;
+    return this.cameraMode;
+  }
 
   private playerVisual: VehicleInstance | null = null;
   private playerRideLoaded: TDPlayerRideId | null = null;
@@ -573,7 +582,7 @@ export class TopDown3DRenderer implements GameRenderer {
           shake: 0,
         }
       : { s: p.s, lateral: p.lateral, heading: p.heading, speed: p.speed, rideId: p.rideId, shake: p.cameraShake };
-    const cockpit = this.cameraMode === 'cockpit' && !watched && !isBike;
+    const cockpit = !this.showroom && this.cameraMode === 'cockpit' && !watched && !isBike;
     playerInst.root.visible = !cockpit;
     const focusIsBike = focus.rideId === 'pulsar';
     // Restart, respawn or switching who we watch: snap the camera instead of sweeping across the map.
@@ -736,7 +745,7 @@ export class TopDown3DRenderer implements GameRenderer {
       this.desiredCamPos.y += height;
       this.world.road.getWorldPosition(p.s + 28, p.lateral + .34 + Math.sin(p.heading)*24,
         height - 1.25 - p.bodyPitch*.45, this.desiredCamTarget);
-    } else if (this.cameraMode === 'hood' && !watched) {
+    } else if (!this.showroom && (this.cameraMode === 'hood' || (this.cameraMode === 'cockpit' && isBike)) && !watched) {
       const hoodH = isBike ? 1.28 : p.rideId === 'fortuner' ? 1.56 : p.rideId === 'creta' ? 1.38 : 1.22;
       this.desiredCamPos
         .copy(this.camSample.position)
