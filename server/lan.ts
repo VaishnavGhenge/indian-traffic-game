@@ -331,7 +331,7 @@ export function raceServer(gameOrigin?: string) {
             r2(a.halfL),
           ]);
         }
-        const flags = (a.braking ? 1 : 0) | ((a.blinker + 1) << 1);
+        const flags = (a.braking ? 1 : 0) | ((a.blinker + 1) << 1) | (member.overhead && a.hornTime ? 8 : 0);
         dyn.push([
           a.id,
           r2(a.s),

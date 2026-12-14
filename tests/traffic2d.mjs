@@ -19,6 +19,53 @@ try {
       Math.random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
       const sim = new Sim();
       sim.reset('heavy', false);
+      // A stopped driver straddling the middle lane with two riders at the bumper.
+      const jam = new Sim();
+      jam.reset('heavy', false);
+      const car = { s: 120, lateral: -7.15, halfL: 2, halfW: .94, speed: 0 };
+      const riders = [-.65,.65].map((offset,i) => {
+        const bike = jam.spawnAgent(i ? 'activa' : 'pulsar', 116.4, 1, car.lateral + offset, 1);
+        return Object.assign(bike, {speed:0, cooldown:0});
+      });
+      jam.agents = [...riders];
+      const local = Sim === Drive2DSim;
+      if (local) Object.assign(jam.player, car);
+      else jam.externalObstacles = [car];
+      const clear = (a,b) => Math.abs(a.s-b.s) >= a.halfL+b.halfL ||
+        Math.abs(a.lateral-b.lateral) >= a.halfW+b.halfW;
+      for (let i=0;i<9*hz;i++) {
+        jam.step(1/hz,off,local);
+        for (const a of riders) {
+          if (Math.abs(a.s-car.s)<2) assert.equal(Math.sign(a.lateral-car.lateral),a===riders[0] ? -1 : 1);
+        }
+        assert.ok(riders.every(a=>clear(a,car)) && clear(...riders), 'rider overlap');
+      }
+      assert.ok(riders.every(a=>a.s>car.s+4), 'riders queued behind a stopped car');
+      // A boxed-in rider waits, then takes the one side that opens.
+      const bike = jam.spawnAgent('pulsar',116.4,1,car.lateral,1);
+      Object.assign(bike,{speed:0,cooldown:0});
+      jam.agents = [bike];
+      const side = offset => ({...car, s:116.4, lateral:car.lateral+offset});
+      jam.externalObstacles = [car, side(-2), side(2)];
+      for (let i=0;i<3*hz;i++) jam.step(1/hz,off,false);
+      assert.equal(bike.lateral,car.lateral);
+      jam.externalObstacles.pop();
+      for (let i=0;i<9*hz;i++) {
+        jam.step(1/hz,off,false);
+        if (Math.abs(bike.s-car.s)<2) assert.ok(bike.lateral>car.lateral);
+        assert.ok(jam.externalObstacles.every(o=>clear(bike,o)));
+      }
+      assert.ok(bike.s>car.s+4);
+      // Autos need to begin turning while they still have room.
+      const auto = jam.spawnAgent('auto',90,1,car.lateral,1);
+      Object.assign(auto,{speed:12,baseSpeed:14,cooldown:2});
+      jam.agents = [auto];
+      jam.externalObstacles = [car];
+      for (let i=0;i<12*hz;i++) {
+        jam.step(1/hz,off,false);
+        assert.ok(clear(auto,car));
+      }
+      assert.ok(auto.s>car.s+4,'auto stuck behind car');
       const [lead, tail, free] = sim.agents.filter(a => a.direction === -1 && !a.wrongSide);
       sim.agents = [tail, free, lead];
       Object.assign(lead, { s: 3050, lateral: 3, speed: 10, baseSpeed: 10 });
@@ -39,7 +86,7 @@ try {
         assert.ok(queue[i].s - queue[i - 1].s >= space(queue[i], queue[i - 1]));
       }
     }
-    console.log(Sim.name, 'oncoming traffic, adjacent overtakes and wrap passed');
+    console.log(Sim.name, 'queue filtering, boxed-in rider, auto pass, oncoming traffic and wrap passed');
   }
 } finally {
   Math.random = random;

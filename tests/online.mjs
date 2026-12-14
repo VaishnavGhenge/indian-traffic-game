@@ -81,7 +81,7 @@ try {
       socket.on('framereceived', ({ payload }) => {
         const msg = JSON.parse(String(payload));
         if (msg.t === 'contact' && msg.rival && Math.abs(msg.kick.dvs) > 1) impacts.set(page, msg.kick);
-        if (msg.t === 'tick' && msg.a.length && msg.p.some(peer => peer[3] > 1)) ticks.add(page);
+        if (msg.t === 'tick' && (!local2d || msg.r === 2) && msg.a.length && msg.p.some(peer => peer[3] > 1)) ticks.add(page);
       });
     });
   }
@@ -94,6 +94,7 @@ try {
   await guest.goto(invite, { waitUntil: 'domcontentloaded' });
   await guest.click('#lan-join button');
   if (local2d) {
+    await guest.waitForSelector('#lan-ready');
     assert.ok(await guest.isDisabled('#player-contact'));
     assert.ok(await guest.isDisabled('#course'));
     assert.ok(await guest.isDisabled('#sky'));
@@ -129,6 +130,7 @@ try {
     await guest.click('#lan-ready');
   }
   await host.click('#lan-start');
+  if (local2d) await Promise.all(pages.map(page => page.waitForFunction(() => window.raceTest.started())));
   await Promise.all(pages.map(page => page.keyboard.down('w')));
   for (let i = 0; i < 150 && ticks.size < 2; i++) await wait(100);
   assert.deepEqual(errors, []);

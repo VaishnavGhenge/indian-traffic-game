@@ -15,11 +15,11 @@ try {
       response,
       body: (await response.text()) + `
         window.readControls = getActiveInput;
-        window.testEffects = () => {
+        window.testEffects = (speed=42) => {
           sim.agents = [];
-          sim.player.speed = sim.player.vLong = 42;
+          sim.player.speed = sim.player.vLong = speed;
           sim.player.slipRatio = .85;
-          sim.player.boostTimer = 1;
+          sim.player.boostTimer = speed ? 1 : 0;
           renderer.resize();
           // Advance beyond the smoke emitter interval even when the previous
           // viewport was sampled in the same browser frame.
@@ -44,6 +44,12 @@ try {
   });
   await p.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' });
   await p.tap('#start-btn');
+  await p.tap('[data-drive=horn]');
+  assert.ok(await p.evaluate(()=>window.readControls().horn));
+  await p.waitForFunction(()=>!window.readControls().horn);
+  await p.keyboard.press('h');
+  assert.ok(await p.evaluate(()=>window.readControls().horn));
+  await p.waitForFunction(()=>!window.readControls().horn);
   await p.tap('#touch-auto');
   const cdp = await p.context().newCDPSession(p);
   const touch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
@@ -132,6 +138,46 @@ try {
     assert.ok(moving[0] < still[0] && moving[1] > 0 && moving[2] > 0);
     console.log(width, height, 'boost zoom, tyre smoke and reduced motion passed');
   }
+  await p.setViewportSize({width:568,height:320});
+  await p.tap('#pause-race');
+  await p.tap('#race-pause .steady-toggle');
+  assert.ok(await p.isChecked('.board-footer [data-steady-camera]'));
+  assert.ok(await p.locator('#race-pause').evaluate(d=>d.scrollHeight<=d.clientHeight));
+  const steady = await p.evaluate(()=>[window.testEffects(0), window.testEffects(42)]);
+  assert.deepEqual(steady[0],steady[1]);
+  assert.deepEqual(steady[0].slice(1),[0,0]);
+  await p.reload({waitUntil:'domcontentloaded'});
+  assert.ok(await p.isChecked('.board-footer [data-steady-camera]'));
+  await p.tap('.board-footer .steady-toggle');
+  assert.ok(!await p.isChecked('#race-pause [data-steady-camera]'));
+  console.log('Steady camera framing, compact pause layout and saved preference passed');
+  const desktop = await browser.newPage({hasTouch:false});
+  desktop.on('pageerror',e=>errors.push(e.message));
+  await desktop.route('**/main2d.ts*',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,body:await response.text()+`
+      window.queueDriver = behind => {
+        const p=sim.player;
+        Object.assign(p,{speed:12,vLong:12,s:160,lateral:TD_FORWARD_LANES[1]});
+        const a=sim.spawnAgent('swift',behind?146:178,1,p.lateral,1);
+        Object.assign(a,{id:5,speed:behind?24:12,baseSpeed:behind?24:12,cooldown:4});
+        sim.agents=[a];
+        window.yielding = () => a.pendingLane===0;
+        window.heardHorn = () => sound.highway.nextHorn>0;
+      };
+    `});
+  });
+  await desktop.goto(server.resolvedUrls.local[0]);
+  await desktop.click('#start-btn');
+  await desktop.evaluate(()=>{
+    window.queueDriver(false);
+    // Press and release within a single frame.
+    for(const event of ['keydown','keyup']) window.dispatchEvent(new KeyboardEvent(event,{code:'KeyH'}));
+  });
+  await desktop.waitForFunction(()=>window.yielding(),null,{timeout:1200});
+  await desktop.evaluate(()=>window.queueDriver(true));
+  await desktop.waitForFunction(()=>window.heardHorn(),null,{timeout:1200});
+  console.log('Desktop short horn and AI warning reached the game audio');
   assert.deepEqual(errors, []);
   console.log('Reverse, restart and return to menu passed');
 } finally {

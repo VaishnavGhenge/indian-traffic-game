@@ -1,4 +1,4 @@
-# 3D vehicle sound sources
+# 2.5D and 3D vehicle sound sources
 
 These mono loops are trimmed, filtered, crossfaded and resampled to 32 kHz from [CC0](https://creativecommons.org/publicdomain/zero/1.0/) recordings. Each is a proxy for the in-game vehicle.
 

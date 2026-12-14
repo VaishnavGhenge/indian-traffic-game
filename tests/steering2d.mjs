@@ -98,10 +98,12 @@ try {
           checkCorrection(ride, hz, speed, side, false);
           const change = run(Drive2DSim, ride, hz, speed, 0.8, side);
           const reference = run(Drive3DSim, ride, hz, speed, 0.8, side);
-          assert.ok(Math.abs(change - reference) < 0.1, ride + ' steering differs from 3D');
+          // Overhead assists should engage sooner than the longer-sightline 3D rack.
+          const quick = run(Drive2DSim, ride, hz, speed, 0.72, side);
+          assert.ok(Math.abs(quick - reference) < .45, ride + ' slow steering response ' + quick);
           assert.ok(Math.abs(change - TD_LANE_WIDTH) < 0.75, ride + ' lane change ' + change);
           const tap = run(Drive2DSim, ride, hz, speed, 0.15, side);
-          assert.ok(tap > 0.08 && tap < 0.55, ride + ' correction ' + tap);
+          assert.ok(tap > 0.20 && tap < 0.55, ride + ' correction ' + tap);
           const tilt = run(Drive2DSim, ride, hz, speed, 0.8, side * 0.4, true);
           assert.ok(tap < tilt && tilt < change, ride + ' analog steering');
         }

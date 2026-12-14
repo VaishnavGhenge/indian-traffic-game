@@ -32,7 +32,7 @@ export type AgentMeta = [
 ];
 
 /** Dynamic traffic frame sent at 25Hz:
- * [id, s, lateral, speed, heading, steeringAngle, flags(braking | (blinker+1)<<1), lean, headYaw] */
+ * [id, s, lateral, speed, heading, steeringAngle, flags(braking | (blinker+1)<<1 | horn<<3), lean, headYaw] */
 export type AgentDyn = [number, number, number, number, number, number, number, number, number];
 
 export type Racer = {

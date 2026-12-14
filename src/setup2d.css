@@ -1,0 +1,385 @@
+@font-face {
+  font-family: Rush;
+  src: url('/fonts/barlow-condensed-black-italic.ttf') format('truetype');
+  font-weight: 900;
+  font-style: italic;
+  font-display: swap;
+}
+#start-screen {
+  --panel: #0d1421;
+  --text: #f5f7fc;
+  --muted: #b3bfd0;
+  --dim: #9faec2;
+  --line: #ffffff21;
+  --yellow: #ffce46;
+  --field: #192332;
+  --heading: italic 900 1em/1 Rush, var(--display);
+  padding: 0;
+  background: var(--panel);
+  color: var(--text);
+  font-family: system-ui,sans-serif;
+  overscroll-behavior: contain;
+}
+#start-screen .route-board {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) clamp(454px,40vw,650px);
+  flex: 1 1 100%;
+  height: 100%;
+  margin: 0;
+  width: 100%;
+  animation: none;
+}
+.race-poster {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: max(5vh,28px) 6% max(4vh,24px);
+  background: linear-gradient(#102e45,#12506a 48%,#091220 75%);
+  overflow: hidden;
+}
+.race-poster::before, .race-poster::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.race-poster::before {
+  background: url('/rush-sunset.webp') 18% 46% / cover no-repeat;
+  mask-image: linear-gradient(transparent, black 17%,black 75%,transparent 100%);
+}
+.race-poster::after {
+  background: linear-gradient(150deg,#08162794,transparent 43%),
+              linear-gradient(transparent 61%, #060e1ade 93%);
+}
+.race-brand { color: white; text-shadow: 0 3px 6px #08101d52 }
+.race-brand [lang] { display:flex;align-items:center;gap:12px;font-size:clamp(15px,1.4vw,24px) }
+.race-brand [lang]::before, .setup-head h2::before {
+  content:"";width:32px;height:16px;display:inline-block;transform:skew(-22deg);
+  background:linear-gradient(90deg,#ff813a 25%,transparent 25% 37%,white 37% 62%,transparent 62% 74%,#54d398 74%);
+}
+#route-title {
+  font: var(--heading);
+  font-size: min(8vw,11.6vh);
+  letter-spacing: -.025em;
+  line-height:.87;
+  text-transform: uppercase;
+  margin: 10px 0 0 -3px;
+  filter: drop-shadow(0 4px 0 #0b1829);
+}
+#route-title em { display:block; color:var(--yellow) }
+.route-caption, .career-tools, .career-tools button, .setup-head, .setup-head h2 {display:flex;align-items:center}
+.route-caption { gap:12px;flex-wrap:wrap }
+.race-poster .board-origin {font:var(--heading);font-size:clamp(22px,2.35vw,42px);text-transform:uppercase;color:white}
+.race-poster .route-shield { font:800 13px system-ui; box-shadow:none;border-radius:5px; padding:5px 8px }
+.race-poster .board-km {font:600 14px system-ui;align-self:center;text-transform:none;color:var(--yellow)}
+.race-poster .board-km strong {font:inherit}
+.race-poster .board-distance {color:#d4dce9;font:500 14px/1.4 system-ui;margin-top:6px}
+.race-poster .career-tools {gap:10px;margin:24px 0 0}
+.race-poster .career-tools button {
+  justify-content:center; gap:8px; padding:0 16px;
+  color:white; font:650 14px system-ui; border:1px solid #ffffff38;
+  border-radius:9px; background:#122034cc; min-height:46px;
+}
+.setup-icon {width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.career-tools .setup-icon {color:var(--yellow)}
+.career-tools button:hover {background:#26394d;border-color:var(--yellow)}
+.setup-scroll {overflow:auto; scrollbar-width:thin;scrollbar-color:#38445a transparent;display:flex;flex-direction:column}
+#start-screen .board-body {
+  padding: clamp(18px,3.2vh,44px) clamp(24px,3vw,56px) 12px;
+  width:100%; max-width:620px; margin:auto; flex:none;
+  background:transparent;border:0;border-radius:0;box-shadow:none;backdrop-filter:none;
+}
+#start-screen .board-body::before,.board-body .mode-tab::before {display:none}
+#start-screen .board-body > * {animation:none}
+.setup-head {justify-content:space-between; margin-bottom:clamp(12px,2vh,24px)}
+.setup-head h2 {margin:0;font:var(--heading); font-size:clamp(32px,4.6vh,46px);text-transform:uppercase;gap:12px}
+.setup-head h2::before {height:.74em;width:.62em;background:repeating-linear-gradient(90deg,var(--yellow) 0 32%,transparent 32% 47%)}
+.setup-head .view-switch-link {text-transform:none;letter-spacing:0;font:600 13px system-ui;color:#e2e8f0;border-color:#ffffff30;min-height:40px;border-radius:9px;gap:7px}
+.setup-head a:hover {background:#273348}
+.board-body .mode-tabs {padding:4px;border-radius:12px;background:#080e19;margin:0 0 18px}
+.board-body .mode-tab {font:650 14px system-ui;letter-spacing:0;text-transform:none;border-radius:8px}
+.board-body .mode-tab.active {color:var(--yellow);background:#263044;box-shadow:inset 0 0 0 1px #ffffff15}
+.board-body .mode-tab:hover {color:white}
+.board-body .tab-pill {font-size:10px;color:#c3cede;background:#ffffff12}
+.board-body .event-grid {gap:14px 12px;margin-bottom:20px}
+.board-body :is(.event-grid label,.section-label) {font:700 11px/1.25 system-ui;letter-spacing:.115em;color:#b7c4d6;text-transform:uppercase}
+.board-body .event-grid label {gap:7px;min-width:0}
+.race-select {position:relative;display:flex;align-items:center;min-width:0}
+.race-select .setup-icon {position:absolute;left:13px;pointer-events:none;color:var(--yellow);z-index:1}
+.race-select > svg:last-child {left:auto;right:12px;color:#c3cede;width:15px;transition:transform .16s}
+.weather > span {display:none}
+.weather:has(option[value="clear"]:checked) [data-weather="clear"],
+.weather:has(option[value="rain"]:checked) [data-weather="rain"],
+.weather:has(option[value="night"]:checked) [data-weather="night"],
+.weather:has(option[value="storm"]:checked) [data-weather="storm"] {display:contents}
+.board-body .race-select select,.board-body .dark-input {
+  appearance:none; width:100%; min-width:0; height:48px; border:1px solid #374254;
+  background:var(--field);border-radius:9px;padding:0 32px 0 41px;
+  font:650 15px/1.25 system-ui;letter-spacing:0;text-transform:none;color:white;
+  transition:background .15s, border-color .15s;
+}
+.board-body .dark-input {padding:0 12px;font-size:16px}
+.race-select select:enabled:hover,.board-body .dark-input:enabled:hover {border-color:#8291aa;background:#222f42}
+.race-select select:focus-visible,.board-body .dark-input:focus-visible {outline:2px solid var(--yellow);outline-offset:2px}
+.race-select:has(:disabled) {opacity:.63}
+.race-select select:disabled {cursor:not-allowed}
+.race-select option {background:var(--field);color:var(--text)}
+/* Keep platform pickers where the browser does not support customizable selects. */
+@supports (appearance:base-select) {
+  .board-body .race-select select,.race-select select::picker(select) {appearance:base-select}
+  .board-body .race-select select {align-items:center}
+  .race-select select::picker-icon {display:none}
+  .race-select:has(select:open) > svg:last-child {transform:rotate(180deg)}
+  .race-select select:open {border-color:var(--yellow)}
+  .race-select select::picker(select) {
+    margin-block:5px; border:1px solid #46546b; background:#101a2a; color:white;
+    border-radius:12px; padding:5px; box-shadow:0 16px 50px #0009;
+    width:max(anchor-size(width), min(266px, 90vw)); max-height:min(360px,60dvh); overflow:auto;
+  }
+  .race-select option {
+    display:grid;grid-template-columns:1fr 18px;gap:4px;min-height:51px;
+    align-content:center;padding:10px 13px;border-radius:8px;font:650 15px system-ui;
+    cursor:pointer;white-space:normal;background:transparent;
+  }
+  .race-select option::after {content:attr(data-note);grid-column:1;color:#b4c1d3;font:500 12px/1.35 system-ui}
+  .race-select option::checkmark {grid-area:1/2/3/3;align-self:center;color:#ffd449;font-weight:900}
+  .race-select option:checked {background:#ffce4617;color:#ffda6b}
+  .race-select option:is(:hover,:focus-visible) {background:#2a394e;outline:none}
+}
+.board-body .event-grid .ghost-toggle {text-transform:none;letter-spacing:0;min-height:48px;gap:10px;cursor:pointer;font:650 14px system-ui;color:#edf2f8}
+.ghost-toggle span small {display:block;font-size:11px;color:#b5c3d7;font-weight:500;margin-top:2px}
+.ghost-toggle input {appearance:none;position:relative;margin:0;flex:none;width:38px;height:23px;border-radius:20px;background:#394459;cursor:inherit}
+.ghost-toggle input::before {content:"";position:absolute;inset:3px auto 3px 3px;width:17px;border-radius:50%;background:#fff;transition:transform .18s}
+.ghost-toggle input:checked:enabled {background:var(--yellow)}
+.ghost-toggle input:checked:enabled::before {background:#152133;transform:translateX(15px)}
+.board-body .ghost-toggle:has(:disabled) {cursor:not-allowed;opacity:.78}
+.board-body .board-options {margin:0 0 18px}
+.board-options .section-label {margin:0 0 8px}
+.board-body .seg-btn {font:650 13px system-ui;letter-spacing:0;text-transform:none;border-radius:9px;min-height:46px;background:#17202f;border-color:#303b4d;gap:3px}
+.board-body .seg-btn small {display:none}
+.board-body .seg-btn:hover:enabled {background:#263447}
+.board-body .seg-btn.active {color:var(--yellow);border-color:var(--yellow);box-shadow:inset 0 0 0 .5px var(--yellow);background:#ffce4612}
+.ride-art {width:100%;height:32px;max-width:70px;filter:drop-shadow(0 3px 3px #0004)}
+.board-body .car-specs-card {border:0;box-shadow:none;background:none;padding:0;margin:12px 0 0}
+.board-body .car-specs-head {margin-bottom:10px}
+.board-body #spec-name {font:700 15px system-ui;text-transform:none;letter-spacing:0}
+.board-body .spec-badge {background:#2a384d;box-shadow:none;color:#d3deec}
+.board-body .car-spec-bars {grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.board-body .car-spec-row {display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px;color:var(--muted);font:500 12px system-ui}
+.board-body .car-spec-row strong {font:650 12px system-ui}
+.board-body .spec-track {width:100%;height:4px;border-radius:4px;mask:none;order:2;overflow:hidden}
+.board-body .spec-fill {background:var(--yellow)}
+.board-body .diff-row .seg-btn {display:flex;justify-content:center;align-items:center;gap:8px}
+.traffic-bars {display:flex;align-items:end;gap:2px;transform:skew(-14deg)}
+.traffic-bars b {width:4px;height:8px;background:currentColor}
+.traffic-bars b:nth-child(2) {height:12px}
+.traffic-bars b:nth-child(3) {height:16px}
+#start-screen .primary-btn::before {transform:none;inset:0;background:var(--yellow);border-radius:10px;box-shadow:none}
+#start-screen .primary-btn {font:var(--heading);font-size:22px;min-height:48px}
+#start-screen .primary-btn:disabled::before {background:#857650}
+#start-screen #start-btn {font-size:26px;min-height:56px;box-shadow:none;letter-spacing:.03em}
+#start-screen #solo-actions {bottom:0;background:linear-gradient(transparent,#0d1421 25%);padding-block:6px}
+.board-body .board-footer {margin:0;padding:0;border:none;text-align:center}
+.board-body .drive-controls summary {min-height:40px}
+.board-body .controls-grid {text-align:left}
+.board-body .lan-panel {background:#0b121e;border-radius:12px}
+.board-body .lan-panel .secondary-btn {background:#1e2a3c}
+.board-body .lan-panel .secondary-btn::before {display:none}
+@media(min-width:851px) and (max-height:765px) {
+  #start-screen .board-body {padding-block:14px 0}
+  .board-body :is(.event-grid,.board-options,.setup-head,.mode-tabs) {margin-bottom:12px}
+  .board-body .event-grid {row-gap:10px}
+  .board-body .car-specs-card {margin-top:8px}
+  .board-body .car-specs-head {margin-bottom:6px}
+}
+@media(min-width:851px) and (max-width:1050px) {
+  .race-poster .career-tools button {font-size:12px;padding-inline:9px;gap:5px}
+  .race-poster .career-tools {gap:6px}
+  #route-title {font-size:7.6vw}
+  .race-poster .setup-icon {width:16px}
+  .race-poster .route-caption {gap:7px}
+}
+@media(max-width:850px) {
+  #start-screen {display:block}
+  #start-screen .route-board {display:block;height:auto}
+  .race-poster {height:clamp(260px,66vw,410px);padding:max(16px,env(safe-area-inset-top)) 5% 0}
+  .race-poster::before {background-position:25% 57%;mask-image:linear-gradient(black 67%,transparent)}
+  .race-poster::after {background:linear-gradient(155deg,#09162f91,transparent 45%),linear-gradient(transparent 62%,#0d1421 99%)}
+  #route-title {font-size:clamp(36px,9vw,66px);margin:4px 0 0}
+  .race-brand [lang] {font-size:12px;gap:6px}
+  .race-brand [lang]::before {width:23px;height:11px}
+  .race-poster .board-distance {display:none}
+  .race-poster .route-caption {gap:8px}
+  .race-poster .board-origin {font-size:clamp(17px,5.1vw,24px)}
+  .race-poster .route-shield {font-size:11px;padding:3px 5px;min-width:0}
+  .race-poster .board-km {font-size:12px}
+  .race-poster .career-tools {gap:6px;margin:10px 0 0}
+  .race-poster .career-tools button {flex:auto;padding:0 4px;gap:5px;font-size:12px;min-height:44px}
+  .career-tools .setup-icon {width:16px}
+  #wallet {font-size:10px}
+  .setup-scroll {display:contents}
+  #start-screen .board-body {padding:16px 5% max(12px,env(safe-area-inset-bottom))}
+  .setup-head {margin-bottom:10px}
+  .setup-head h2 {font-size:29px}
+  .board-body .mode-tabs {margin-bottom:14px}
+  .board-body .event-grid {gap:10px;margin-bottom:16px}
+  .board-body .event-grid label {gap:5px}
+  .board-body .race-select select {font-size:14px;padding:0 24px 0 32px}
+  .race-select .setup-icon {width:16px;left:9px}
+  .race-select > svg:last-child {right:7px;width:13px}
+  .board-body .mode-tab {font-size:13px;gap:5px;padding-inline:4px}
+  .board-body .seg-btn {font-size:12px;padding-inline:2px}
+  .board-body .car-spec-bars {gap:10px}
+  .board-body .car-spec-row {flex-direction:column;gap:3px}
+  .board-body .car-spec-row strong {text-align:left}
+  .board-body .diff-row .seg-btn {gap:5px}
+  .board-body .board-options {margin-bottom:14px}
+  #start-screen #solo-actions {padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  #start-screen #start-btn {min-height:50px;font-size:23px}
+}
+@media(max-width:370px) {
+  .career-tools .setup-icon,.tab-pill {display:none}
+  .race-poster .career-tools button {font-size:11px}
+  .board-body .race-select select {font-size:13px;padding-left:9px}
+  .race-select svg:first-child {display:none}
+  .board-body .seg-btn {font-size:11px}
+  .board-body .diff-row .seg-btn {gap:3px}
+  .board-body .event-grid .ghost-toggle {font-size:13px}
+  .ghost-toggle span small {font-size:10px}
+  .board-body .segmented-row {gap:4px}
+}
+@media(max-height:480px) and (orientation:landscape) {
+  .race-poster {height:180px;padding:14px 4% 0}
+  .race-poster::before {background-position:35% 65%}
+  #route-title {font-size:35px}
+  .race-poster .career-tools {margin-top:4px}
+  .race-poster .board-origin {font-size:18px}
+  .board-body .mode-tabs {margin-bottom:10px}
+}
+
+/* Give the launch button its own space outside the scrolling controls. */
+@media(max-width:850px) {
+  #start-screen:has(#solo-actions:not(.hidden)) {bottom:calc(58px + max(8px,env(safe-area-inset-bottom)))}
+  #start-screen #solo-actions {
+    position:fixed;inset:auto 0 0;display:flex;justify-content:center;
+    padding:8px 5% max(8px,env(safe-area-inset-bottom));background:var(--panel);
+    border-top:1px solid var(--line);
+  }
+  #start-screen #start-btn {max-width:560px}
+  .board-body .board-footer {margin-top:-8px}
+}
+@media(max-width:520px) and (orientation:portrait) {
+  .race-poster {height:clamp(208px,27svh,268px)}
+  .race-poster::before {background-size:100% auto;background-position:center 38%}
+  .race-poster .career-tools {margin-top:6px}
+  .race-poster .route-caption {text-shadow:0 1px 5px #070c14}
+  .race-poster .route-shield {text-shadow:none}
+  #start-screen .board-body {padding-top:10px}
+  .board-body .race-select select {height:44px}
+  .board-body .event-grid .ghost-toggle {min-height:44px}
+  .board-body .board-options,.board-body .event-grid {margin-bottom:10px}
+  .board-body .car-specs-card {margin-top:8px}
+  .board-body .car-specs-head {margin-bottom:6px}
+  .board-body .section-label {margin-bottom:6px}
+  .board-body .mode-tabs {margin-bottom:10px}
+  .board-body .ride-art {height:27px}
+}
+@media(min-width:560px) and (max-width:850px) and (max-height:480px) {
+  #start-screen:has(#solo-actions:not(.hidden)) {bottom:0}
+  #start-screen .route-board {display:grid;grid-template-columns:minmax(0,1fr) max(56%,330px);height:100%}
+  .setup-scroll {display:block}
+  .race-poster {height:100%;padding:18px 12px 6px}
+  .race-poster:has(.career-tools:not(.hidden)) {padding-bottom:70px}
+  .race-poster::before {background-position:21% 50%}
+  .race-poster .route-shield,.race-poster .board-km,.career-tools .setup-icon,#wallet {display:none}
+  .race-poster .career-tools {gap:3px}
+  .race-poster .career-tools button {padding:0 3px;font-size:11px}
+  .race-poster .board-origin {font-size:18px}
+  #start-screen #solo-actions {right:max(56%,330px);padding:8px 12px}
+  #start-screen .board-body {padding:12px}
+  .board-body .mode-tab {font-size:12px}
+  .board-body .event-grid {gap:8px}
+  .board-body .race-select select {font-size:13px;padding-left:28px}
+  .board-body .vehicle-btn {font-size:11px}
+}
+
+/* Shared race setup dialogs */
+#career-dialog {
+  --accent:#ffce46;
+  --edge:#ffffff20;
+  --pad:clamp(16px,4vw,24px);
+  width:min(496px,94vw);
+  max-height:92dvh;
+  margin:auto;
+  padding:0;
+  overflow:hidden;
+  background:#101929;
+  border:1px solid #374357;
+  border-radius:16px;
+  box-shadow:0 24px 80px #0009;
+  color:#f8faff;
+  font:600 14px/1.5 system-ui,sans-serif;
+}
+#career-dialog[open] {display:flex;flex-direction:column}
+#career-dialog::backdrop {background:#040915bb;backdrop-filter:blur(6px)}
+.panel-head,#panel-actions,.career-row {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.panel-head,#panel-actions {flex:none;padding:14px var(--pad);background:#0d1421}
+.panel-head {border-bottom:1px solid var(--edge)}
+#career-title,.panel-empty h3 {margin:0;font:italic 900 32px/1 Rush,var(--display);text-transform:uppercase}
+#career-title::before {content:"";display:inline-block;width:6px;height:.73em;transform:skew(-13deg);margin:0 19px 0 3px;background:var(--accent);box-shadow:9px 0 var(--accent)}
+#career-dialog button {
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  min-height:44px;padding:0 14px;border:1px solid #ffffff30;border-radius:8px;
+  background:#1d293b;color:inherit;font:700 14px system-ui,sans-serif;cursor:pointer;
+}
+#career-dialog .panel-head button {width:44px;padding:0}
+.panel-head .setup-icon {width:23px;height:23px}
+#career-dialog .panel-primary {background:var(--accent);border-color:transparent;color:#111827}
+#career-dialog button:hover:enabled {filter:brightness(1.14)}
+#career-dialog button:focus-visible,#career-body summary:focus-visible {outline:3px solid #7ddcff;outline-offset:2px}
+#career-dialog button:disabled {opacity:1;background:#1b2739;color:#aebbd0;border-color:transparent;cursor:default}
+#career-body {overflow-y:auto;overscroll-behavior:contain;min-height:0;padding:20px var(--pad);scrollbar-color:#495468 transparent}
+#career-body > h3 {margin:22px 0 8px;font:800 13px/1.4 system-ui,sans-serif;letter-spacing:.05em;text-transform:uppercase;color:var(--accent)}
+#career-body > h3:first-child {margin-top:0}
+#career-body p,.career-row small,#career-body summary {color:#becadd;font-size:13px;font-weight:500;margin:8px 0}
+#career-body summary {cursor:pointer;width:fit-content;padding-block:8px}
+#career-body summary::after {content:'+';margin-left:8px;color:var(--accent)}
+#career-body details[open] summary::after {content:'−'}
+#career-body > :last-child {margin-bottom:0}
+.career-row {min-height:48px;padding:8px 0;border-bottom:1px solid var(--edge);overflow-wrap:anywhere}
+.career-row small {display:block;margin:2px 0}
+.career-row strong {color:var(--accent);font:700 13px var(--mono);text-align:right}
+.career-row button {flex:none;min-width:82px}
+.career-row[aria-current] {background:#ffce4612;border-left:3px solid var(--accent);padding-inline:10px}
+.panel-empty {text-align:center}
+.panel-empty::before {content:"";display:block;aspect-ratio:520/144;background:url('/open-road.svg') center/cover;border-radius:9px;margin-bottom:18px}
+#career-body .panel-empty p {max-width:36ch;margin:8px auto 0;font-size:14px}
+#career-body .panel-note {color:#a9b6ca;text-align:center;font-size:12px;margin-top:16px}
+#panel-actions {border-top:1px solid var(--edge)}
+#panel-actions:empty {display:none}
+#panel-actions button {flex:1;min-height:48px}
+#panel-actions .panel-primary {flex:1.6;font:italic 900 21px/1 Rush,var(--display);text-transform:uppercase}
+#panel-actions .panel-primary::after {content:"";width:9px;height:9px;transform:rotate(45deg);border:solid currentColor;border-width:3px 3px 0 0}
+@media(max-height:540px) {
+  .panel-head,#panel-actions {padding-block:6px}
+  #career-body {padding-block:12px}
+  .panel-empty::before {display:none}
+  #career-title,.panel-empty h3 {font-size:25px}
+  #career-body .panel-note {margin-top:8px}
+}
+@media(max-width:370px) {
+  #career-dialog button {padding-inline:9px}
+  #panel-actions .panel-primary {font-size:18px}
+  .career-row {font-size:13px}
+}
+
+.steady-toggle {display:inline-flex;align-items:center;gap:9px;min-height:44px;font:650 13px system-ui;cursor:pointer;--yellow:#ffce46}
+.board-footer .drive-controls:not([open]) {display:inline-block;margin-left:18px;vertical-align:middle}
+.board-footer .steady-toggle {vertical-align:middle}
+#race-pause .steady-toggle {justify-self:start}
+@media(max-height:360px) {
+  #race-pause[open] {grid-template-columns:1fr 1fr;align-items:center}
+  #race-pause :is(h1,p,#race-resume,.steady-toggle) {grid-column:1/-1}
+}

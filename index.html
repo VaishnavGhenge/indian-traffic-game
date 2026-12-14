@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#06100c" />
+    <link rel="preload" as="image" href="/rush-sunset.webp" />
     <title>Traffic Rush India · 2.5D</title>
     <link
       rel="icon"
@@ -31,41 +32,47 @@
 
       <section id="start-screen" class="overlay" aria-labelledby="route-title">
         <div class="route-board">
-          <header class="gantry-sign">
-            <div class="board-heading">
-              <span class="route-shield">TR 01</span>
-              <span class="board-region">Highway Sprint · 2.5D</span>
-              <a href="/3d.html" class="view-switch-link">3D view <span aria-hidden="true">↗</span></a>
+          <header class="race-poster">
+            <div class="race-brand">
+              <span lang="mr">ट्रॅफिक रश इंडिया</span>
+              <h1 id="route-title">Traffic Rush <em>India</em></h1>
             </div>
-
-            <div class="board-destinations">
-              <div class="board-origin">River Bridge → City Gate</div>
-              <div class="board-destination">
-                <svg class="board-arrow" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 44V8M10 21 24 7l14 14" /></svg>
-                <h1 id="route-title"><span lang="mr">ट्रॅफिक रश इंडिया</span> <span class="dest-en">Traffic Rush India</span></h1>
+            <div class="poster-bottom">
+              <div class="route-caption">
+                <span class="route-shield">TR 01</span>
+                <strong class="board-origin">River Bridge → City Gate</strong>
                 <span class="board-km"><strong>3.2</strong> km</span>
               </div>
-              <p class="board-distance">River Bridge · Metro Works · Market Junction</p>
+              <p class="board-distance"></p>
               <p id="menu-best" class="board-best hidden"></p>
+              <nav class="career-tools" aria-label="Driver" data-solo-only>
+                <button id="tour"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M7 4h10v5a5 5 0 0 1-10 0ZM7 6H3v1a5 5 0 0 0 5 5m9-6h4v1a5 5 0 0 1-5 5m-4 2v6m-4 0h8"/></svg>Career</button>
+                <button id="garage"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M3 20V8l9-5 9 5v12M7 20v-9h10v9M7 14h10M7 17h10"/></svg>Garage <span id="wallet"></span></button>
+                <button id="records"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M3 20V10h6v10M9 20V4h6v16m0 0v-7h6v7H3"/></svg>Leaderboard</button>
+              </nav>
             </div>
           </header>
-
+          <div class="setup-scroll">
           <div class="board-body">
+            <div class="setup-head">
+              <h2>Race setup</h2>
+              <a href="/3d.html" class="view-switch-link"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5m-9 5v10"/></svg> 3D view ↗</a>
+            </div>
             <div class="mode-tabs" role="tablist" aria-label="Game mode">
-              <button id="tab-solo" class="mode-tab active" type="button" role="tab" aria-selected="true">Solo drive</button>
-              <button id="tab-lan" class="mode-tab" type="button" role="tab" aria-selected="false">Multiplayer <span class="tab-pill">2-4P</span></button>
+              <button id="tab-solo" class="mode-tab active" type="button" role="tab" aria-selected="true"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM5 21v-2a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v2"/></svg>Solo drive</button>
+              <button id="tab-lan" class="mode-tab" type="button" role="tab" aria-selected="false"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M12 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0ZM2 20v-1a6 5 0 0 1 6-5h1a6 5 0 0 1 6 5v1m1-15a3.5 3.5 0 0 1 0 7m2 2a5 5 0 0 1 4 5v1"/></svg>Multiplayer <span class="tab-pill">2-4P</span></button>
             </div>
-
             <div class="event-grid">
-              <label>Route<select id="course"></select></label>
-              <label>Conditions<select id="sky"></select></label>
-              <label data-solo-only>Event<select id="event-mode"><option value="solo">Time trial</option><option value="race">Race 3 rivals</option></select></label>
-              <label data-solo-only class="ghost-toggle"><input id="ghost" type="checkbox" checked /> Best ghost</label>
-            </div>
-            <div class="career-tools" data-solo-only>
-              <button class="dark-btn dark-btn-accent" id="tour">Career</button>
-              <button class="dark-btn" id="garage">Garage <span id="wallet"></span></button>
-              <button class="dark-btn" id="records">Leaderboard</button>
+              <label>Route
+                <span class="race-select"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M6 10a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm12 10a3 3 0 1 0 0-6 3 3 0 1 0 0 6ZM9 7h8a2.5 2.5 0 0 1 0 5H7a2.5 2.5 0 0 0 0 5h8"/></svg><select id="course"></select><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></span>
+              </label>
+              <label>Conditions
+                <span class="race-select weather"><span data-weather="clear"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0"/></svg></span><span data-weather="night"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14ZM18 3v6m-3-3h6"/></svg></span><span data-weather="rain"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M6 15a4 4 0 1 1 .4-8 6 6 0 0 1 11.3 1 3.5 3.5 0 0 1 .3 7M9 14l-2 6m7-6-2 6m6-3-1 3"/></svg></span><span data-weather="storm"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M6 15a4 4 0 1 1 .4-8 6 6 0 0 1 11.3 1 3.5 3.5 0 0 1 .3 7m-5-4-4 6h5l-3 5"/></svg></span><select id="sky"></select><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></span>
+              </label>
+              <label data-solo-only>Event
+                <span class="race-select"><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M5 21V4c6-4 9 4 15 0v10c-6 4-9-4-15 0"/></svg><select id="event-mode"><option value="solo" data-note="Beat the clock">Time trial</option><option value="race" data-note="Finish ahead of the pack">Race 3 rivals</option></select><svg aria-hidden="true" class="setup-icon" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></span>
+              </label>
+              <label data-solo-only class="ghost-toggle"><input id="ghost" type="checkbox" checked /><span>Best ghost<small id="ghost-hint">Finish to unlock</small></span></label>
             </div>
             <div id="lan-panel" class="lan-panel hidden">
               <div id="lan-setup" class="lan-setup">
@@ -138,11 +145,11 @@
             <div class="board-options">
               <div id="vehicle-label" class="section-label">Vehicle</div>
               <div class="segmented-row vehicle-row" id="vehicle-buttons" role="group" aria-labelledby="vehicle-label">
-                <button class="seg-btn vehicle-btn active" type="button" data-car="swift" aria-pressed="true">Swift<small>Hatch</small></button>
-                <button class="seg-btn vehicle-btn" type="button" data-car="creta" aria-pressed="false">Creta<small>SUV</small></button>
-                <button class="seg-btn vehicle-btn" type="button" data-car="fortuner" aria-pressed="false">Fortuner<small>4x4</small></button>
-                <button class="seg-btn vehicle-btn" type="button" data-car="i20" aria-pressed="false">i20 WRC<small>Rally</small></button>
-                <button class="seg-btn vehicle-btn" type="button" data-car="pulsar" aria-pressed="false">Pulsar<small>Bike</small></button>
+                <button class="seg-btn vehicle-btn active" type="button" data-car="swift" aria-pressed="true"><svg class="ride-art" aria-hidden="true" viewBox="0 0 80 42"><path fill="#e3e9f3" d="M5 30 7 18 13 10 44 9 60 19 72 22 76 30 71 34H9Z"/><path fill="#13263c" d="M12 18 16 12 29 12 29 19ZM32 12H43L55 20 32 19Z"/><path d="M7 24 72 22" stroke="#fff" opacity=".55"/><path d="M27 32H54" stroke="#172233" stroke-width="3"/><path fill="#ed4938" d="M6 19h8l-2 4H6Z"/><path fill="#fffad9" d="M66 22h8l-2 3h-5Z"/><circle cx="18" cy="30" r="8" fill="#0a101c" stroke="#586277"/><circle cx="18" cy="30" r="4" fill="#b3bdc9"/><circle cx="18" cy="30" r="2" fill="#293440"/><circle cx="61" cy="30" r="8" fill="#0a101c" stroke="#586277"/><circle cx="61" cy="30" r="4" fill="#b3bdc9"/><circle cx="61" cy="30" r="2" fill="#293440"/></svg>Swift<small>Hatch</small></button>
+                <button class="seg-btn vehicle-btn" type="button" data-car="creta" aria-pressed="false"><svg class="ride-art" aria-hidden="true" viewBox="0 0 80 42"><path fill="#5c9ee5" d="M4 30 5 15 12 8H45L58 17 73 20 76 32 70 34H7Z"/><path fill="#13263c" d="M9 17 14 10 29 10 29 18ZM32 10H44L55 18H32Z"/><path d="M7 24 72 22" stroke="#fff" opacity=".55"/><path d="M27 32H54" stroke="#172233" stroke-width="3"/><path fill="#ed4938" d="M6 19h8l-2 4H6Z"/><path fill="#fffad9" d="M66 22h8l-2 3h-5Z"/><circle cx="18" cy="30" r="8" fill="#0a101c" stroke="#586277"/><circle cx="18" cy="30" r="4" fill="#b3bdc9"/><circle cx="18" cy="30" r="2" fill="#293440"/><circle cx="61" cy="30" r="8" fill="#0a101c" stroke="#586277"/><circle cx="61" cy="30" r="4" fill="#b3bdc9"/><circle cx="61" cy="30" r="2" fill="#293440"/></svg>Creta<small>SUV</small></button>
+                <button class="seg-btn vehicle-btn" type="button" data-car="fortuner" aria-pressed="false"><svg class="ride-art" aria-hidden="true" viewBox="0 0 80 42"><path fill="#e0d0ba" d="M3 31 4 12 10 6H44L59 16 74 19 77 31 74 34H4Z"/><path fill="#13263c" d="M7 16 10 9H19V16ZM21 9H33V17H21ZM35 9H43L54 17H35Z"/><path d="M7 24 72 22" stroke="#fff" opacity=".55"/><path d="M27 32H54" stroke="#172233" stroke-width="3"/><path fill="#ed4938" d="M6 19h8l-2 4H6Z"/><path fill="#fffad9" d="M66 22h8l-2 3h-5Z"/><circle cx="18" cy="30" r="8" fill="#0a101c" stroke="#586277"/><circle cx="18" cy="30" r="4" fill="#b3bdc9"/><circle cx="18" cy="30" r="2" fill="#293440"/><circle cx="61" cy="30" r="8" fill="#0a101c" stroke="#586277"/><circle cx="61" cy="30" r="4" fill="#b3bdc9"/><circle cx="61" cy="30" r="2" fill="#293440"/></svg>Fortuner<small>4x4</small></button>
+                <button class="seg-btn vehicle-btn" type="button" data-car="i20" aria-pressed="false"><svg class="ride-art" aria-hidden="true" viewBox="0 0 80 42"><path fill="#4eb2d9" d="M4 30 8 16 6 10 14 10 16 8 42 9 59 19 74 22 78 33 71 34H8Z"/><path fill="#13263c" d="M11 17 16 11 30 11 30 19ZM33 11H42L55 19H33Z"/><path d="M7 24 72 22" stroke="#fff" opacity=".55"/><path d="M27 32H54" stroke="#172233" stroke-width="3"/><path fill="#ed4938" d="M6 19h8l-2 4H6Z"/><path fill="#fffad9" d="M66 22h8l-2 3h-5Z"/><path fill="#ed4738" d="M23 32 33 20H40L31 32ZM37 32 46 20H49L40 32Z"/><path d="M4 9H19" stroke="#899ab1" stroke-width="3"/><circle cx="18" cy="30" r="8" fill="#0a101c" stroke="#586277"/><circle cx="18" cy="30" r="4" fill="#b3bdc9"/><circle cx="18" cy="30" r="2" fill="#293440"/><circle cx="61" cy="30" r="8" fill="#0a101c" stroke="#586277"/><circle cx="61" cy="30" r="4" fill="#b3bdc9"/><circle cx="61" cy="30" r="2" fill="#293440"/></svg>i20 WRC<small>Rally</small></button>
+                <button class="seg-btn vehicle-btn" type="button" data-car="pulsar" aria-pressed="false"><svg class="ride-art" aria-hidden="true" viewBox="0 0 80 42"><circle cx="18" cy="30" r="10" fill="#0a101c" stroke="#586277"/><circle cx="18" cy="30" r="6" fill="#b3bdc9"/><circle cx="18" cy="30" r="4" fill="#293440"/><circle cx="61" cy="30" r="10" fill="#0a101c" stroke="#586277"/><circle cx="61" cy="30" r="6" fill="#b3bdc9"/><circle cx="61" cy="30" r="4" fill="#293440"/><path stroke="#b4c2ce" stroke-width="3" fill="none" d="M18 30 40 28 49 10H44M52 12 61 30"/><path fill="#f44736" d="M7 12 29 16 37 10 51 13 48 21 34 27 27 20 14 18ZM51 9 60 6 61 17 55 19Z"/><path stroke="#bac7d7" stroke-width="4" d="M12 25 31 29"/><path stroke="#0b1322" stroke-width="4" d="M17 13 33 16"/></svg>Pulsar<small>Bike</small></button>
               </div>
               <div class="car-specs-card" aria-live="polite">
                 <div class="car-specs-head">
@@ -172,12 +179,12 @@
               </div>
             </div>
 
-            <div class="board-options">
+            <div class="board-options density">
               <div id="traffic-label" class="section-label">Traffic density</div>
               <div class="segmented-row diff-row" id="difficulty-buttons" role="group" aria-labelledby="traffic-label">
-                <button class="seg-btn" type="button" data-difficulty="light" aria-pressed="false">Light<small>Free flow</small></button>
-                <button class="seg-btn active" type="button" data-difficulty="moderate" aria-pressed="true">Moderate<small>Steady</small></button>
-                <button class="seg-btn" type="button" data-difficulty="heavy" aria-pressed="false">Heavy<small>Rush hour</small></button>
+                <button class="seg-btn" type="button" data-difficulty="light" aria-pressed="false"><i class="traffic-bars" aria-hidden="true"><b></b></i>Light<small>Free flow</small></button>
+                <button class="seg-btn active" type="button" data-difficulty="moderate" aria-pressed="true"><i class="traffic-bars" aria-hidden="true"><b></b><b></b></i>Moderate<small>Steady</small></button>
+                <button class="seg-btn" type="button" data-difficulty="heavy" aria-pressed="false"><i class="traffic-bars" aria-hidden="true"><b></b><b></b><b></b></i>Heavy<small>Rush hour</small></button>
               </div>
             </div>
 
@@ -186,6 +193,7 @@
             </div>
 
             <footer class="board-footer">
+              <label class="ghost-toggle steady-toggle"><input type="checkbox" data-steady-camera />Steady camera</label>
               <details class="drive-controls">
                 <summary>Controls</summary>
                 <div class="controls-grid">
@@ -201,17 +209,25 @@
               </details>
             </footer>
           </div>
+          </div>
         </div>
       </section>
 
       <dialog id="career-dialog" aria-labelledby="career-title">
-        <header><h2 id="career-title"></h2><form method="dialog"><button class="dark-btn">Close</button></form></header>
+        <header class="panel-head">
+          <h2 id="career-title"></h2>
+          <form method="dialog"><button aria-label="Close" title="Close" autofocus>
+            <svg class="setup-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
+          </button></form>
+        </header>
         <div id="career-body"></div>
+        <footer id="panel-actions"></footer>
       </dialog>
       <dialog id="race-pause" aria-labelledby="pause-title">
         <span class="route-shield">TR 01</span>
         <h1 id="pause-title">Race paused</h1>
         <p id="pause-stats"></p>
+        <label class="ghost-toggle steady-toggle"><input type="checkbox" data-steady-camera />Steady camera</label>
         <button type="button" class="primary-btn" id="race-resume">Resume <span>→</span></button>
         <button type="button" class="secondary-btn" id="race-retry">Restart race</button>
         <button type="button" class="secondary-btn" id="race-menu">Route board</button>

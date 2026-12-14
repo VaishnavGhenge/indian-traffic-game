@@ -1,3 +1,4 @@
+import { trafficHorn } from './TrafficHorn';
 import type { TDAgent, TDPlayer } from '../topdown/TopDownSim';
 import { TD_PLAYER_SPECS, TD_VEHICLE_SPECS, type TDPlayerRideId } from '../topdown/TopDownTypes';
 import { ROAD_LANDMARKS } from '../types';
@@ -323,43 +324,6 @@ export class DriveMix {
     }
   }
 
-  /** Brassy Indian dual-tone traffic horn (disc horn for cars/autos, air-horn for buses/trucks). */
-  private horn(a: TDAgent, pan: number, level: number) {
-    const t = this.ctx.currentTime;
-    const heavy = TD_VEHICLE_SPECS[a.kind].isHeavy;
-    const isAuto = a.kind === 'auto';
-    const f = heavy ? 226 : isAuto ? 545 : 408;
-    const ratio = heavy ? 1.25 : isAuto ? 1.19 : 1.26;
-    const stereo = this.ctx.createStereoPanner();
-    stereo.pan.value = pan;
-    stereo.connect(this.outside);
-
-    const formant = this.ctx.createBiquadFilter();
-    formant.type = 'bandpass';
-    formant.frequency.value = heavy ? 620 : isAuto ? 1320 : 1020;
-    formant.Q.value = 1.65;
-    formant.connect(stereo);
-
-    const gain = this.gain(formant);
-    const dur = heavy ? .52 : isAuto ? .18 : .24;
-    const end = t + dur;
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(level * 1.45, t + .016);
-    gain.gain.setValueAtTime(level * 1.3, end - .045);
-    gain.gain.exponentialRampToValueAtTime(0.0001, end);
-
-    for (const multiple of [1, ratio]) {
-      const osc = this.ctx.createOscillator();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(f * multiple * 0.96, t);
-      osc.frequency.exponentialRampToValueAtTime(f * multiple, t + 0.028);
-      osc.connect(gain);
-      osc.start(t);
-      osc.stop(end + 0.01);
-    }
-    this.lastHorn = t;
-  }
-
   private surroundings(p: TDPlayer, agents: TDAgent[], t: number) {
     const pVel = p.vLong ?? p.speed;
     for (const [clip, voice] of this.traffic) {
@@ -384,7 +348,8 @@ export class DriveMix {
       glide(voice.gain.gain, volume * (clip === 'diesel' ? .56 : .40), t);
       if (t - this.lastHorn > 3.2 && a.direction === 1 && distance < 20 &&
           ((a.s < p.s && a.speed > p.speed + 2 && Math.abs(pan) < .6) || (a.braking && a.pendingLane !== a.lane))) {
-        this.horn(a, pan, .075 * volume);
+        trafficHorn(this.ctx, this.outside, a.kind, pan, .075 * volume);
+        this.lastHorn = t;
       }
     }
   }

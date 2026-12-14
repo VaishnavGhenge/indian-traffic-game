@@ -87,8 +87,9 @@ export class Drive2DSim extends TopDownSim {
       const wheelbase = this.spec.wheelbase;
       // Limit sideways travel at highway speed. Releasing the control aims
       // along the road again without pulling the car onto a lane centre.
-      const target = axis * Math.min(0.38, (p.kind === 'pulsar' ? 6.4 : 5.9) / speed);
-      // Unwind faster than we wind up. When reversing direction, use the
+      const target = axis * Math.min(0.41, (p.kind === 'pulsar' ? 6.1 : 5.73) / speed);
+      // A quicker initial turn makes short taps useful without increasing
+      // sustained sideways speed. Unwind faster than we wind up. When reversing direction, use the
       // extra authority only until the nose crosses the road heading.
       const counter = axis * p.heading < 0;
       // Unload the previous turn when the rider changes sides. Otherwise
@@ -98,9 +99,9 @@ export class Drive2DSim extends TopDownSim {
         if (p.leanRate * axis < 0) p.leanRate *= Math.exp(-20 * dt);
       }
       if (p.steerCmd * axis < 0) p.steerCmd = 0;
-      const response = (counter || !axis ? 36 : 24) * (wet(this.sky) ? .69 : 1) * (1 - .35 * this.damage);
-      const yawLimit = (wet(this.sky) ? .78 : 1) * (1 - .22 * this.damage) * Math.min(counter ? 2.1 : 1.35, (counter ? 30 : axis ? 15 : 28) / speed);
-      const yaw = Math.max(-yawLimit, Math.min(yawLimit, (target - p.heading) * (axis ? 6 : 15)));
+      const response = (counter || !axis ? 52 : 36) * (wet(this.sky) ? .69 : 1) * (1 - .35 * this.damage);
+      const yawLimit = (wet(this.sky) ? .78 : 1) * (1 - .22 * this.damage) * Math.min(counter ? 2.5 : 1.8, (counter ? 40 : axis ? 23 : 39) / speed);
+      const yaw = Math.max(-yawLimit, Math.min(yawLimit, (target - p.heading) * (axis ? 8 : 19)));
       const angle = Math.atan((wheelbase * yaw) / speed);
       this.rack += (Math.max(-0.45, Math.min(0.45, angle)) - this.rack) * (1 - Math.exp(-response * dt));
       p.steeringAngle = this.rack;

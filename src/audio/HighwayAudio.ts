@@ -1,3 +1,6 @@
+import type { TDVehicleKind } from '../topdown/TopDownTypes';
+import { trafficHorn } from './TrafficHorn';
+
 /** Continuous tyre, rain and traffic layers. One graph per audio context. */
 export class HighwayAudio {
   private output: GainNode;
@@ -6,6 +9,7 @@ export class HighwayAudio {
   private squeal: GainNode;
   private tone: OscillatorNode;
   private nextThunder = 0;
+  private nextHorn = 0;
   private nextUpdate = 0;
   private running = false;
 
@@ -67,6 +71,13 @@ export class HighwayAudio {
         src.stop(at + 3.1);
       }
     }
+  }
+
+  honk(kind: TDVehicleKind, lateral: number, distance: number) {
+    const now = this.ctx.currentTime;
+    if (now < this.nextHorn || distance >= 35) return;
+    this.nextHorn = now + 1.65;
+    trafficHorn(this.ctx, this.output, kind, Math.tanh(lateral / 4), .14 * (1 - distance / 35));
   }
 
   stop() {

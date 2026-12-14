@@ -144,7 +144,7 @@ export class SoundEngine {
     // Only allocate the 2D procedural engine/wind/scrub beds when not using 3D RoadAudio/DriveMix
     if (!useExternalEngine) {
       this.highway = new HighwayAudio(ctx, worldBus, this.whiteNoiseBuffer, this.noiseBuffer);
-      this.engine = new EngineVoice(ctx, this.noiseBuffer);
+      this.engine = new EngineVoice(ctx, this.noiseBuffer, limiter);
 
       const windSrc = ctx.createBufferSource();
       windSrc.buffer = this.noiseBuffer;
@@ -254,6 +254,10 @@ export class SoundEngine {
     this.highway?.update(...args);
   }
 
+  trafficHorn(...args: Parameters<HighwayAudio['honk']>) {
+    this.highway?.honk(...args);
+  }
+
   stopEngine(): void {
     this.highway?.stop();
     if (!this.ctx) return;
@@ -263,10 +267,10 @@ export class SoundEngine {
     this.scrubGain?.gain.setTargetAtTime(0, now, 0.06);
   }
 
-  updateEngine(rpmNorm: number, speedKmh: number, throttle: boolean, shifting: boolean, tireScrub: number): void {
+  updateEngine(revs: number, speedKmh: number, gear: number, throttle: boolean, shifting: boolean, tireScrub: number): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    this.engine?.update(rpmNorm, throttle, shifting);
+    this.engine?.update(revs, speedKmh, gear, throttle, shifting);
 
     if (this.windGain && this.windFilter) {
       const speedRatio = Math.max(0, Math.min(1, (speedKmh - 28) / 132));

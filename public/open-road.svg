@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 144" fill="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#10233e"/><stop offset=".33" stop-color="#48466b"/><stop offset=".62" stop-color="#ff8858"/><stop offset="1" stop-color="#ffdb75"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fff6ad"/><stop offset=".72" stop-color="#ffb347"/><stop offset="1" stop-color="#ff7445"/>
+    </linearGradient>
+    <linearGradient id="road" x2="0" y2="1"><stop stop-color="#674550"/><stop offset="1" stop-color="#192338"/></linearGradient>
+    <linearGradient id="shade" x2="0" y2="1"><stop stop-color="#101929" stop-opacity="0"/><stop offset="1" stop-color="#101929"/></linearGradient>
+    <pattern id="windows" width="10" height="7" patternUnits="userSpaceOnUse">
+      <path d="M0 0h4v2H0Z" fill="#ef9865"/>
+    </pattern>
+    <g id="city">
+      <path d="M0 92V40h28v18h9V28h17v-7h3v7h8v22h14V37h10v3h10v33h11V47h25v32h6V61h22v-9h9v49H0Z" fill="#1d2942"/>
+      <path d="M42 36h17v40H42zm41 9h12v36H83zm31 8h16v29h-16zm33 12h10v12h-10z" fill="url(#windows)" opacity=".75"/>
+      <path d="M0 56h15v19h22V47h13v36h18V65h18v13h25v-8h11v22h17v-9h18v5h32v20H0Z" fill="#10192d"/>
+    </g>
+    <g id="lamp" stroke-linecap="round">
+      <path d="M0 0v-56l6-6h15" stroke="#111e33" stroke-width="3"/>
+      <path d="M10-61h11" stroke="#ffe398" stroke-width="2"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h520v144H0z"/>
+  <circle cx="264" cy="77" r="56" fill="url(#sun)"/>
+  <path d="M194 55h139m-130 9h122m-118 9h116m-108 9h100" stroke="#e98459" stroke-width="1.8"/>
+  <path d="m46 78 68-36 17 6 18-6 60 33 31-6 34 15 58-25 23 5 37-19 86 34v26H46" fill="#864c57"/>
+  <path d="m38 81 81-19 52 5 36 16 45 7 43-6 57-19 42-4 71 26v26H38" fill="#3e354e"/>
+  <use href="#city"/><use href="#city" transform="translate(520 0) scale(-1 1)"/>
+  <path d="M0 91h520v53H0Z" fill="#101929"/>
+  <path d="M0 105l248-14h24l248 14v39H0" fill="url(#road)"/>
+  <path d="m0 110 247-18L0 105m520 0L273 92l247 18" fill="#ffaf56"/>
+  <path d="m0 139 251-46L0 130m520 0L269 93l251 46" fill="#e9caaa"/>
+  <path d="m244 99 12-6-10 6m-13 5-18 9h7l14-9m-37 17-42 23h23l26-23m70-22-12-6 10 6m13 5 18 9h-7l-14-9m37 17 42 23h-23l-26-23" fill="#ffdfaf"/>
+  <g id="lights"><use href="#lamp" transform="translate(104 99) scale(1.2)"/><use href="#lamp" transform="translate(172 94) scale(.66)"/><use href="#lamp" transform="translate(209 92) scale(.34)"/></g>
+  <use href="#lights" transform="translate(520 0) scale(-1 1)"/>
+  <path fill="url(#shade)" d="M0 104h520v40H0z"/>
+</svg>

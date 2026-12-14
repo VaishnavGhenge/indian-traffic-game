@@ -1,11 +1,11 @@
 /* Loaded exclusively by the overhead racer. */
 #race-pause {
-  margin:auto; background:#0a1721; color:#fff; padding:22px;
+  margin:auto; background:#101929; color:#fff; padding:22px;
   border:1px solid #ffffff40; border-radius:18px; width:min(360px,94vw);
 }
 #race-pause[open] { display:grid; gap:12px }
 #race-pause::backdrop { background:#06121bc9; backdrop-filter:blur(6px) }
-#race-pause h1 { font:italic 900 42px/1 var(--display); text-transform:uppercase; margin:0 }
+#race-pause h1 { font:italic 900 42px/1 Rush,var(--display); text-transform:uppercase; margin:0 }
 #race-pause p { font:600 14px var(--body); margin:0; color:#c3d2e2 }
 #race-pause .route-shield { justify-self:start }
 #pause-race {
@@ -29,26 +29,27 @@
 .touch-active #hud .gear-label,.touch-active #hud .rpm-box { display:none }
 .touch-active #hud .gear-val { min-width:21px; height:24px; font-size:17px }
 .touch-active #hud .toast-banner { font-size:14px; max-width:100%; white-space:normal }
-#touch-controls { --key:clamp(60px,10vh,82px); background:linear-gradient(transparent,#07121b80) }
-.thumb-bank { display:grid; width:clamp(144px,27vw,208px); gap:6px }
-.thumb-bank > div { display:flex; gap:6px }
+#touch-controls { --key:clamp(48px,7.6vh,62px); background:none }
+.thumb-bank { display:grid; width:clamp(144px,23vw,174px); gap:4px }
+.thumb-bank > div { display:flex; gap:4px }
 #touch-controls button {
-  flex:1 1 0; height:44px; min-width:0; padding:0; border-radius:12px;
-  background:#091929df; color:#fff; font:700 11px var(--body);
+  flex:1 1 0; height:44px; min-width:44px; padding:0; border-radius:16px;
+  backdrop-filter:none; -webkit-backdrop-filter:none; border:1px solid #ffffff61; text-shadow:0 1px 3px #000;
+  background:#07162688; color:#fff; font:700 11px var(--body);
   text-transform:uppercase; box-shadow:inset 0 1px #fff2,0 2px 4px #0003;
 }
 #touch-controls #touch-auto { flex-grow:1.42 }
-#touch-controls [aria-pressed=true] { background:#302617ec; color:#ffd14b; border-color:#ffd14b; transform:none }
-#touch-controls :is(.race-pedals,.touch-steer-fallback) button { height:var(--key); font:italic 800 19px var(--display); border-bottom-width:4px }
+#touch-controls [aria-pressed=true] { background:#372b1299; color:#ffd14b; border-color:#ffd14b; transform:none }
+#touch-controls :is(.race-pedals,.touch-steer-fallback) button { height:var(--key); font:italic 800 19px var(--display); border-bottom-width:2px }
 #touch-controls .touch-steer-fallback button { font:700 24px system-ui }
-#touch-controls [data-drive=brake] { background:#881b29e6; border-color:#ff797b }
+#touch-controls [data-drive=brake] { background:#8f18289c; border-color:#ff797b }
 #touch-controls small { display:block; font:600 10px var(--body); text-transform:none }
-#touch-controls #touch-gas { background:#135648ed; border-color:#74e8c5 }
-#touch-controls button.active,#touch-controls #touch-gas.active { background:#ffd144; color:#10202b }
+#touch-controls #touch-gas { background:#135648a6; border-color:#74e8c5 }
+#touch-controls button.active,#touch-controls #touch-gas.active { background:#ffd144; color:#10202b;text-shadow:none }
 #touch-controls [data-drive=brake].active { background:#ed3748; color:white }
 #tilt-indicator { margin:calc((var(--key) - 8px) / 2) auto }
 @media (orientation:portrait) {
- .thumb-bank { width:44vw }
+ .thumb-bank { width:clamp(140px,39vw,168px) }
  .touch-active #hud .hud-top { max-width:100% }
  .touch-active #hud .hud-top .metric-chip { padding-inline:6px; gap:4px }
  .touch-active #hud .hud-num { font-size:16px }
@@ -90,23 +91,12 @@
 .career-tools button { min-width:0;min-height:44px;padding:6px;font-size:13px }
 #wallet,#solo-summary { color:var(--yellow);font:700 12px/1.5 var(--mono) }
 #solo-summary { white-space:pre-line;margin:8px 0 }
-#career-dialog { width:min(420px,94vw);margin:auto;padding:18px;background:#0d1a24;color:white;border:1px solid #ffffff30;border-radius:16px;max-height:91dvh;overflow-y:auto }
-#career-dialog::backdrop { background:#000b;backdrop-filter:blur(5px) }
-#career-dialog header,.career-row { display:flex;gap:10px;align-items:center;justify-content:space-between }
-#career-title { font:italic 800 28px var(--display);text-transform:uppercase }
-#career-body { font:600 14px/1.5 var(--body) }
-#career-body h3 { margin:16px 0 6px;font:700 13px var(--mono);color:var(--yellow);text-transform:uppercase }
-#career-body p { font-size:13px;color:var(--muted);margin:10px 0 }
-.career-row { padding:8px 0;border-bottom:1px solid var(--line);min-height:46px }
-.career-row strong { font:700 14px var(--mono);white-space:nowrap;color:var(--yellow) }
-.career-row button { min-height:44px;flex:none }
-#career-dialog button:disabled { opacity:.6 }
 #start-screen .board-body { overflow:visible }
 #solo-actions { position:sticky;bottom:6px;z-index:2 }
 #start-btn { box-shadow:0 4px 14px #0008 }
 .career-tools { grid-template-columns:.8fr 1.3fr 1.2fr }
 #career-body progress { width:100%;accent-color:var(--yellow);height:10px }
-#career-body .primary-btn { width:100% }
+
 @media(max-width:360px) { .career-tools { gap:4px } .career-tools button,#wallet { font-size:11px;gap:3px } }
 
 .public-races { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px }

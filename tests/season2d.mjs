@@ -77,14 +77,15 @@ try {
   await host.waitForSelector('#lan-room');
   await guest.click('#browse-rooms');
   await guest.getByText(/No open rooms/).waitFor();
-  await guest.click('#career-dialog form button');
+
   await host.click('#lan-leave');
   await host.fill('#lan-name','Nina');
-  await host.click('#quick-match');
+  await host.click('#browse-rooms');
+  await host.click('#panel-actions .panel-primary');
   await host.waitForSelector('#lan-room');
   assert.ok(await host.isDisabled('#course'));
   assert.ok(await host.isDisabled('#player-contact'));
-  await guest.click('#browse-rooms');
+  await guest.getByRole('button',{name:'Refresh'}).click();
   await guest.click('#career-body .career-row button');
   await guest.waitForSelector('#lan-ready');
   await guest.click('#lan-leave');

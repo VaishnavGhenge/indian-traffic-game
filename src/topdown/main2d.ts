@@ -4,6 +4,7 @@ import { courses, skies, wet, type Course, type Sky } from './Courses';
 import { Rivals } from './Rivals';
 import '../style.css';
 import '../race2d.css';
+import '../setup2d.css';
 import { LanSocket, lanRequest, raceEndpoint } from './LanClient';
 import type {
   AgentDyn,
@@ -108,6 +109,23 @@ const markers: {s: number; name: string; el: HTMLElement}[] = TD_LANDMARKS.map((
 const sim = new Drive2DSim('swift');
 const overhead = new TopDownRenderer(canvas);
 const renderer: GameRenderer = overhead;
+const cameraSwitches = document.querySelectorAll<HTMLInputElement>('[data-steady-camera]');
+const systemMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+function syncCameraSwitches() {
+  cameraSwitches.forEach(input => {
+    input.checked = overhead.steadyCamera || systemMotion.matches;
+    input.disabled = systemMotion.matches;
+    input.title = systemMotion.matches ? 'Reduced motion is enabled on this device' : 'Fixed zoom and no camera shake';
+  });
+}
+try { overhead.steadyCamera = localStorage.getItem('rush-steady-camera') === '1'; } catch { /* Session only */ }
+syncCameraSwitches();
+systemMotion.addEventListener('change', syncCameraSwitches);
+cameraSwitches.forEach(input => input.addEventListener('change', () => {
+  overhead.steadyCamera = input.checked;
+  syncCameraSwitches();
+  try { localStorage.setItem('rush-steady-camera', input.checked ? '1' : '0'); } catch { /* Session only */ }
+}));
 let replay = new RaceReplay();
 const replayBtn = document.getElementById('replay-btn')!;
 const exitReplay = document.getElementById('exit-replay')!;
@@ -340,7 +358,8 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
     track.rxAt = now;
     track.agent.speed = speed;
     track.agent.braking = (flags & 1) === 1;
-    track.agent.blinker = ((flags >> 1) - 1) as -1 | 0 | 1;
+    track.agent.hornTime = flags & 8 ? .24 : 0;
+    track.agent.blinker = (((flags >> 1) & 3) - 1) as -1 | 0 | 1;
     if (!track.initialized) {
       track.initialized = true;
       track.agent.s = s;
@@ -426,8 +445,17 @@ let soloCar: string = selectedRide;
 let rivals: Rivals | undefined;
 let eventKey = '';
 let tour = false;
-for (const [id, route] of Object.entries(courses)) courseSelect.add(new Option(route.name, id));
-for (const [id, name] of Object.entries(skies)) skySelect.add(new Option(name, id));
+for (const [id, route] of Object.entries(courses)) {
+  const option = new Option(route.name, id);
+  option.dataset.note = (route.length / 1000).toFixed(1) + ' km · ' + route.detail;
+  courseSelect.add(option);
+}
+const weatherNotes = {clear:'Clear roads', rain:'Wet roads · Reduced grip', night:'Headlights on', storm:'Low visibility · Reduced grip'};
+for (const [id, name] of Object.entries(skies)) {
+  const option = new Option(name, id);
+  option.dataset.note = weatherNotes[id as Sky];
+  skySelect.add(option);
+}
 
 function boardKey() {
   return [sim.course, sim.sky, selectedDiff, eventSelect.value].join('/');
@@ -443,11 +471,14 @@ function refreshEvent() {
   document.querySelector('.navigation-strip')!.setAttribute('aria-label', 'Route to ' + route.name);
   document.querySelector('.nav-dest')!.textContent = route.name;
   markers.forEach((m,i) => {
+    if (i === 1) m.name = route.work;
+    if (i === 2) m.name = route.landmark;
     if (i === markers.length - 1) { m.s = route.length; m.name = route.name; }
     m.el.style.setProperty('--marker-position', (100 * m.s / route.length) + '%');
   });
   const best = career.data.boards[boardKey()]?.rows[0];
   ghostCheck.disabled = !best;
+  document.getElementById('ghost-hint')!.textContent = best ? 'Race your best time' : 'Finish to unlock';
   const bestLabel = document.getElementById('menu-best')!;
   bestLabel.classList.toggle('hidden', !best || activeTab === 'lan');
   bestLabel.textContent = best ? 'Best ' + formatTime(best.time) + ' · ' + best.car : '';
@@ -469,24 +500,53 @@ function detail(tag: string, text: string, parent = careerBody) {
   parent.append(el);
   return el;
 }
-function openPanel(title: string) {
+const panelActions = document.getElementById('panel-actions')!;
+function panelButton(label: string, click: () => void, primary = false) {
+  const button = detail('button', label, panelActions);
+  if (primary) button.className = 'panel-primary';
+  button.onclick = click;
+  return button;
+}
+function emptyPanel(title: string, message: string) {
+  const state = detail('div', '');
+  state.className = 'panel-empty';
+  state.setAttribute('role', 'status');
+  detail('h3', title, state);
+  detail('p', message, state);
+}
+function openPanel(title: string, online = false) {
   document.getElementById('career-title')!.textContent = title;
   careerBody.replaceChildren();
   if (!careerDialog.open) careerDialog.showModal();
-  if (!career.persistent) detail('p', 'Storage unavailable. This session’s progress may be lost on reload.');
+  panelActions.replaceChildren();
+  careerBody.scrollTop = 0;
+  if (online) careerDialog.querySelector('button')!.focus();
+  if (!online && !career.persistent) detail('p', 'Storage unavailable. This session’s progress may be lost on reload.');
 }
 function showGarage() {
   openPanel('Garage');
   detail('h3', career.data.credits + ' CR available');
-  detail('p', 'Earn 4 CR per 100 m, 180 for finishing and 100 for winning. Finish with at least 90% body for 60 more. Traffic and weather add up to 125 CR. Multiplayer uses stock cars.');
+  const earnings = detail('details', '');
+  detail('summary', 'How to earn credits', earnings);
+  detail('p', 'Earn 4 CR per 100 m, 180 for finishing and 100 for winning. Finish with at least 90% body for 60 more. Traffic and weather add up to 125 CR. Multiplayer uses stock cars.', earnings);
   function action(label: string, caption: string, enabled: boolean, click: () => void) {
     const row = detail('div', '', careerBody);
     row.className = 'career-row';
     detail('span', label, row);
     const button = detail('button', caption, row) as HTMLButtonElement;
-    button.className = 'dark-btn dark-btn-accent';
+    button.className = 'panel-primary';
     button.disabled = !enabled;
-    button.onclick = () => { click(); updateRideCard(selectedRide); refreshEvent(); showGarage(); };
+    button.onclick = () => {
+      const offset = careerBody.scrollTop;
+      const index = Array.from(careerBody.querySelectorAll('button')).indexOf(button);
+      click();
+      updateRideCard(selectedRide);
+      refreshEvent();
+      showGarage();
+      careerBody.scrollTop = offset;
+      const next = careerBody.querySelectorAll('button')[index];
+      (next.disabled ? careerDialog.querySelector('button')! : next).focus({ preventScroll: true });
+    };
   }
   detail('h3', career.build(soloCar).name + ' · Upgrades');
   for (const part of Object.keys(upgrades) as Upgrade[]) {
@@ -531,14 +591,12 @@ document.getElementById('tour')!.onclick = () => {
   cup.legs.forEach(([course,sky,diff],i)=>{
     const row = detail('div','');
     row.className = 'career-row';
+    if (progress.leg === i) row.setAttribute('aria-current', 'step');
     detail('span', (progress.leg > i ? '✓ ' : '') + courses[course].name, row);
     detail('strong', skies[sky] + ' · ' + diff, row);
   });
   detail('p','Earn 10, 7, 5 or 3 points by position. Finish each round to advance. Top the standings to win 400 CR and enter the next cup. Ties share the title.');
-  const race = detail('button','Race round ' + (progress.leg+1)) as HTMLButtonElement;
-  race.className = 'primary-btn';
-  race.id = 'start-leg';
-  race.onclick = startLeg;
+  panelButton('Race round ' + (progress.leg+1), startLeg, true).id = 'start-leg';
   detail('h3','Missions · 75 CR each');
   awards.forEach(([title,goal],i)=>{
     const done = progress.earned.includes(i);
@@ -553,7 +611,13 @@ document.getElementById('records')!.onclick = () => {
   detail('h3', courses[sim.course].name + ' · ' + skies[sim.sky]);
   detail('p', selectedDiff + ' traffic · ' + eventSelect.selectedOptions[0].text + ' · Fastest five on this device');
   const rows = career.data.boards[boardKey()]?.rows ?? [];
-  if (!rows.length) detail('p', 'Finish this event to set your best time and unlock a replay ghost.');
+  if (!rows.length) {
+    emptyPanel('No times yet', 'Finish this event to set your best time and unlock a replay ghost.');
+    panelButton(eventSelect.value === 'race' ? 'Race 3 rivals' : 'Start drive', () => {
+      careerDialog.close();
+      startBtn.click();
+    }, true);
+  }
   rows.forEach((entry,i) => {
     const row = detail('div','');
     row.className = 'career-row';
@@ -575,6 +639,15 @@ function setModeTab(tab: 'solo' | 'lan'): void {
   tabLan.setAttribute('aria-selected', String(isLan));
   lanPanel.classList.toggle('hidden', !isLan);
   soloActions.classList.toggle('hidden', isLan);
+}
+
+for (const tab of [tabSolo,tabLan]) {
+  tab.addEventListener('keydown', e => {
+    if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+    e.preventDefault();
+    const target = e.key === 'Home' ? tabSolo : e.key === 'End' ? tabLan : tab === tabLan ? tabSolo : tabLan;
+    if (!target.disabled) { target.click(); target.focus(); }
+  });
 }
 
 tabSolo.addEventListener('click', () => setModeTab('solo'));
@@ -977,16 +1050,19 @@ const quickMatch = document.querySelector<HTMLButtonElement>('#quick-match')!;
 quickMatch.onclick = () => void connectLan('match');
 async function browsePublic(times: boolean) {
   const event = { course: sim.course, sky: sim.sky, difficulty: selectedDiff };
-  openPanel(times ? 'Global times' : 'Open rooms');
-  const loading = detail('p','Loading…');
+  openPanel(times ? 'Global times' : 'Open rooms', true);
+  const loading = detail('p', 'Loading…');
+  loading.setAttribute('role', 'status');
+  const refresh = () => void browsePublic(times);
   try {
     if (times) {
       const result = await lanRequest<{ rows: RankedTime[]; persistent: boolean }>({action:'rankings', ...event});
-      if (!loading.isConnected) return;
-      loading.textContent = [courses[event.course].name, skies[event.sky], event.difficulty].join(' · ');
-      detail('p','Fastest 20 public finishes on this server. Change route, weather or traffic to see another event.');
+      if (!loading.isConnected || !careerDialog.open) return;
+      loading.remove();
+      detail('h3', [courses[event.course].name, skies[event.sky], event.difficulty].join(' · '));
+      if (!result.rows.length) emptyPanel('No qualifying finishes yet', 'Finish a public race on these settings to set the first time.');
+      else detail('p','Fastest 20 public finishes on this server.');
       if (!result.persistent) detail('p','Times are only available for this server session.');
-      if (!result.rows.length) detail('p','No qualifying finishes yet.');
       result.rows.forEach((entry,i)=>{
         const row = detail('div','');
         row.className = 'career-row';
@@ -995,18 +1071,31 @@ async function browsePublic(times: boolean) {
       });
     } else {
       const { rooms } = await lanRequest<{rooms: PublicRoom[]}>({action:'rooms'});
-      if (!loading.isConnected) return;
-      loading.textContent = rooms.length ? 'Public races publish driver names, vehicles and times.' : 'No open rooms. Use Quick match to host one.';
+      if (!loading.isConnected || !careerDialog.open) return;
+      loading.remove();
+      if (!rooms.length) emptyPanel('No open rooms', 'Quick match joins an available race or opens a room for you.');
       for (const room of rooms) {
         const row = detail('div','');
         row.className = 'career-row';
-        detail('span',[courses[room.course].name, skies[room.sky],room.difficulty,room.drivers + '/4'].join(' · '),row);
+        const info = detail('div', courses[room.course].name, row);
+        detail('small', [skies[room.sky], room.difficulty, room.drivers + '/4 drivers'].join(' · '), info);
         const join = detail('button','Join',row);
-        join.className = 'secondary-btn';
+        join.className = 'panel-primary';
         join.onclick = () => { careerDialog.close(); void connectLan('join',room.code); };
       }
+      detail('p','Public races share driver names, vehicles and times.').className = 'panel-note';
     }
-  } catch (e) { loading.textContent = e instanceof Error ? e.message : 'Race server unavailable.'; }
+    panelButton('Refresh', refresh);
+    if (!times) panelButton('Quick match', () => {
+      careerDialog.close();
+      quickMatch.click();
+    }, true);
+  } catch (e) {
+    if (!loading.isConnected || !careerDialog.open) return;
+    loading.remove();
+    emptyPanel(times ? 'Times unavailable' : 'Rooms unavailable', e instanceof Error ? e.message : 'Race server unavailable.');
+    panelButton('Try again', refresh, true);
+  }
 }
 document.getElementById('global-times')!.onclick = () => void browsePublic(true);
 document.getElementById('browse-rooms')!.onclick = () => void browsePublic(false);
@@ -1284,7 +1373,7 @@ function startRun(): void {
   summary.classList.add('hidden');
   if (session) {
     sim.agents = [];
-    sound.updateEngine(sim.player.rpmNorm, 0, false, false, 0);
+    sound.updateEngine(0, 0, 1, false, false, 0);
   }
   lanRaceHud.classList.toggle('hidden', !session);
   lanResults.classList.toggle('hidden', !session);
@@ -1349,7 +1438,7 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
     endBadge.textContent = 'Wrecked';
     endBadge.classList.add('crash');
     endTitle.textContent = 'Drive ended';
-    endSubtitle.textContent = 'Heavy impact — watch wrong-side scooters & Metro Line 3 cones.';
+    endSubtitle.textContent = 'Watch for wrong-way scooters and cones near ' + courses[sim.course].work + '.';
   } else if (outcome === 'timeout') {
     endBadge.textContent = 'Time up';
     endBadge.classList.add('crash');
@@ -1488,6 +1577,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (careerDialog.open || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (state === 'menu') return;
   if (pauseDialog.open) {
     if (e.code === 'KeyP' && !e.repeat) resumeSolo();
     return;
@@ -1507,7 +1597,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyS' || e.code === 'ArrowDown') input.brake = true;
   if (e.code === 'Space') input.handbrake = true;
   steerKey(e.code, true);
-  if (e.code === 'KeyH') input.horn = true;
+  if (e.code === 'KeyH') {
+    input.horn = true;
+    if (!e.repeat) hornUntil = performance.now() + 150;
+  }
   if (e.code === 'KeyF') input.dipper = true;
   if (!e.repeat && e.code === 'KeyC' && renderer.toggleCamera) {
     const mode = renderer.toggleCamera();
@@ -1525,7 +1618,10 @@ window.addEventListener('keyup', (e) => {
   if (e.code === 'KeyF') input.dipper = false;
 });
 
+// A quick tap may begin and end between physics frames or LAN poses.
+let hornUntil = 0;
 function clearControls(): void {
+  hornUntil = 0;
   steeringKeys.clear();
   input.throttle = false;
   input.brake = false;
@@ -1688,6 +1784,7 @@ touchControls.addEventListener('pointerdown', event => {
   if (!button || event.button !== 0 || state !== 'playing') return;
 
   event.preventDefault();
+  if (button.dataset.drive === 'horn') hornUntil = performance.now() + 150;
   touchControls.setPointerCapture(event.pointerId);
   touchPointers.set(event.pointerId, { group: button.closest('.touch-steer-fallback, .race-pedals'), button });
   showPressedControls();
@@ -1766,7 +1863,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function getActiveInput(): TDInput {
-  if (!touchUI) return input;
+  const horn = input.horn || performance.now() < hornUntil;
+  if (!touchUI) return horn === input.horn ? input : { ...input, horn };
 
   const brake = input.brake || pressedControls.has('brake');
   const handbrake = input.handbrake || pressedControls.has('handbrake');
@@ -1786,7 +1884,7 @@ function getActiveInput(): TDInput {
     left: input.left || direction === -1,
     right: input.right || direction === 1,
     steerAxis: useTilt ? tiltAxis : undefined,
-    horn: input.horn || pressedControls.has('horn'),
+    horn: horn || pressedControls.has('horn'),
     dipper: input.dipper || pressedControls.has('dipper'),
   };
 }
@@ -1808,6 +1906,12 @@ let lastTime = performance.now();
 function loop(now: number): void {
   requestAnimationFrame(loop);
   if (document.hidden || pauseDialog.open) return;
+  // The full-screen setup artwork covers the track. Avoid drawing behind it.
+  if (state === 'menu' && !finalPose) {
+    lastTime = fpsWindowStart = now;
+    fpsFrames = 0;
+    return;
+  }
   // Bound catch-up after a long stall. Never simulate time spent in the countdown.
   const from = session && state === 'playing' && now >= countdownAt ? Math.max(lastTime, countdownAt) : lastTime;
   const dt = Math.min(0.5, Math.max(0, (now - from) / 1000));
@@ -1923,20 +2027,31 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
   if (!session && !rivals) timeLeft = Math.max(0, timeLeft - dt);
   const kmh = sim.player.speed * 3.6;
 
-  const { rpmNorm, shiftTimer, braking } = sim.player;
+  const { gear, shiftTimer, braking, reverse, vLong } = sim.player;
   const engineLoaded = sim.player.reverse
     ? frameInput.brake && !frameInput.throttle
     : frameInput.throttle && !frameInput.brake && !(braking && sim.player.kind !== 'pulsar');
   if (now - lastTrafficSample > 160) {
     lastTrafficSample = now;
     nearbyTraffic = 0;
+    let honking: TDAgent | undefined;
+    let nearest = 35;
     for (const a of sim.agents) {
       const distance = Math.abs(a.s - sim.player.s) + Math.abs(a.lateral - sim.player.lateral);
+      if (a.hornTime && distance < nearest && !a.wreck) {
+        nearest = distance;
+        honking = a;
+      }
       if (distance < 36) nearbyTraffic += (1 - distance / 36) * (TD_VEHICLE_SPECS[a.kind].isHeavy ? 2 : 1);
     }
+    if (honking) sound.trafficHorn(honking.kind, honking.lateral - sim.player.lateral, nearest);
   }
   sound.updateRoad(wet(sim.sky), sim.sky === 'storm', sim.player.speed, res.tireScrub, nearbyTraffic);
-  sound.updateEngine(rpmNorm, kmh, engineLoaded, shiftTimer > 0, res.tireScrub);
+  // The HUD shows progress through each gear. For sound use wheel speed
+  // relative to the full gear ratio so an upshift retains the engine revs.
+  const gearLimit = reverse ? 24 : sim.spec.gearTopKmh[gear - 1];
+  const revs = Math.min(1, Math.abs(vLong) * 3.6 / gearLimit);
+  sound.updateEngine(revs, kmh, reverse ? 0 : gear, engineLoaded, shiftTimer > 0, res.tireScrub);
   sound.setHorn(frameInput.horn);
   if (res.passEvent) {
     sound.playPassWhoosh(res.passEvent.heavy, res.passEvent.pan, res.passEvent.relSpeed);

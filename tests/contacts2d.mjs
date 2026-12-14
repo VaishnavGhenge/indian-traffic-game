@@ -70,6 +70,43 @@ try {
   sim.externalObstacles.push({ ...driver, s: 130, speed: 34, lateral: lanes[0], horn: false });
   for (let i = 0; i < 12; i++) sim.step(.025, off, false);
   assert.equal(a.targetLane, 1, 'abort merge in front of fast overtaker');
+  // Even a low-yield personality should react to a direct honk. If the
+  // left lane is occupied, the right lane must still be checked.
+  a = setup();
+  a.id = 5;
+  a.cooldown = 3;
+  const alongside = { ...driver, s: 150, speed: 14, lateral: lanes[0], horn: false };
+  sim.externalObstacles = [alongside, {...alongside,lateral:lanes[2]}];
+  sim.step(1/60, {...off,horn:true}, true);
+  assert.equal(a.pendingLane,1,'boxed-in driver stays put');
+  sim.externalObstacles.pop();
+  sim.step(1/60, off, true);
+  assert.equal(a.pendingLane,2,'short horn remembered when right opens');
+  assert.equal(a.blinker,1);
+  for(let i=0;i<24;i++) sim.step(1/60,off,true);
+  assert.ok(a.lateral>lanes[1],'yield should move the car');
+
+  for (const target of ['player','remote','traffic','adjacent']) {
+    a = setup();
+    Object.assign(a,{speed:25,baseSpeed:27,cooldown:2});
+    const ahead = {...driver, horn:false, s:164, speed:12, lateral:lanes[1]};
+    if (target==='player') Object.assign(sim.player,ahead,{vLong:12});
+    if (target==='remote') sim.externalObstacles=[ahead];
+    const lead = {...a,...ahead,id:5,baseSpeed:12};
+    if (target==='traffic' || target==='adjacent') {
+      if (target==='adjacent') Object.assign(lead,{lane:2,pendingLane:2,targetLane:2,lateral:lanes[2]});
+      sim.agents.push(lead);
+    }
+    sim.step(.025,off,target==='player');
+    assert.equal(!!a.hornTime,target!=='adjacent',target+' honk targeting');
+    if(target==='traffic') {
+      sim.step(.025,off,false);
+      assert.equal(lead.pendingLane,0,'traffic yields to another driver');
+    }
+    for(let i=0;i<20;i++) sim.step(.025,off,target==='player');
+    assert.ok(!a.hornTime,'short burst with cooldown');
+  }
+  console.log('Blocked yield, alternate lane, player and traffic honks passed');
   a = setup();
   sim.player.s = 146.2;
   sim.player.speed = sim.player.vLong = 36;
