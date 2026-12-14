@@ -1,6 +1,8 @@
 import { awards, cups, standings } from './Championship';
 import { Career, specials, prices, upgrades, type Upgrade } from './Career';
 import { courses, skies, wet, type Course, type Sky } from './Courses';
+import { loadChoices, saveChoices } from './Preferences';
+import { RaceMinimap, type MinimapRacer } from './RaceMinimap';
 import { Rivals } from './Rivals';
 import '../style.css';
 import '../race2d.css';
@@ -75,6 +77,7 @@ const menuBtn = document.getElementById('menu-btn') as HTMLButtonElement;
 
 const hudDist = document.getElementById('hud-dist')!;
 const routeFill = document.getElementById('route-fill') as HTMLDivElement;
+const minimap = new RaceMinimap(document.getElementById('race-minimap')!);
 const landmarkNotice = document.getElementById('landmark-notice')!;
 const hudClock = document.getElementById('hud-clock')!;
 const clockChip = document.getElementById('clock-chip')!;
@@ -106,7 +109,10 @@ const markers: {s: number; name: string; el: HTMLElement}[] = TD_LANDMARKS.map((
   return { ...lm, el };
 });
 
-const sim = new Drive2DSim('swift');
+const savedChoices = loadChoices();
+let selectedRide: TDPlayerRideId = savedChoices.ride ?? 'swift';
+let selectedDiff: TDDifficulty = savedChoices.difficulty ?? 'moderate';
+const sim = new Drive2DSim(selectedRide);
 const overhead = new TopDownRenderer(canvas);
 const renderer: GameRenderer = overhead;
 const cameraSwitches = document.querySelectorAll<HTMLInputElement>('[data-steady-camera]');
@@ -157,8 +163,6 @@ if (viewSwitchLink && location.search) {
 }
 
 let state: TDGameState = 'menu';
-let selectedRide: TDPlayerRideId = 'swift';
-let selectedDiff: TDDifficulty = 'moderate';
 let elapsed = 0;
 let timeLeft = 98;
 let score = 0;
@@ -441,7 +445,11 @@ const ghostCheck = document.querySelector<HTMLInputElement>('#ghost')!;
 const careerDialog = document.querySelector<HTMLDialogElement>('#career-dialog')!;
 const careerBody = document.getElementById('career-body')!;
 const summary = document.getElementById('solo-summary')!;
-let soloCar: string = selectedRide;
+const savedSoloCar = savedChoices.soloCar;
+let soloCar: string = savedSoloCar && (
+  Object.prototype.hasOwnProperty.call(TD_PLAYER_SPECS, savedSoloCar) ||
+  (Object.prototype.hasOwnProperty.call(specials, savedSoloCar) && career.data.owned.includes(savedSoloCar))
+) ? savedSoloCar : selectedRide;
 let rivals: Rivals | undefined;
 let eventKey = '';
 let tour = false;
@@ -456,12 +464,17 @@ for (const [id, name] of Object.entries(skies)) {
   option.dataset.note = weatherNotes[id as Sky];
   skySelect.add(option);
 }
+if (savedChoices.course) sim.course = savedChoices.course;
+if (savedChoices.sky) sim.sky = savedChoices.sky;
+if (savedChoices.event) eventSelect.value = savedChoices.event;
+if (typeof savedChoices.ghost === 'boolean') ghostCheck.checked = savedChoices.ghost;
 
 function boardKey() {
   return [sim.course, sim.sky, selectedDiff, eventSelect.value].join('/');
 }
 function refreshEvent() {
   const route = courses[sim.course];
+  minimap.setRoute(route.length);
   courseSelect.value = sim.course;
   skySelect.value = sim.sky;
   document.querySelectorAll('.route-shield').forEach(el => el.textContent = route.code);
@@ -489,10 +502,16 @@ function refreshEvent() {
 function chooseEvent() {
   sim.course = courseSelect.value as Course;
   sim.sky = skySelect.value as Sky;
+  saveChoices({
+    course: sim.course,
+    sky: sim.sky,
+    event: eventSelect.value === 'race' ? 'race' : 'solo',
+  });
   if (session?.room.host) configureLan({ course: sim.course, sky: sim.sky });
   refreshEvent();
 }
 for (const el of [courseSelect, skySelect, eventSelect]) el.addEventListener('change', chooseEvent);
+ghostCheck.addEventListener('change', () => saveChoices({ ghost: ghostCheck.checked }));
 
 function detail(tag: string, text: string, parent = careerBody) {
   const el = document.createElement(tag);
@@ -559,7 +578,10 @@ function showGarage() {
     const owned = career.data.owned.includes(id), price = prices[id];
     action(car.name + ' · ' + car.maxSpeedKmh + ' km/h', soloCar === id ? 'Selected' : owned ? 'Drive' : price + ' CR',
       soloCar !== id && (owned || career.data.credits >= price), () => {
-        if (owned || career.buy(id)) soloCar = id;
+        if (owned || career.buy(id)) {
+          soloCar = id;
+          saveChoices({ soloCar });
+        }
       });
   }
   detail('p', 'Choose a standard vehicle on the route board to switch back. Upgrades apply to the selected car.');
@@ -1515,6 +1537,7 @@ vehicleBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
     selectedRide = (btn.dataset.car as TDPlayerRideId) || 'swift';
     if (activeTab === 'solo') soloCar = selectedRide;
+    saveChoices({ ride: selectedRide, ...(activeTab === 'solo' ? { soloCar } : {}) });
     sim.setPlayerRide(selectedRide);
     updateRideCard(selectedRide);
     if (session && state === 'menu') {
@@ -1523,10 +1546,12 @@ vehicleBtns.forEach((btn) => {
   });
 });
 updateRideCard(selectedRide);
+syncDiffUI(selectedDiff, false);
 
 diffBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
     selectedDiff = (btn.dataset.difficulty as TDDifficulty) || 'moderate';
+    saveChoices({ difficulty: selectedDiff });
     diffBtns.forEach((b) => {
       b.classList.toggle('active', b === btn);
       b.setAttribute('aria-pressed', String(b === btn));
@@ -1649,7 +1674,7 @@ const touchPointers = new Map<number, {
   button: HTMLButtonElement | null;
 }>();
 const pressedControls = new Set<string>();
-let autoGas = true;
+let autoGas = savedChoices.autoGas ?? true;
 let touchUI = false;
 
 // === Phone Gravity / Tilt Steering ===
@@ -1759,7 +1784,7 @@ function enableTouchUI(): void {
   if (touchUI) return;
   touchUI = true;
   document.body.classList.add('touch-active');
-  setAutoGas(true);
+  setAutoGas(autoGas);
   updateTiltUI();
 }
 
@@ -1827,7 +1852,10 @@ function setAutoGas(enabled: boolean): void {
   touchGasBtn.classList.toggle('hidden', enabled);
 }
 
-touchAuto.addEventListener('click', () => setAutoGas(!autoGas));
+touchAuto.addEventListener('click', () => {
+  setAutoGas(!autoGas);
+  saveChoices({ autoGas });
+});
 
 touchTiltBtn.addEventListener('click', () => {
   if (tiltEnabled) {
@@ -2001,11 +2029,54 @@ function loop(now: number): void {
   }
 
   let visible = peers;
+  let activeGhost: Racer | false | undefined = false;
   if (!session && state === 'playing') {
     visible = rivals?.cars.filter(c => c.racer.status === 'racing').map(c => c.racer) ?? [];
     if (rivals) document.querySelector('.nav-dest')!.textContent = ordinal(rivals.place(sim.player.s)) + ' / 4';
-    const ghost = ghostCheck.checked && career.ghost(eventKey, elapsed);
-    if (ghost) visible.push(ghost);
+    activeGhost = ghostCheck.checked && career.ghost(eventKey, elapsed);
+    if (activeGhost) visible.push(activeGhost);
+  }
+  if (state === 'playing' && !overhead.replaying) {
+    const mapColors = ['#38bdf8', '#fb7185', '#a78bfa', '#34d399'];
+    const code = (name: string, fallback: string) =>
+      name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || fallback;
+    const mapRacers: MinimapRacer[] = [
+      { id: 'self', label: 'YOU', s: sim.player.s, color: '#ffd144', isSelf: true, status: session ? raceStatus : 'racing' },
+    ];
+    if (session) {
+      for (const peer of peers) {
+        mapRacers.push({
+          id: `p${peer.number}`,
+          label: code(peer.name, `P${peer.number}`),
+          s: peer.pose?.s ?? 0,
+          color: mapColors[(peer.number - 1) % mapColors.length],
+          status: peer.status,
+        });
+      }
+    } else if (rivals) {
+      rivals.cars.forEach((c, idx) => {
+        mapRacers.push({
+          id: `r${idx}`,
+          label: code(c.driver.name, `R${idx + 1}`),
+          s: c.racer.pose?.s ?? 0,
+          color: mapColors[idx % mapColors.length],
+          status: c.racer.status,
+        });
+      });
+    }
+    if (activeGhost) {
+      mapRacers.push({
+        id: 'ghost',
+        label: 'GST',
+        s: activeGhost.pose?.s ?? 0,
+        color: '#67e8f9',
+        isGhost: true,
+        status: 'racing',
+      });
+    }
+    minimap.update(mapRacers);
+  } else {
+    minimap.update([]);
   }
   overhead.opening = state !== 'playing' ? 0 : session ? Math.min(1,countdown/3000) : Math.max(0,1-elapsed/1.5);
   if (overhead.replaying) {

@@ -256,6 +256,7 @@ export class TopDownSim {
   private trafficGap = 46;
   private recycleTimer = 0;
   private forwardDensity = 0;
+  private serviceDensity = 0;
 
   constructor(rideId: TDPlayerRideId = 'swift') {
     this.player = this.makePlayer(rideId);
@@ -339,8 +340,15 @@ export class TopDownSim {
     this.spawnTraffic(difficulty);
     if (!this.freeCollisions) this.spaceOncoming(0);
     let forward = 0;
-    for (const a of this.agents) if (a.direction === 1 && a.lane !== CH_SERVICE) forward++;
+    let serviceForward = 0;
+    for (const a of this.agents) {
+      if (a.direction !== 1) continue;
+      if (a.lane === CH_SERVICE) serviceForward++;
+      else forward++;
+    }
     this.forwardDensity = forward / this.roadLength;
+    const serviceLength = Math.max(1, this.roadLength - (TD_MULA_END - TD_MULA_START + 24));
+    this.serviceDensity = serviceForward / serviceLength;
   }
 
   /**
@@ -355,18 +363,37 @@ export class TopDownSim {
     // only pull cars in while the window holds fewer than it would on average.
     const isRecyclable = (a: TDAgent) =>
       a.direction === 1 && a.lane !== CH_SERVICE && a.targetLane !== CH_SERVICE;
+    const isServiceRecyclable = (a: TDAgent) =>
+      a.direction === 1 && a.lane === CH_SERVICE && a.targetLane === CH_SERVICE;
     let inWindow = 0;
+    let serviceInWindow = 0;
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
       const relS = a.s - p.s;
-      if (isRecyclable(a) && relS >= -RECYCLE_BEHIND && relS <= RECYCLE_AHEAD) inWindow++;
+      if (relS >= -RECYCLE_BEHIND && relS <= RECYCLE_AHEAD) {
+        if (isRecyclable(a)) inWindow++;
+        else if (isServiceRecyclable(a)) serviceInWindow++;
+      }
     }
     const target = this.forwardDensity * (RECYCLE_AHEAD + RECYCLE_BEHIND);
+    const serviceTarget = this.serviceDensity * (RECYCLE_AHEAD + RECYCLE_BEHIND);
 
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
       const relS = a.s - p.s;
       if (a.direction === 1) {
+        if (isServiceRecyclable(a)) {
+          if (relS > RECYCLE_AHEAD) {
+            if (serviceInWindow >= serviceTarget) continue;
+            const s = Math.max(p.s - (58 + Math.random() * 70), ROAD_MESH_START);
+            if (p.s - s > 56 && this.respawnService(a, s)) serviceInWindow++;
+          } else if (relS < -RECYCLE_BEHIND) {
+            if (serviceInWindow >= serviceTarget) continue;
+            const s = p.s + 285 + Math.random() * 55;
+            if (s < this.roadLength - 70 && this.respawnService(a, s)) serviceInWindow++;
+          }
+          continue;
+        }
         if (!isRecyclable(a)) continue;
         if (relS > RECYCLE_AHEAD) {
           if (inWindow >= target) continue;
@@ -463,6 +490,46 @@ export class TopDownSim {
     return false;
   }
 
+  private respawnService(a: TDAgent, s: number): boolean {
+    if (!tdHasServiceRoad(s) || (s > TD_MULA_START - 36 && s < TD_MULA_END + 24)) return false;
+    const minLat = TD_SERVICE_OUTER + a.halfW + 0.5;
+    const maxLat = TD_DIVIDER_X - 0.45 - a.halfW;
+    const tracks = Math.random() < 0.5 ? [-17.7, -20.6] : [-20.6, -17.7];
+    const minGap = TD_VEHICLE_SPECS[a.kind].isTwoWheeler ? 12 : 20;
+    for (const track of tracks) {
+      const lat = clamp(track + (Math.random() - 0.5) * 0.7, minLat, maxLat);
+      let clear = true;
+      for (let i = 0; i < this.agents.length && clear; i++) {
+        const o = this.agents[i];
+        if (o === a || o.lane !== CH_SERVICE) continue;
+        if (Math.abs(o.lateral - lat) < o.halfW + a.halfW + 0.45 && Math.abs(o.s - s) < minGap + o.halfL + a.halfL) {
+          clear = false;
+        }
+      }
+      if (!clear) continue;
+      a.s = s;
+      a.wreck = undefined;
+      a.lane = CH_SERVICE;
+      a.targetLane = CH_SERVICE;
+      a.pendingLane = CH_SERVICE;
+      a.lateral = lat;
+      a.heading = 0;
+      a.steeringAngle = 0;
+      a.signalTimer = 0;
+      a.blinker = 0;
+      a.braking = false;
+      a.hornTime = a.hornCooldown = a.blockedTime = a.yieldTime = 0;
+      a.cooldown = 0.8 + Math.random() * 1.5;
+      a.lean = 0;
+      a.headYaw = 0;
+      a.nearMissAwarded = false;
+      a.passWhooshed = false;
+      a.speed = Math.min(a.baseSpeed, this.congestionCapMs(s, CH_SERVICE, TD_VEHICLE_SPECS[a.kind].isTwoWheeler));
+      return true;
+    }
+    return false;
+  }
+
   protected emitSparks(s: number, lateral: number, side: number, count: number): void {
     this.sparkEventSeq++;
     this.lastSparkEvent = { s, lateral, side, count };
@@ -533,6 +600,7 @@ export class TopDownSim {
     const cfg = { ...TD_DIFFICULTIES[difficulty] };
     cfg.forwardCars = Math.round(cfg.forwardCars * scale);
     cfg.twoWheelers = Math.round(cfg.twoWheelers * scale);
+    cfg.serviceVehicles = Math.round(cfg.serviceVehicles * scale);
     cfg.oncomingVehicles = Math.round(cfg.oncomingVehicles * scale);
 
     // Authentic Indian NH-48 mix: slow trucks, buses & autos also occupy middle & fast lanes!
@@ -542,31 +610,19 @@ export class TopDownSim {
       2: ['fortuner', 'creta', 'swift', 'i20', 'tata_truck', 'auto', 'shivneri_bus', 'fortuner', 'creta', 'swift'],
     };
 
-    const jamScale = (s: number) => {
-      if (s > 360 && s < 650) return difficulty === 'heavy' ? 0.45 : difficulty === 'moderate' ? 0.65 : 0.9;
-      if (s > 1180 && s < 1490) return difficulty === 'heavy' ? 0.42 : difficulty === 'moderate' ? 0.62 : 0.88;
-      if (s > 2200 && s < 3120) return difficulty === 'heavy' ? 0.36 : difficulty === 'moderate' ? 0.56 : 0.85;
-      return 1.0;
-    };
-
-    // 1. Main highway 4-wheelers, PMPML buses, Shivneri coaches, trucks & autos (with organic lane-straddling!)
-    const laneLastS = [42, 62, 78];
-    const baseGap = difficulty === 'heavy' ? 30 : difficulty === 'moderate' ? 46 : 70;
-    this.trafficGap = baseGap;
+    // 1. Main highway 4-wheelers, buses, trucks & autos distributed evenly along the entire route.
+    const startS = 65;
+    const endS = this.roadLength - 70;
+    const usableLen = Math.max(200, endS - startS);
+    const carStep = usableLen / Math.max(1, cfg.forwardCars);
+    this.trafficGap = Math.max(18, carStep * 3 * 0.72);
     for (let i = 0; i < cfg.forwardCars; i++) {
-      const lane = laneLastS.indexOf(Math.min(...laneLastS));
+      const s = clamp(startS + (i + 0.5) * carStep + (Math.random() - 0.5) * carStep * 0.52, startS, endS);
+      const inWork = s >= TD_METRO_WORK_START - 60 && s <= TD_METRO_WORK_END + 14;
+      let lane = i % 3;
+      if (lane === CH_L2 && inWork) lane = i % 2 === 0 ? CH_L0 : CH_L1;
       const pool = lanePools[lane];
       const kind = pool[(i + Math.floor(Math.random() * pool.length)) % pool.length];
-      const gap = Math.max(15, baseGap * jamScale(laneLastS[lane]) * (0.68 + Math.random() * 0.65));
-      const s = laneLastS[lane] + gap;
-      const inWork = s >= TD_METRO_WORK_START - 60 && s <= TD_METRO_WORK_END + 14;
-      if (lane === CH_L2 && inWork) {
-        laneLastS[lane] = TD_METRO_WORK_END + 14;
-        continue;
-      }
-      if (s > this.roadLength - 70) continue;
-      laneLastS[lane] = s;
-      // Autos, Nanos & compact cars frequently spawn straddling white lane lines!
       const spec = TD_VEHICLE_SPECS[kind];
       const pers = TD_PERSONALITIES[kind];
       const onBridge = s > TD_MULA_START - 35 && s < TD_MULA_END + 25;
@@ -582,13 +638,12 @@ export class TopDownSim {
       this.agents.push(this.spawnAgent(kind, s, ch, spawnLat, 1));
     }
 
-    // 2. Pune Two-Wheeler Swarm (Pulsar, Splendor, Activa — mostly splitting white lines & riding shoulder)
+    // 2. Pune Two-Wheeler Swarm (Pulsar, Splendor, Activa — evenly spaced along the route)
     const bikeKinds: TDVehicleKind[] = ['pulsar', 'splendor', 'activa'];
     const bikeChannels = [CH_SPLIT_01, CH_SPLIT_12, CH_SHOULDER, CH_SPLIT_01, CH_SPLIT_12, CH_L0, CH_L1];
-    let bikeS = 48;
+    const bikeStep = Math.max(12, (this.roadLength - 130) / Math.max(1, cfg.twoWheelers));
     for (let i = 0; i < cfg.twoWheelers; i++) {
-      bikeS += ((this.roadLength - 150) / cfg.twoWheelers) * (0.65 + Math.random() * 0.7);
-      if (bikeS > this.roadLength - 60) break;
+      const bikeS = clamp(55 + (i + 0.5) * bikeStep + (Math.random() - 0.5) * bikeStep * 0.5, 52, this.roadLength - 65);
       const kind = bikeKinds[i % bikeKinds.length];
       let ch = bikeChannels[i % bikeChannels.length];
       if (ch === CH_SHOULDER && bikeS > TD_MULA_START - 40 && bikeS < TD_MULA_END + 30) ch = CH_SPLIT_01;
@@ -597,36 +652,67 @@ export class TopDownSim {
       this.agents.push(this.spawnAgent(kind, bikeS, ch, clamp(CHANNEL_X[ch] + jitter, TD_MAIN_LEFT_EDGE + 0.8, -TD_MEDIAN_HALF - 0.8), 1));
     }
 
-    // 3. Left Service-Road Traffic entering through slip-ramps + classic Pune wrong-side Activas!
-    const svcPool: TDVehicleKind[] = ['auto', 'activa', 'splendor', 'pulsar', 'swift', 'nano', 'cement_mixer', 'tata_truck'];
-    const perMerge = Math.max(2, Math.round(cfg.serviceVehicles / TD_SERVICE_MERGES.length));
-    for (const z of TD_SERVICE_MERGES) {
-      let s = z.start - 95;
-      for (let k = 0; k < perMerge; k++) {
-        s += 22 + Math.random() * 24;
-        if (s < 24 || s > this.roadLength || s > z.end - 18 || !tdHasServiceRoad(s)) continue;
-        const kind = svcPool[(k + Math.floor(Math.random() * svcPool.length)) % svcPool.length];
-        this.agents.push(this.spawnAgent(kind, s, CH_SERVICE, TD_SERVICE_CENTER, 1));
+    // 3. Left Service-Road Traffic distributed across the entire service road based on traffic density!
+    const svcPools: Record<TDDifficulty, TDVehicleKind[]> = {
+      light: ['auto', 'activa', 'splendor', 'nano', 'swift', 'pulsar', 'auto', 'tata_truck'],
+      moderate: ['auto', 'activa', 'splendor', 'pulsar', 'nano', 'swift', 'pmpml_bus', 'tata_truck', 'auto'],
+      heavy: ['auto', 'pmpml_bus', 'tata_truck', 'cement_mixer', 'activa', 'splendor', 'nano', 'swift', 'auto', 'pulsar'],
+    };
+    const svcPool = svcPools[difficulty];
+    // Collect valid service-road stretches (before and after River Bridge)
+    const svcRanges: Array<[number, number]> = [
+      [55, Math.min(this.roadLength - 70, TD_MULA_START - 34)],
+      [TD_MULA_END + 26, this.roadLength - 70],
+    ].filter(([a, b]) => b > a + 20) as Array<[number, number]>;
+    const totalSvcLen = svcRanges.reduce((sum, [a, b]) => sum + (b - a), 0);
+    const svcCount = Math.max(4, cfg.serviceVehicles);
+    let spawnedSvc = 0;
+    for (let r = 0; r < svcRanges.length; r++) {
+      const [rStart, rEnd] = svcRanges[r];
+      const rLen = rEnd - rStart;
+      const count = r === svcRanges.length - 1
+        ? Math.max(1, svcCount - spawnedSvc)
+        : Math.max(1, Math.round((svcCount * rLen) / Math.max(1, totalSvcLen)));
+      const step = rLen / count;
+      for (let k = 0; k < count; k++) {
+        const s = clamp(rStart + (k + 0.5) * step + (Math.random() - 0.5) * step * 0.48, rStart, rEnd);
+        if (!tdHasServiceRoad(s)) continue;
+        const kind = svcPool[(spawnedSvc + Math.floor(Math.random() * svcPool.length)) % svcPool.length];
+        const hw = TD_VEHICLE_SPECS[kind].width * 0.5;
+        const minLat = TD_SERVICE_OUTER + hw + 0.5;
+        const maxLat = TD_DIVIDER_X - 0.45 - hw;
+        const track = (spawnedSvc % 2 === 0 ? -17.7 : -20.6) + (Math.random() - 0.5) * 0.7;
+        const lat = clamp(track, minLat, maxLat);
+        this.agents.push(this.spawnAgent(kind, s, CH_SERVICE, lat, 1));
+        spawnedSvc++;
       }
     }
 
-    // Iconic Pune wrong-side Activa & Splendor riders hugging the outer edge of the Left Service Road!
-    const wrongSideSpots = [340, 1020, 1480, 1890, 2320, 2760];
-    const wsCount = difficulty === 'heavy' ? 6 : difficulty === 'moderate' ? 4 : 2;
-    for (let i = 0; i < wsCount; i++) {
-      const s = wrongSideSpots[i];
-      if (s > this.roadLength) continue;
-      this.agents.push(this.spawnAgent(i % 3 === 0 ? 'splendor' : 'activa', s, CH_SERVICE, TD_SERVICE_OUTER + 1.1, -1, true));
+    // Iconic Pune wrong-side Activa & Splendor riders distributed along the outer edge of the Left Service Road!
+    const wsBase = difficulty === 'heavy' ? 8 : difficulty === 'moderate' ? 5 : 3;
+    const wsCount = Math.max(2, Math.round(wsBase * (this.roadLength / TD_ROAD_LENGTH)));
+    let spawnedWs = 0;
+    for (let r = 0; r < svcRanges.length; r++) {
+      const [rStart, rEnd] = svcRanges[r];
+      const rLen = rEnd - rStart;
+      const count = r === svcRanges.length - 1
+        ? Math.max(1, wsCount - spawnedWs)
+        : Math.max(1, Math.round((wsCount * rLen) / Math.max(1, totalSvcLen)));
+      const step = rLen / count;
+      for (let k = 0; k < count; k++) {
+        const s = clamp(rStart + (k + 0.5) * step + (Math.random() - 0.5) * step * 0.35, rStart + 15, rEnd - 15);
+        if (!tdHasServiceRoad(s)) continue;
+        this.agents.push(this.spawnAgent(spawnedWs % 3 === 0 ? 'splendor' : 'activa', s, CH_SERVICE, TD_SERVICE_OUTER + 1.1, -1, true));
+        spawnedWs++;
+      }
     }
 
-    // 4. Oncoming carriageway traffic (Katraj -> Wakad/Mumbai side, with organic Indian lane straddling)
+    // 4. Oncoming carriageway traffic evenly distributed across the route
     const oppPool: TDVehicleKind[] = ['tata_truck', 'pmpml_bus', 'shivneri_bus', 'cement_mixer', 'swift', 'creta', 'fortuner', 'auto', 'pulsar', 'activa'];
-    const oppLast = [90, 150, 210];
+    const oppStep = Math.max(28, (this.roadLength - 130) / Math.max(1, cfg.oncomingVehicles));
     for (let i = 0; i < cfg.oncomingVehicles; i++) {
       const lane = i % 3;
-      const s = oppLast[lane] + 65 + Math.random() * 115;
-      if (s > this.roadLength - 50) continue;
-      oppLast[lane] = s;
+      const s = clamp(70 + (i + 0.5) * oppStep + (Math.random() - 0.5) * oppStep * 0.45, 70, this.roadLength - 55);
       const kind = oppPool[Math.floor(Math.random() * oppPool.length)];
       const hw = TD_VEHICLE_SPECS[kind].width * 0.5;
       const oppJitter = (Math.random() - 0.5) * 1.4;
@@ -1136,7 +1222,8 @@ export class TopDownSim {
           // Decision logic
           if (a.lane === CH_SERVICE) {
             const canMerge = TD_SERVICE_MERGES.some((z) => a.s >= z.start + 4 && a.s <= z.end - (needsBridgeSvcEscape ? 8 : 48));
-            if (canMerge && a.pendingLane === CH_SERVICE && a.targetLane === CH_SERVICE && (needsBridgeSvcEscape || a.cooldown <= 0)) {
+            const wantsHighway = needsBridgeSvcEscape || a.id % 3 === 0;
+            if (canMerge && wantsHighway && a.pendingLane === CH_SERVICE && a.targetLane === CH_SERVICE && (needsBridgeSvcEscape || a.cooldown <= 0)) {
               a.pendingLane = spec.isTwoWheeler && !needsBridgeSvcEscape && Math.random() < 0.4 ? CH_SPLIT_01 : CH_L0;
               a.signalTimer = needsBridgeSvcEscape ? 0.1 : Math.min(pers.signalSec, 0.45);
               a.cooldown = 1.2;

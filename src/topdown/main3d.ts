@@ -1,5 +1,7 @@
 import { TurnSignals } from './TurnSignals';
 import { setupGraphics } from './GraphicsQuality';
+import { loadChoices, saveChoices } from './Preferences';
+import { RaceMinimap, type MinimapRacer } from './RaceMinimap';
 import { RoadAudio } from '../audio/RoadAudio';
 import type { Weather } from '../world/WeatherRig';
 import '../style.css';
@@ -67,6 +69,8 @@ const menuBtn = document.getElementById('menu-btn') as HTMLButtonElement;
 
 const hudDist = document.getElementById('hud-dist')!;
 const routeFill = document.getElementById('route-fill') as HTMLDivElement;
+const minimap = new RaceMinimap(document.getElementById('race-minimap')!);
+minimap.setRoute(TD_ROAD_LENGTH);
 const landmarkNotice = document.getElementById('landmark-notice')!;
 const hudClock = document.getElementById('hud-clock')!;
 const clockChip = document.getElementById('clock-chip')!;
@@ -101,7 +105,10 @@ const markers = TD_LANDMARKS.map((lm, i) => {
 });
 
 
-const sim = new Drive3DSim('swift');
+const savedChoices = loadChoices();
+let selectedRide: TDPlayerRideId = savedChoices.ride ?? 'swift';
+let selectedDiff: TDDifficulty = savedChoices.difficulty ?? 'moderate';
+const sim = new Drive3DSim(selectedRide);
 const renderer = new TopDown3DRenderer(canvas);
 setupGraphics(level => renderer.setQuality(level));
 const signals = new TurnSignals(() => sim.player.lateral);
@@ -122,15 +129,22 @@ function initAudio(): void {
   sound.init(roadAudio.getContext(), true);
 }
 const tabTimed = document.querySelector<HTMLButtonElement>('#tab-timed')!;
-let weather: Weather = 'sunset';
+let weather: Weather = savedChoices.weather3d ?? 'sunset';
 let freeDrive = true;
 const conditions = document.querySelectorAll<HTMLButtonElement>('[data-weather]');
+function syncWeatherUI(): void {
+  for (const option of conditions) {
+    const active = option.dataset.weather === weather;
+    option.classList.toggle('active', active);
+    option.setAttribute('aria-pressed', String(active));
+  }
+}
+syncWeatherUI();
+renderer.setWeather(weather);
 conditions.forEach(button => button.addEventListener('click', () => {
   weather = button.dataset.weather as Weather;
-  for (const option of conditions) {
-    option.classList.toggle('active', option === button);
-    option.setAttribute('aria-pressed', String(option === button));
-  }
+  saveChoices({ weather3d: weather });
+  syncWeatherUI();
   renderer.setWeather(weather);
 }));
 
@@ -161,8 +175,6 @@ if (renderer.init) {
 }
 
 let state: TDGameState = 'menu';
-let selectedRide: TDPlayerRideId = 'swift';
-let selectedDiff: TDDifficulty = 'moderate';
 let elapsed = 0;
 let cleanPasses = 0;
 const passMeter = document.querySelector<HTMLElement>('#pass-meter')!;
@@ -1188,8 +1200,12 @@ function updateRideCard(ride: TDPlayerRideId): void {
 
 // Menu button wiring
 vehicleBtns.forEach((btn) => {
+  const active = btn.dataset.car === selectedRide;
+  btn.classList.toggle('active', active);
+  btn.setAttribute('aria-pressed', String(active));
   btn.addEventListener('click', () => {
     selectedRide = (btn.dataset.car as TDPlayerRideId) || 'swift';
+    saveChoices({ ride: selectedRide });
     vehicleBtns.forEach((b) => {
       b.classList.toggle('active', b === btn);
       b.setAttribute('aria-pressed', String(b === btn));
@@ -1204,8 +1220,12 @@ vehicleBtns.forEach((btn) => {
 updateRideCard(selectedRide);
 
 diffBtns.forEach((btn) => {
+  const active = btn.dataset.difficulty === selectedDiff;
+  btn.classList.toggle('active', active);
+  btn.setAttribute('aria-pressed', String(active));
   btn.addEventListener('click', () => {
     selectedDiff = (btn.dataset.difficulty as TDDifficulty) || 'moderate';
+    saveChoices({ difficulty: selectedDiff });
     diffBtns.forEach((b) => {
       b.classList.toggle('active', b === btn);
       b.setAttribute('aria-pressed', String(b === btn));
@@ -1347,7 +1367,7 @@ const touchPointers = new Map<number, {
   button: HTMLButtonElement | null;
 }>();
 const pressedControls = new Set<string>();
-let autoGas = true;
+let autoGas = savedChoices.autoGas ?? true;
 let touchUI = false;
 
 // === Phone Gravity / Tilt Steering ===
@@ -1454,7 +1474,7 @@ function enableTouchUI(): void {
   if (touchUI) return;
   touchUI = true;
   document.body.classList.add('touch-active');
-  setAutoGas(true);
+  setAutoGas(autoGas);
   startTiltListeners();
   updateTiltUI();
 }
@@ -1513,7 +1533,10 @@ function setAutoGas(enabled: boolean): void {
   touchGasBtn.classList.toggle('hidden', enabled);
 }
 
-touchAuto.addEventListener('click', () => setAutoGas(!autoGas));
+touchAuto.addEventListener('click', () => {
+  setAutoGas(!autoGas);
+  saveChoices({ autoGas });
+});
 
 touchTiltBtn.addEventListener('click', () => {
   if (tiltEnabled) {
@@ -1809,6 +1832,29 @@ function loop(now: number): void {
       toastTimer -= dt;
       if (toastTimer <= 0) toastBanner.classList.add('hidden');
     }
+  }
+
+  if (state === 'playing') {
+    const mapColors = ['#38bdf8', '#fb7185', '#a78bfa', '#34d399'];
+    const code = (name: string, fallback: string) =>
+      name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || fallback;
+    const mapRacers: MinimapRacer[] = [
+      { id: 'self', label: 'YOU', s: sim.player.s, color: '#ffd144', isSelf: true, status: session ? raceStatus : 'racing' },
+    ];
+    if (session) {
+      for (const peer of peers) {
+        mapRacers.push({
+          id: `p${peer.number}`,
+          label: code(peer.name, `P${peer.number}`),
+          s: peer.pose?.s ?? 0,
+          color: mapColors[(peer.number - 1) % mapColors.length],
+          status: peer.status,
+        });
+      }
+    }
+    minimap.update(mapRacers);
+  } else {
+    minimap.update([]);
   }
 
   renderer.signal = state === 'playing' ? signals.step(dt, sim.player.heading) : 0;

@@ -77,6 +77,21 @@ try {
     assert.ok(await p.evaluate(()=>document.getElementById('start-screen').scrollWidth<=innerWidth));
     console.log(width,height,'selectors, vehicle, density and launch passed');
   }
+  await p.reload({waitUntil:'domcontentloaded'});
+  assert.equal(await p.inputValue('#course'),'coast');
+  assert.equal(await p.inputValue('#sky'),'storm');
+  assert.equal(await p.inputValue('#event-mode'),'race');
+  assert.match(await p.innerText('#spec-name'),/Pulsar/i);
+  assert.equal(await p.getAttribute('[data-car=pulsar]','aria-pressed'),'true');
+  assert.equal(await p.getAttribute('[data-difficulty=heavy]','aria-pressed'),'true');
+  assert.equal(await p.innerText('.board-km strong'),'4.2');
+  assert.match(await p.innerText('#start-btn'),/Race 3 rivals/i);
+  await p.selectOption('#sky','night');
+  await p.reload({waitUntil:'domcontentloaded'});
+  assert.equal(await p.inputValue('#course'),'coast');
+  assert.equal(await p.inputValue('#sky'),'night');
+  assert.equal(await p.getAttribute('[data-car=pulsar]','aria-pressed'),'true');
+  console.log('Saved last choices across reload passed');
   await p.click('#start-btn');
   await p.waitForSelector('#hud');
   assert.deepEqual(errors,[]);

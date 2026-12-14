@@ -54,6 +54,16 @@
  .touch-active #hud .hud-top .metric-chip { padding-inline:6px; gap:4px }
  .touch-active #hud .hud-num { font-size:16px }
  .touch-active #hud .navigation-strip { padding-inline:6px }
+.touch-active #hud .race-minimap {
+  right: auto;
+  left: var(--touch-left-inset, 10px);
+  top: 76px;
+  width: 68px;
+  padding: 4px 5px;
+  background: rgba(9, 22, 33, 0.72);
+}
+.touch-active #hud .minimap-svg { height: 108px; }
+.touch-active #hud .minimap-gaps { display: none; }
 }
 @media (max-height:420px) {
  #race-pause { padding:12px; gap:7px }
