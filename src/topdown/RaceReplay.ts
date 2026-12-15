@@ -21,15 +21,31 @@ export class RaceReplay {
   private index = 0;
 
   capture(sim: TopDownSim, racers: Racer[], time: number, crash = false) {
-    if (!crash && sim.player.s < sim.roadLength && time - (this.frames.at(-1)?.time ?? -1) < .045) return;
+    if (!crash && sim.player.s < sim.roadLength && time - (this.frames.at(-1)?.time ?? -1) < .05) return;
+    const pS = sim.player.s;
+    const nearbyAgents: TopDownSim['agents'] = [];
+    for (let i = 0; i < sim.agents.length; i++) {
+      const a = sim.agents[i];
+      if (Math.abs(a.s - pS) < 90) nearbyAgents.push({ ...a });
+    }
+    const sparks: TopDownSim['sparks'] = [];
+    for (let i = 0; i < sim.sparks.length; i++) sparks.push({ ...sim.sparks[i] });
+    const skidsStart = Math.max(0, sim.skids.length - 60);
+    const skids: TopDownSim['skids'] = [];
+    for (let i = skidsStart; i < sim.skids.length; i++) skids.push({ ...sim.skids[i] });
+    const racing: Racer[] = [];
+    for (let i = 0; i < racers.length; i++) {
+      const r = racers[i];
+      if (r.status === 'racing') racing.push({ ...r, pose: r.pose && { ...r.pose } });
+    }
     const frame: Frame = {
-      time, player: {...sim.player}, damage: sim.damage,
-      agents: sim.agents.filter(a => Math.abs(a.s-sim.player.s)<90).map(a=>({...a})),
-      sparks: sim.sparks.map(s=>({...s})), skids: sim.skids.slice(-60).map(s=>({...s})),
-      racers: racers.filter(r=>r.status === 'racing').map(r=>({...r, pose:r.pose && {...r.pose}})),
+      time, player: { ...sim.player }, damage: sim.damage,
+      agents: nearbyAgents, sparks, skids, racers: racing,
     };
     this.frames.push(frame);
-    while (time-this.frames[0].time > 4 || this.frames.length > 96) this.frames.shift();
+    let drop = 0;
+    while (drop < this.frames.length && (time - this.frames[drop].time > 4 || this.frames.length - drop > 96)) drop++;
+    if (drop > 0) this.frames.splice(0, drop);
     if (crash) this.impact = this.frames.slice();
   }
 

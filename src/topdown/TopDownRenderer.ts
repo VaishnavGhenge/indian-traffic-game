@@ -57,6 +57,7 @@ export class TopDownRenderer {
   private slowFrames = 0;
   private fastFrames = 0;
   private lampGlow: HTMLCanvasElement;
+  private sunGrad: CanvasGradient | null = null;
 
 
   private adapt(dt: number) {
@@ -129,6 +130,11 @@ export class TopDownRenderer {
     const pixelHeight = Math.round(this.height * this.dpr);
     if (this.canvas.width !== pixelWidth) this.canvas.width = pixelWidth;
     if (this.canvas.height !== pixelHeight) this.canvas.height = pixelHeight;
+    const g = this.ctx.createLinearGradient(this.width, 0, 0, this.height);
+    g.addColorStop(0, 'rgba(255, 198, 122, 0.14)');
+    g.addColorStop(0.55, 'rgba(255, 210, 150, 0.03)');
+    g.addColorStop(1, 'rgba(20, 28, 38, 0.1)');
+    this.sunGrad = g;
   }
 
   private generateSkyline(): void {
@@ -499,10 +505,6 @@ export class TopDownRenderer {
     }
 
     // 10. Subtle 5:30 PM West Pune golden-hour sunlight wash
-    const sunGrad = ctx.createLinearGradient(this.width, 0, 0, this.height);
-    sunGrad.addColorStop(0, 'rgba(255, 198, 122, 0.14)');
-    sunGrad.addColorStop(0.55, 'rgba(255, 210, 150, 0.03)');
-    sunGrad.addColorStop(1, 'rgba(20, 28, 38, 0.1)');
     if (this.rainy) {
       const count = Math.min(this.budget < 1.1 ? 160 : 440, Math.round(this.width * this.height / 1900));
       const phase = nowMs * (this.reducedMotion.matches ? 0.55 : 1);
@@ -517,7 +519,7 @@ export class TopDownRenderer {
       }
       ctx.stroke();
     }
-    ctx.fillStyle = this.night ? '#05103842' : this.rainy ? '#99b7cf26' : sunGrad;
+    ctx.fillStyle = this.night ? '#05103842' : this.rainy ? '#99b7cf26' : this.sunGrad!;
     ctx.fillRect(-60, -60, this.width + 120, this.height + 120);
 
     this.rearView(ctx,sim,peers,focus);

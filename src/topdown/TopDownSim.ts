@@ -281,6 +281,7 @@ export class TopDownSim {
   private get specialRoad() { return this.overheadContacts || this.sharedHost; }
   private get serviceSpawn() { return this.freeCollisions ? 1 : this.sharedHost ? 4 : SVC_SPAWN; }
   private parkedAgents: TDAgent[] = [];
+  private oncomingScratch: TDAgent[] = [];
   /** Full-width service-road jams: [first blocked s, merge-zone start before it]. */
   deadlocks: Array<[number, number]> = [];
   /** How much the car follows the road by itself. Hard leaves every bend to the driver. */
@@ -1455,7 +1456,21 @@ export class TopDownSim {
           this.agents[this.pastNeighbor].s >= a.s - 115) this.pastNeighbor++;
       }
       if (!sharedTraffic) {
-        if (active && !this.sharedHost && this.externalObstacles.length === 0 && !a.wreck && !a.parked && Math.abs(a.s - p.s) > 340) {
+        let farFromPlayers = false;
+        if (!a.wreck && !a.parked) {
+          if (active && !this.sharedHost && this.externalObstacles.length === 0) {
+            farFromPlayers = Math.abs(a.s - p.s) > 340;
+          } else if (this.sharedHost && !active && this.externalObstacles.length > 0) {
+            farFromPlayers = true;
+            for (let k = 0; k < this.externalObstacles.length; k++) {
+              if (Math.abs(a.s - this.externalObstacles[k].s) <= 320) {
+                farFromPlayers = false;
+                break;
+              }
+            }
+          }
+        }
+        if (farFromPlayers) {
           a.s += a.direction * a.speed * dt;
           if (a.direction === 1) {
             if (a.s > this.roadLength + 50) a.s = -30;
@@ -1784,7 +1799,13 @@ export class TopDownSim {
   // Oncoming vehicles travel toward decreasing s. Sort again after wrapping
   // so a queue reappearing at Radha Chowk is resolved from the front.
   private spaceOncoming(dt: number): void {
-    const cars = this.agents.filter(a => a.direction === -1 && !a.wrongSide && !a.wreck);
+    const cars = this.oncomingScratch;
+    cars.length = 0;
+    for (let i = 0; i < this.agents.length; i++) {
+      const a = this.agents[i];
+      if (a.direction === -1 && !a.wrongSide && !a.wreck) cars.push(a);
+    }
+    if (cars.length < 2) return;
     cars.sort((a, b) => a.s - b.s);
     for (let i = 0; i < cars.length; i++) {
       const a = cars[i];
@@ -1792,9 +1813,10 @@ export class TopDownSim {
       let target = a.baseSpeed;
       let limit = Infinity;
       // An earlier correction may have moved a leader back in the queue.
-      // Check all leaders, including vehicles straddling adjacent lanes.
-      for (let j = 0; j < i; j++) {
+      // Check nearby leaders, including vehicles straddling adjacent lanes.
+      for (let j = i - 1; j >= 0; j--) {
         const lead = cars[j];
+        if (a.s - lead.s > 110) break;
         const other = TD_VEHICLE_SPECS[lead.kind];
         if (Math.abs(a.lateral - lead.lateral) >= (body.width + other.width) / 2 + 0.15) continue;
         const rear = lead.s + (body.length + other.length) / 2;

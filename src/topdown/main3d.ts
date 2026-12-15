@@ -282,14 +282,24 @@ interface LanAgentTrack {
   targetSteer: number;
   targetLean: number;
   targetHeadYaw: number;
+  targetVs: number;
+  targetVl: number;
+  hasVel: boolean;
   rxAt: number;
   initialized: boolean;
 }
 
 const lanAgents = new Map<number, LanAgentTrack>();
 /** A track with no tick for this long is hidden and excluded from collision, but kept for when it re-enters range. */
-const LAN_AGENT_STALE_MS = 550;
-const peerTargets = new Map<number, { pose: Pose; rxAt: number }>();
+const LAN_AGENT_STALE_MS = 1200;
+const peerTargets = new Map<number, { pose: Pose; vs: number; vl: number; rxAt: number }>();
+const activeLanAgents: TDAgent[] = [];
+
+function dampedAge(rawSec: number, fullSec = 0.18, decaySec = 0.35): number {
+  if (rawSec <= 0) return 0;
+  if (rawSec <= fullSec) return rawSec;
+  return fullSec + decaySec * (1 - Math.exp(-(rawSec - fullSec) / decaySec));
+}
 
 function makePoseTuple(): PoseTuple {
   const p = sim.player;
@@ -321,9 +331,11 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
 
   // 1. Update peer targets for 60fps dead-reckoning
   for (let i = 0; i < peerTicks.length; i++) {
-    const [num, s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean] = peerTicks[i];
+    const [num, s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean, vs, vl] = peerTicks[i];
     const pose: Pose = { s, lateral, speed, heading, steeringAngle, wheelPhase, braking: braking === 1, lean };
-    peerTargets.set(num, { pose, rxAt: now });
+    const pvs = vs ?? speed * Math.cos(heading);
+    const pvl = vl ?? speed * Math.sin(heading);
+    peerTargets.set(num, { pose, vs: pvs, vl: pvl, rxAt: now });
     const r = session.room.racers.find(x => x.number === num);
     if (r) r.pose = pose;
   }
@@ -373,6 +385,9 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
         targetSteer: 0,
         targetLean: 0,
         targetHeadYaw: 0,
+        targetVs: 0,
+        targetVl: 0,
+        hasVel: false,
         rxAt: now,
         initialized: false,
       });
@@ -381,7 +396,7 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
 
   // 3. Apply compact dynamic traffic targets
   for (let i = 0; i < dyn.length; i++) {
-    const [id, s, lat, speed, heading, steer, flags, lean, headYaw] = dyn[i];
+    const [id, s, lat, speed, heading, steer, flags, lean = 0, headYaw = 0, vs, vl] = dyn[i];
     const track = lanAgents.get(id);
     if (!track) continue;
     // Resuming after a gap (left the server's send window): snap instead of blending from an old pose
@@ -393,10 +408,13 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
     track.targetSteer = steer;
     track.targetLean = lean;
     track.targetHeadYaw = headYaw;
+    track.hasVel = vs !== undefined && vl !== undefined;
+    track.targetVs = vs ?? track.agent.direction * speed * Math.cos(heading);
+    track.targetVl = vl ?? track.agent.direction * speed * Math.sin(heading);
     track.rxAt = now;
     track.agent.speed = speed;
     track.agent.braking = (flags & 1) === 1;
-    track.agent.blinker = ((flags >> 1) - 1) as -1 | 0 | 1;
+    track.agent.blinker = (((flags >> 1) & 3) - 1) as -1 | 0 | 1;
     if (!track.initialized) {
       track.initialized = true;
       track.agent.s = s;
@@ -410,31 +428,36 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
 }
 
 function stepLanInterpolation(dt: number, now: number): void {
-  const pullS = 1 - Math.exp(-16 * dt);
-  const pullAttr = 1 - Math.exp(-18 * dt);
+  const pullS = 1 - Math.exp(-18 * dt);
+  const pullAttr = 1 - Math.exp(-22 * dt);
 
   // Smoothly extrapolate & blend persistent traffic agents at 60fps
-  const activeAgents: TDAgent[] = [];
+  activeLanAgents.length = 0;
   for (const track of lanAgents.values()) {
     if (now - track.rxAt > LAN_AGENT_STALE_MS || !track.initialized) continue;
     const a = track.agent;
-    const age = Math.min(0.14, Math.max(0, (now - track.rxAt) / 1000));
-    const predS = track.targetS + a.direction * track.targetSpeed * age;
+    const rawAge = Math.max(0, (now - track.rxAt) / 1000);
+    const age = dampedAge(rawAge, 0.22, 0.45);
+    const vs = track.hasVel ? track.targetVs : a.direction * track.targetSpeed;
+    const predS = track.targetS + vs * age;
     if (Math.abs(predS - a.s) > 18) {
       a.s = predS;
     } else {
-      a.s += a.direction * track.targetSpeed * dt;
+      a.s += vs * dt;
       a.s += (predS - a.s) * pullS;
     }
-    a.lateral += (track.targetLat - a.lateral) * pullAttr;
-    a.heading += (track.targetHeading - a.heading) * pullAttr;
+    const latAge = track.hasVel ? Math.min(0.16, rawAge) : 0;
+    const predLat = Math.max(-24, Math.min(14, track.targetLat + track.targetVl * latAge));
+    a.lateral += (predLat - a.lateral) * pullAttr;
+    const yawDelta = track.targetHeading - a.heading;
+    a.heading += Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) * pullAttr;
     a.steeringAngle += (track.targetSteer - a.steeringAngle) * pullAttr;
     a.lean += (track.targetLean - a.lean) * pullAttr;
     a.headYaw += (track.targetHeadYaw - a.headYaw) * pullAttr;
     a.wheelPhase += (track.targetSpeed * dt) / 0.34;
-    activeAgents.push(a);
+    activeLanAgents.push(a);
   }
-  sim.agents = activeAgents;
+  sim.agents = activeLanAgents;
 
   // Smoothly dead-reckon & blend opponent cars at 60fps
   for (const peer of peers) {
@@ -444,17 +467,21 @@ function stepLanInterpolation(dt: number, now: number): void {
       peer.pose = { ...t.pose };
       continue;
     }
-    const age = Math.min(0.16, Math.max(0, (now - t.rxAt) / 1000));
-    const predS = t.pose.s + t.pose.speed * age;
+    const rawAge = Math.max(0, (now - t.rxAt) / 1000);
+    const age = dampedAge(rawAge, 0.18, 0.38);
+    const predS = t.pose.s + t.vs * age;
     if (Math.abs(predS - peer.pose.s) > 25) {
       peer.pose.s = predS;
     } else {
-      peer.pose.s += t.pose.speed * dt;
+      peer.pose.s += t.vs * dt;
       peer.pose.s += (predS - peer.pose.s) * pullS;
     }
+    const latAge = Math.min(0.12, rawAge);
+    const predLat = Math.max(-24, Math.min(14, t.pose.lateral + t.vl * latAge * 0.75));
     peer.pose.speed = t.pose.speed;
-    peer.pose.lateral += (t.pose.lateral - peer.pose.lateral) * pullAttr;
-    peer.pose.heading += (t.pose.heading - peer.pose.heading) * pullAttr;
+    peer.pose.lateral += (predLat - peer.pose.lateral) * pullAttr;
+    const yawDelta = t.pose.heading - peer.pose.heading;
+    peer.pose.heading += Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) * pullAttr;
     peer.pose.steeringAngle += (t.pose.steeringAngle - peer.pose.steeringAngle) * pullAttr;
     peer.pose.lean = (peer.pose.lean ?? 0) + ((t.pose.lean ?? 0) - (peer.pose.lean ?? 0)) * pullAttr;
     peer.pose.wheelPhase += (t.pose.speed * dt) / 0.34;
@@ -1647,7 +1674,7 @@ function loop(now: number): void {
     stepLanInterpolation(dt, now);
   }
   if (session && state === 'playing') {
-    if (isPlaying && lanSocket && raceRound > 0 && now - lastPoseSent >= 33) {
+    if (isPlaying && lanSocket && raceRound > 0 && now - lastPoseSent >= 28) {
       lastPoseSent = now;
       lanSocket.send({ t: 'pose', r: raceRound, p: makePoseTuple(), st: raceStatus });
     }

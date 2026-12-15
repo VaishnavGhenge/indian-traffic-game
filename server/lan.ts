@@ -72,7 +72,7 @@ function sanitizeName(raw: unknown, fallbackNum: number): string {
 
 function sendJson(ws: WebSocket | undefined, msg: LanServerMsg): void {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  if (msg.t === 'tick' && ws.bufferedAmount > 32_768) return; // drop stale tick on congested Wi-Fi
+  if (msg.t === 'tick' && ws.bufferedAmount > 49_152) return; // drop stale tick on severely congested Wi-Fi
   ws.send(JSON.stringify(msg));
 }
 
@@ -95,6 +95,15 @@ function parsePoseTuple(raw: unknown, length: number): Pose | undefined {
 }
 
 export function raceServer(gameOrigin?: string) {
+  type SentAgent = {
+    at: number;
+    lat: number;
+    speed: number;
+    heading: number;
+    steer: number;
+    flags: number;
+    wreck: boolean;
+  };
   type Member = Omit<Racer, 'host'> & {
     token: string;
     seen: number;
@@ -106,12 +115,14 @@ export function raceServer(gameOrigin?: string) {
     watch?: number;
     ws?: WebSocket;
     knownAgents: Set<number>;
+    sentAgents: Map<number, SentAgent>;
     overhead: boolean;
     motion?: [number, number];
     signals: number;
     contactId: number;
     checkpoint: number;
     awaitingSince?: number;
+    hitCooldown: Map<string, number>;
   };
   type Room = {
     code: string;
@@ -121,7 +132,7 @@ export function raceServer(gameOrigin?: string) {
     round: number;
     startsAt: number | null;
     updated: number;
-    lastBroadcast: number;
+    nextBroadcast: number;
     playerContact: boolean;
     solidRound: boolean;
     publicRace: boolean;
@@ -197,45 +208,78 @@ export function raceServer(gameOrigin?: string) {
   }
 
   // Resolve each pair once, with both poses predicted to the same instant.
-  // Wait for a pose incorporating the kick before solving another contact.
-  function resolveContacts(room: Room, now: number): void {
+  // Immediately update the server's tracked pose/motion so rivals see the crash
+  // without waiting for an extra round trip, and use per-target cooldowns instead
+  // of locking a driver out of all collisions for 500ms.
+  function resolveContacts(room: Room, now: number): boolean {
     const drivers: { member: Member; body: Body }[] = [];
     for (const member of room.members) {
-      const { pose, motion, poseAt, awaitingSince } = member;
+      const { pose, motion, poseAt } = member;
       if (!member.overhead || member.status !== 'racing' || !pose || !motion || !poseAt ||
-          member.ws?.readyState !== WebSocket.OPEN || now - poseAt > 250 ||
-          (awaitingSince !== undefined && now - awaitingSince < 500)) continue;
-      const age = Math.min(0.12, Math.max(0, now - poseAt) / 1000);
+          member.ws?.readyState !== WebSocket.OPEN || now - poseAt > 450) continue;
+      if (member.awaitingSince !== undefined && now - member.awaitingSince >= 220) {
+        member.awaitingSince = undefined;
+      }
+      const age = Math.min(0.14, Math.max(0, now - poseAt) / 1000);
       const [vs, vl] = motion;
       drivers.push({ member, body: { ...rideHalfExtents(member.ride), mass: TD_PLAYER_SPECS[member.ride].massKg,
         s: pose.s + age * vs, lateral: pose.lateral + age * vl, heading: pose.heading, vs, vl } });
-      member.awaitingSince = undefined;
     }
-    function deliver(m: Member, kick: Kick, rival?: number) {
+    let contacted = false;
+    function cooling(m: Member, key: string): boolean {
+      const until = m.hitCooldown.get(key);
+      if (until === undefined) return false;
+      if (now >= until) {
+        m.hitCooldown.delete(key);
+        return false;
+      }
+      return true;
+    }
+    function deliver(m: Member, body: Body, kick: Kick, targetKey: string, rival?: number) {
+      contacted = true;
       m.awaitingSince = now;
+      m.hitCooldown.set(targetKey, now + (rival !== undefined ? 180 : 150));
+      // Immediately reflect the impulse in server state so ticks broadcast the
+      // post-collision trajectory right away without an extra client round-trip.
+      if (m.pose) {
+        const nvs = Math.max(-12, Math.min(72, body.vs + kick.dvs));
+        const nvl = Math.max(-15, Math.min(15, body.vl + kick.dvl));
+        const c = Math.cos(m.pose.heading), s = Math.sin(m.pose.heading);
+        m.pose.s = Math.max(2, Math.min(room.sim.roadLength + 5, body.s + kick.ds));
+        m.pose.lateral = Math.max(-25, Math.min(15, body.lateral + kick.dl));
+        m.pose.speed = Math.max(0, Math.min(72, nvs * c + nvl * s));
+        m.motion = [nvs, nvl];
+        m.poseAt = now;
+        body.s = m.pose.s;
+        body.lateral = m.pose.lateral;
+        body.vs = nvs;
+        body.vl = nvl;
+      }
       sendJson(m.ws, { t: 'contact', r: room.round, id: ++m.contactId, kick, rival });
     }
     const solid = room.solidRound;
     for (let i = 0; i < drivers.length; i++) {
       const a = drivers[i];
-      if (a.member.awaitingSince !== undefined) continue;
       for (let j = i + 1; solid && j < drivers.length; j++) {
         const b = drivers[j];
-        if (b.member.awaitingSince !== undefined) continue;
+        const keyA = `r${b.member.number}`;
+        const keyB = `r${a.member.number}`;
+        if (cooling(a.member, keyA) || cooling(b.member, keyB)) continue;
         const hit = contact(a.body, b.body);
         if (!hit) continue;
-        deliver(a.member, hit[0], b.member.number);
-        deliver(b.member, hit[1], a.member.number);
-        break;
+        deliver(a.member, a.body, hit[0], keyA, b.member.number);
+        deliver(b.member, b.body, hit[1], keyB, a.member.number);
       }
-      if (a.member.awaitingSince !== undefined) continue;
       for (const vehicle of room.sim.agents) {
+        const key = `a${vehicle.id}`;
+        if (cooling(a.member, key)) continue;
         const hit = room.sim.trafficContact(a.body, vehicle);
         if (!hit) continue;
-        deliver(a.member, hit);
+        deliver(a.member, a.body, hit, key);
         break;
       }
     }
+    return contacted;
   }
 
   function view(room: Room, member: Member, now: number): RoomView {
@@ -305,24 +349,40 @@ export function raceServer(gameOrigin?: string) {
 
   function broadcastTicks(room: Room, now: number): void {
     const allPeers: PeerTick[] = [];
+    const roadLen = room.sim.roadLength;
     for (const m of room.members) {
       if (!m.pose) continue;
+      const age = m.poseAt !== undefined ? Math.min(0.14, Math.max(0, (now - m.poseAt) / 1000)) : 0;
+      const vs = m.motion ? m.motion[0] : m.pose.speed * Math.cos(m.pose.heading);
+      const vl = m.motion ? m.motion[1] : m.pose.speed * Math.sin(m.pose.heading);
+      const predS = Math.max(0, Math.min(roadLen + 5, m.pose.s + vs * age));
+      const predLat = Math.max(-25, Math.min(15, m.pose.lateral + vl * age * 0.7));
       allPeers.push([
         m.number,
-        r2(m.pose.s),
-        r2(m.pose.lateral),
+        r2(predS),
+        r2(predLat),
         r2(m.pose.speed),
         r3(m.pose.heading),
         r3(m.pose.steeringAngle),
         r2(m.pose.wheelPhase),
         m.pose.braking ? 1 : 0,
         r3(m.pose.lean ?? 0),
+        r2(vs),
+        r2(vl),
       ]);
     }
 
     const agents = room.sim.agents;
     for (const member of room.members) {
-      if (!member.ws || member.ws.readyState !== WebSocket.OPEN || member.ws.bufferedAmount > 32_768) {
+      if (!member.ws || member.ws.readyState !== WebSocket.OPEN || member.ws.bufferedAmount > 49_152) {
+        continue;
+      }
+      const peersForMember = allPeers.filter(p => p[0] !== member.number);
+      // On temporary socket backpressure, keep peer positions flowing instead of starving rivals.
+      if (member.ws.bufferedAmount > 16_384) {
+        if (peersForMember.length) {
+          member.ws.send(JSON.stringify({ t: 'tick', r: room.round, p: peersForMember, a: [] } satisfies LanServerMsg));
+        }
         continue;
       }
       const watched = member.watch !== undefined && member.status !== 'racing'
@@ -335,7 +395,8 @@ export function raceServer(gameOrigin?: string) {
         const a = agents[i];
         const ds = a.s - ms;
         if (ds < -140 || ds > 210) continue;
-        if (!member.knownAgents.has(a.id)) {
+        const isNew = !member.knownAgents.has(a.id);
+        if (isNew) {
           member.knownAgents.add(a.id);
           meta.push([
             a.id,
@@ -350,52 +411,115 @@ export function raceServer(gameOrigin?: string) {
           ]);
         }
         const flags = (a.braking ? 1 : 0) | ((a.blinker + 1) << 1) | (member.overhead && a.hornTime ? 8 : 0) | ((a.incident ?? 0) << 4);
-        dyn.push([
-          a.id,
-          r2(a.s),
-          r2(a.lateral),
-          r2(a.speed),
-          r3(a.heading),
-          r3(a.steeringAngle),
+        const prev = member.sentAgents.get(a.id);
+        const wrecked = !!a.wreck;
+        let shouldSend = isNew || !prev || wrecked;
+        if (!shouldSend && prev) {
+          const elapsed = now - prev.at;
+          if (a.parked || a.speed === 0) {
+            shouldSend = elapsed >= 450 || flags !== prev.flags || prev.wreck ||
+              Math.abs(a.lateral - prev.lat) > 0.05 || Math.abs(a.heading - prev.heading) > 0.02;
+          } else {
+            const near = ds >= -55 && ds <= 135;
+            const changed = flags !== prev.flags || prev.wreck ||
+              Math.abs(a.speed - prev.speed) > 0.25 ||
+              Math.abs(a.lateral - prev.lat) > 0.05 ||
+              Math.abs(a.heading - prev.heading) > 0.02 ||
+              Math.abs(a.steeringAngle - prev.steer) > 0.04;
+            const interval = near ? (changed ? 0 : 115) : (changed ? 65 : 160);
+            shouldSend = elapsed >= interval;
+          }
+        }
+        if (!shouldSend) continue;
+        member.sentAgents.set(a.id, {
+          at: now,
+          lat: a.lateral,
+          speed: a.speed,
+          heading: a.heading,
+          steer: a.steeringAngle,
           flags,
-          r3(a.lean),
-          r3(a.headYaw),
-        ]);
+          wreck: wrecked,
+        });
+        if (a.wreck) {
+          dyn.push([
+            a.id,
+            r2(a.s),
+            r2(a.lateral),
+            r2(a.speed),
+            r3(a.heading),
+            r3(a.steeringAngle),
+            flags,
+            r3(a.lean),
+            r3(a.headYaw),
+            r2(a.wreck.vs),
+            r2(a.wreck.vlat),
+          ]);
+        } else if (a.lean !== 0 || a.headYaw !== 0) {
+          dyn.push([
+            a.id,
+            r2(a.s),
+            r2(a.lateral),
+            r2(a.speed),
+            r3(a.heading),
+            r3(a.steeringAngle),
+            flags,
+            r3(a.lean),
+            r3(a.headYaw),
+          ]);
+        } else {
+          dyn.push([
+            a.id,
+            r2(a.s),
+            r2(a.lateral),
+            r2(a.speed),
+            r3(a.heading),
+            r3(a.steeringAngle),
+            flags,
+          ]);
+        }
+      }
+      // Prune entries that left the send window so re-entry snaps/sends immediately
+      if (member.sentAgents.size > 90) {
+        for (const [id, entry] of member.sentAgents) {
+          if (now - entry.at > 1500) member.sentAgents.delete(id);
+        }
       }
 
-      const peersForMember = allPeers.filter(p => p[0] !== member.number);
       const msg: LanServerMsg = meta.length
         ? { t: 'tick', r: room.round, p: peersForMember, m: meta, a: dyn }
         : { t: 'tick', r: room.round, p: peersForMember, a: dyn };
       member.ws.send(JSON.stringify(msg));
     }
-    room.lastBroadcast = now;
   }
 
   function install(server: {
     httpServer: ViteDevServer['httpServer'];
     middlewares: { use: (path: string, handler: (req: IncomingMessage, res: ServerResponse) => void) => void };
   }) {
-    const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
+    const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024, perMessageDeflate: false });
 
-    // Authoritative 40Hz simulation step + 25Hz WebSocket broadcast
+    // Authoritative 50Hz simulation step + drift-corrected 30Hz WebSocket broadcast (immediate flush on contact)
     const simLoop = setInterval(() => {
       const now = Date.now();
       for (const room of rooms.values()) {
         superviseRace(room, now);
         if (!isRacing(room)) continue;
-        room.updated = Math.max(room.updated, now - 200);
-        if (room.updated + 25 <= now) updateObstacles(room, now);
-        while (room.updated + 25 <= now) {
-          room.sim.step(0.025, INPUT_OFF, false);
-          room.updated += 25;
-          resolveContacts(room, room.updated);
+        room.updated = Math.max(room.updated, now - 160);
+        let contacted = false;
+        if (room.updated + 20 <= now) updateObstacles(room, now);
+        while (room.updated + 20 <= now) {
+          room.sim.step(0.02, INPUT_OFF, false);
+          room.updated += 20;
+          if (resolveContacts(room, room.updated)) contacted = true;
         }
-        if (now - room.lastBroadcast >= 40) {
+        if (contacted || now >= room.nextBroadcast) {
           broadcastTicks(room, now);
+          room.nextBroadcast = contacted
+            ? now + 33
+            : Math.max(now + 16, (room.nextBroadcast || now) + 33);
         }
       }
-    }, 20);
+    }, 16);
     simLoop.unref();
 
     // Idle session reaper
@@ -452,7 +576,7 @@ export function raceServer(gameOrigin?: string) {
           windowStart = Date.now();
           messages = 0;
         }
-        if (++messages > 120) return ws.terminate();
+        if (++messages > 180) return ws.terminate();
         let msg: LanClientMsg;
         try {
           msg = JSON.parse(String(raw)) as LanClientMsg;
@@ -478,6 +602,7 @@ export function raceServer(gameOrigin?: string) {
           entry.member.ws = ws;
           entry.member.seen = now;
           entry.member.knownAgents.clear();
+          entry.member.sentAgents.clear();
           sendJson(ws, { t: 'room', room: view(entry.room, entry.member, now) });
           return;
         }
@@ -500,13 +625,20 @@ export function raceServer(gameOrigin?: string) {
               const prevAt = member.poseAt ?? room.startsAt;
               const maxS = prevS + (MAX_PLAUSIBLE_SPEED * Math.max(0, now - prevAt)) / 1000 + 20;
               if (pose.s > maxS) pose.s = maxS;
+              let stalePreAck = false;
               if (member.overhead) {
-                const motion = msg.motion;
-                if (Array.isArray(motion) && motion.length === 2 && motion.every(Number.isFinite)) {
-                  member.motion = [Math.max(-12, Math.min(72, motion[0])), Math.max(-15, Math.min(15, motion[1]))];
+                if (msg.ack === member.contactId && member.awaitingSince !== undefined) {
+                  member.awaitingSince = undefined;
+                } else if (member.awaitingSince !== undefined && now - member.awaitingSince < 220 && (msg.ack ?? 0) < member.contactId) {
+                  stalePreAck = true;
                 }
                 member.signals = (msg.signals ?? 0) & 3;
-                if (msg.ack === member.contactId) member.awaitingSince = undefined;
+                if (!stalePreAck) {
+                  const motion = msg.motion;
+                  if (Array.isArray(motion) && motion.length === 2 && motion.every(Number.isFinite)) {
+                    member.motion = [Math.max(-12, Math.min(72, motion[0])), Math.max(-15, Math.min(15, motion[1]))];
+                  }
+                }
               }
               // Only public rounds with continuous progress qualify for the board.
               if (room.publicRace && member.checkpoint >= 0) {
@@ -523,8 +655,10 @@ export function raceServer(gameOrigin?: string) {
                 sectorChanged = true;
               }
               finishAt = crossingTime(prevS,pose.s,room.sim.roadLength,prevAt,now);
-              member.pose = pose;
-              member.poseAt = now;
+              if (!stalePreAck) {
+                member.pose = pose;
+                member.poseAt = now;
+              }
             }
             const minRaceMs = ((room.sim.roadLength - START_S) / MAX_PLAUSIBLE_SPEED) * 1000;
             let statusChanged = sectorChanged;
@@ -601,7 +735,7 @@ export function raceServer(gameOrigin?: string) {
             room.solidRound = room.playerContact && room.members.every(m => m.overhead);
             room.round++;
             room.updated = room.startsAt = now + 3200;
-            room.lastBroadcast = 0;
+            room.nextBroadcast = 0;
             room.series?.start();
             room.departedFinishers = [];
             room.firstFinishAt = null;
@@ -619,8 +753,10 @@ export function raceServer(gameOrigin?: string) {
               player.motion = undefined;
               player.signals = player.contactId = player.checkpoint = 0;
               player.awaitingSince = undefined;
+              player.hitCooldown.clear();
               if (player !== room.host) player.ready = false;
               player.knownAgents.clear();
+              player.sentAgents.clear();
             }
             broadcastRoom(room, now);
             broadcastTicks(room, now);
@@ -724,10 +860,12 @@ export function raceServer(gameOrigin?: string) {
             seen: now,
             status: existing && existing.round > 0 ? 'finished' : 'racing',
             knownAgents: new Set<number>(),
+            sentAgents: new Map<number, SentAgent>(),
             overhead: data.overhead === true,
             signals: 0,
             contactId: 0,
             checkpoint: 0,
+            hitCooldown: new Map<string, number>(),
           };
           if (!existing) {
             let code: string;
@@ -748,7 +886,7 @@ export function raceServer(gameOrigin?: string) {
               round: 0,
               startsAt: null,
               updated: now,
-              lastBroadcast: 0,
+              nextBroadcast: 0,
               playerContact: true,
               solidRound: false,
               publicRace: data.publicRace === true,

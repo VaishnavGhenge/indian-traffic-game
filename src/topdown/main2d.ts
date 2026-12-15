@@ -28,7 +28,7 @@ import type {
 import { SoundEngine } from '../audio/SoundEngine';
 import type { TDAgent, TDInput } from './TopDownSim';
 import { RaceReplay } from './RaceReplay';
-import { Drive2DSim } from './Drive2DSim';
+import { Drive2DSim, type NetworkPeerBody } from './Drive2DSim';
 import { TopDownRenderer } from './TopDownRenderer';
 import type { GameRenderer } from './TopDown3DRenderer';
 import {
@@ -284,6 +284,8 @@ let lanSocket: LanSocket | null = null;
 let lanConnecting = false;
 let raceRound = 0;
 let lastContact = 0;
+let pendingAckFlush = false;
+let currentFrameInput: TDInput = { throttle: false, brake: false, handbrake: false, left: false, right: false, horn: false, dipper: false };
 let countdownAt = 0;
 let goBannerUntil = 0;
 let raceStatus: RaceStatus = 'racing';
@@ -309,14 +311,26 @@ interface LanAgentTrack {
   targetSteer: number;
   targetLean: number;
   targetHeadYaw: number;
+  targetVs: number;
+  targetVl: number;
+  hasVel: boolean;
   rxAt: number;
   initialized: boolean;
 }
 
 const lanAgents = new Map<number, LanAgentTrack>();
 /** A track with no tick for this long is hidden and excluded from collision, but kept for when it re-enters range. */
-const LAN_AGENT_STALE_MS = 550;
-const peerTargets = new Map<number, { pose: Pose; rxAt: number }>();
+const LAN_AGENT_STALE_MS = 1200;
+const peerTargets = new Map<number, { pose: Pose; vs: number; vl: number; rxAt: number }>();
+const activeLanAgents: TDAgent[] = [];
+const networkPeerBodies: NetworkPeerBody[] = [];
+
+/** Smoothly damped extrapolation time: full speed up to 0.18s, then gently decays across jitter gaps instead of freezing. */
+function dampedAge(rawSec: number, fullSec = 0.18, decaySec = 0.35): number {
+  if (rawSec <= 0) return 0;
+  if (rawSec <= fullSec) return rawSec;
+  return fullSec + decaySec * (1 - Math.exp(-(rawSec - fullSec) / decaySec));
+}
 
 function makePoseTuple(): PoseTuple {
   const p = sim.player;
@@ -348,9 +362,11 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
 
   // 1. Update peer targets for 60fps dead-reckoning
   for (let i = 0; i < peerTicks.length; i++) {
-    const [num, s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean] = peerTicks[i];
+    const [num, s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean, vs, vl] = peerTicks[i];
     const pose: Pose = { s, lateral, speed, heading, steeringAngle, wheelPhase, braking: braking === 1, lean };
-    peerTargets.set(num, { pose, rxAt: now });
+    const pvs = vs ?? speed * Math.cos(heading);
+    const pvl = vl ?? speed * Math.sin(heading);
+    peerTargets.set(num, { pose, vs: pvs, vl: pvl, rxAt: now });
     const r = session.room.racers.find(x => x.number === num);
     if (r) r.pose = pose;
   }
@@ -400,6 +416,9 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
         targetSteer: 0,
         targetLean: 0,
         targetHeadYaw: 0,
+        targetVs: 0,
+        targetVl: 0,
+        hasVel: false,
         rxAt: now,
         initialized: false,
       });
@@ -408,7 +427,7 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
 
   // 3. Apply compact dynamic traffic targets
   for (let i = 0; i < dyn.length; i++) {
-    const [id, s, lat, speed, heading, steer, flags, lean, headYaw] = dyn[i];
+    const [id, s, lat, speed, heading, steer, flags, lean = 0, headYaw = 0, vs, vl] = dyn[i];
     const track = lanAgents.get(id);
     if (!track) continue;
     // Resuming after a gap (left the server's send window): snap instead of blending from an old pose
@@ -420,6 +439,9 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
     track.targetSteer = steer;
     track.targetLean = lean;
     track.targetHeadYaw = headYaw;
+    track.hasVel = vs !== undefined && vl !== undefined;
+    track.targetVs = vs ?? track.agent.direction * speed * Math.cos(heading);
+    track.targetVl = vl ?? track.agent.direction * speed * Math.sin(heading);
     track.rxAt = now;
     track.agent.speed = speed;
     track.agent.braking = (flags & 1) === 1;
@@ -439,57 +461,75 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
 }
 
 function stepLanInterpolation(dt: number, now: number): void {
-  const pullS = 1 - Math.exp(-16 * dt);
-  const pullAttr = 1 - Math.exp(-18 * dt);
+  const pullS = 1 - Math.exp(-18 * dt);
+  const pullAttr = 1 - Math.exp(-22 * dt);
 
   // Smoothly extrapolate & blend persistent traffic agents at 60fps
-  const activeAgents: TDAgent[] = [];
+  activeLanAgents.length = 0;
   for (const track of lanAgents.values()) {
     if (now - track.rxAt > LAN_AGENT_STALE_MS || !track.initialized) continue;
     const a = track.agent;
-    const age = Math.min(0.14, Math.max(0, (now - track.rxAt) / 1000));
-    const predS = track.targetS + a.direction * track.targetSpeed * age;
+    const rawAge = Math.max(0, (now - track.rxAt) / 1000);
+    const age = dampedAge(rawAge, 0.22, 0.45);
+    const vs = track.hasVel ? track.targetVs : a.direction * track.targetSpeed;
+    const predS = track.targetS + vs * age;
     if (Math.abs(predS - a.s) > 18) {
       a.s = predS;
     } else {
-      a.s += a.direction * track.targetSpeed * dt;
+      a.s += vs * dt;
       a.s += (predS - a.s) * pullS;
     }
-    a.lateral += (track.targetLat - a.lateral) * pullAttr;
-    a.heading += (track.targetHeading - a.heading) * pullAttr;
+    const latAge = track.hasVel ? Math.min(0.16, rawAge) : 0;
+    const predLat = Math.max(-24, Math.min(14, track.targetLat + track.targetVl * latAge));
+    a.lateral += (predLat - a.lateral) * pullAttr;
+    const yawDelta = track.targetHeading - a.heading;
+    a.heading += Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) * pullAttr;
     a.steeringAngle += (track.targetSteer - a.steeringAngle) * pullAttr;
     a.lean += (track.targetLean - a.lean) * pullAttr;
     a.headYaw += (track.targetHeadYaw - a.headYaw) * pullAttr;
     a.wheelPhase += (track.targetSpeed * dt) / 0.34;
-    activeAgents.push(a);
+    activeLanAgents.push(a);
   }
-  sim.agents = activeAgents;
+  sim.agents = activeLanAgents;
 
   // Smoothly dead-reckon & blend opponent cars at 60fps
+  networkPeerBodies.length = 0;
   for (const peer of peers) {
     const t = peerTargets.get(peer.number);
     if (!t) continue;
     if (!peer.pose) {
       peer.pose = { ...t.pose };
-      continue;
-    }
-    const age = Math.min(0.16, Math.max(0, (now - t.rxAt) / 1000));
-    const predS = t.pose.s + t.pose.speed * age;
-    if (Math.abs(predS - peer.pose.s) > 25) {
-      peer.pose.s = predS;
     } else {
-      peer.pose.s += t.pose.speed * dt;
-      peer.pose.s += (predS - peer.pose.s) * pullS;
+      const rawAge = Math.max(0, (now - t.rxAt) / 1000);
+      const age = dampedAge(rawAge, 0.18, 0.38);
+      const predS = t.pose.s + t.vs * age;
+      if (Math.abs(predS - peer.pose.s) > 25) {
+        peer.pose.s = predS;
+      } else {
+        peer.pose.s += t.vs * dt;
+        peer.pose.s += (predS - peer.pose.s) * pullS;
+      }
+      const latAge = Math.min(0.12, rawAge);
+      const predLat = Math.max(-24, Math.min(14, t.pose.lateral + t.vl * latAge * 0.75));
+      peer.pose.speed = t.pose.speed;
+      peer.pose.lateral += (predLat - peer.pose.lateral) * pullAttr;
+      const yawDelta = t.pose.heading - peer.pose.heading;
+      peer.pose.heading += Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) * pullAttr;
+      peer.pose.steeringAngle += (t.pose.steeringAngle - peer.pose.steeringAngle) * pullAttr;
+      peer.pose.lean = (peer.pose.lean ?? 0) + ((t.pose.lean ?? 0) - (peer.pose.lean ?? 0)) * pullAttr;
+      peer.pose.wheelPhase += (t.pose.speed * dt) / 0.34;
+      peer.pose.braking = t.pose.braking;
     }
-    peer.pose.speed = t.pose.speed;
-    peer.pose.lateral += (t.pose.lateral - peer.pose.lateral) * pullAttr;
-    const yawDelta = t.pose.heading - peer.pose.heading;
-    peer.pose.heading += Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) * pullAttr;
-    peer.pose.steeringAngle += (t.pose.steeringAngle - peer.pose.steeringAngle) * pullAttr;
-    peer.pose.lean = (peer.pose.lean ?? 0) + ((t.pose.lean ?? 0) - (peer.pose.lean ?? 0)) * pullAttr;
-    peer.pose.wheelPhase += (t.pose.speed * dt) / 0.34;
-    peer.pose.braking = t.pose.braking;
+    networkPeerBodies.push({
+      number: peer.number,
+      ride: peer.ride,
+      status: peer.status,
+      pose: peer.pose,
+      vs: t.vs,
+      vl: t.vl,
+    });
   }
+  sim.networkPeers = networkPeerBodies;
 }
 
 try {
@@ -1152,7 +1192,8 @@ function handleLanMessage(msg: LanServerMsg): void {
     case 'contact':
       if (state === 'playing' && msg.r === raceRound && msg.id > lastContact) {
         lastContact = msg.id;
-        sim.queueContact(msg.kick);
+        sim.queueContact(msg.kick, msg.rival);
+        pendingAckFlush = true;
       }
       break;
     case 'tick':
@@ -1496,7 +1537,25 @@ function startRun(): void {
   sound.setVehicleProfile(TD_PLAYER_SPECS[activeRide].soundProfile);
   sim.reset(session?.room.difficulty ?? selectedDiff, !session);
   lastContact = 0;
+  pendingAckFlush = false;
   sim.serverContacts = !!session?.room.serverContacts;
+  sim.networkPeers = [];
+  sim.onPreContact = session ? () => {
+    if (!lanSocket || raceRound <= 0 || state !== 'playing') return;
+    const nowMs = performance.now();
+    // Hold the next regular pose briefly so the server's 50Hz tick resolves this exact overlap first.
+    lastPoseSent = nowMs + 22;
+    const { vs, vl } = sim.roadBody();
+    lanSocket.send({
+      t: 'pose',
+      r: raceRound,
+      p: makePoseTuple(),
+      st: raceStatus,
+      motion: [vs, vl],
+      signals: Number(currentFrameInput.horn) | (Number(currentFrameInput.dipper) << 1),
+      ack: lastContact,
+    });
+  } : undefined;
   rivals = !session && selectedDiff !== 'none' && eventSelect.value === 'race' ? new Rivals() : undefined;
   eventKey = boardKey();
   if (!session) career.start(sim.player);
@@ -2166,16 +2225,18 @@ function loop(now: number): void {
     }
   }
   const frameInput = getActiveInput();
+  currentFrameInput = frameInput;
   if (isPlaying) {
-    // Run collisions and scoring for every physics step, then draw the HUD once.
+    if (session) stepLanInterpolation(dt, now);
+    // Run collisions and scoring for every physics step, then update audio/HUD/replay once per frame.
     const steps = Math.max(1, Math.ceil(dt * 60));
     const step = dt / steps;
     for (let i = 1; i <= steps && state === 'playing'; i++) {
       const stepNow = now - (steps - i) * step * 1000;
-      if (session) stepLanInterpolation(step, stepNow);
-      advanceRace(step, stepNow, frameInput);
+      advanceRace(step, stepNow, frameInput, i === steps);
     }
-    if (session && state === 'playing' && lanSocket && raceRound > 0 && now - lastPoseSent >= 33) {
+    if (session && state === 'playing' && lanSocket && raceRound > 0 && (pendingAckFlush || now - lastPoseSent >= 28)) {
+      pendingAckFlush = false;
       lastPoseSent = now;
       const { vs, vl } = sim.roadBody();
       lanSocket.send({ t: 'pose', r: raceRound, p: makePoseTuple(), st: raceStatus,
@@ -2289,7 +2350,7 @@ function loop(now: number): void {
   renderer.render(sim, dt, now, visible, touchUI && state === 'playing');
 }
 
-function advanceRace(dt: number, now: number, frameInput: TDInput): void {
+function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = true): void {
   rivals?.step(sim, dt, elapsed + dt);
   if (session) sim.updateRecovery(session.room.catchUp===false ? [] : peers);
   else if (rivals) sim.updateRecovery(rivals.cars.map(car => car.racer));
@@ -2306,32 +2367,34 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
   if (!session && !rivals) timeLeft = Math.max(0, timeLeft - dt);
   const kmh = sim.player.speed * 3.6;
 
-  const { gear, shiftTimer, braking, reverse, vLong } = sim.player;
-  const engineLoaded = sim.player.reverse
-    ? frameInput.brake && !frameInput.throttle
-    : frameInput.throttle && !frameInput.brake && !(braking && sim.player.kind !== 'pulsar');
-  if (now - lastTrafficSample > 160) {
-    lastTrafficSample = now;
-    nearbyTraffic = 0;
-    let honking: TDAgent | undefined;
-    let nearest = 35;
-    for (const a of sim.agents) {
-      const distance = Math.abs(a.s - sim.player.s) + Math.abs(a.lateral - sim.player.lateral);
-      if (a.hornTime && distance < nearest && !a.wreck) {
-        nearest = distance;
-        honking = a;
+  if (isLastStep) {
+    const { gear, shiftTimer, braking, reverse, vLong } = sim.player;
+    const engineLoaded = sim.player.reverse
+      ? frameInput.brake && !frameInput.throttle
+      : frameInput.throttle && !frameInput.brake && !(braking && sim.player.kind !== 'pulsar');
+    if (now - lastTrafficSample > 160) {
+      lastTrafficSample = now;
+      nearbyTraffic = 0;
+      let honking: TDAgent | undefined;
+      let nearest = 35;
+      for (const a of sim.agents) {
+        const distance = Math.abs(a.s - sim.player.s) + Math.abs(a.lateral - sim.player.lateral);
+        if (a.hornTime && distance < nearest && !a.wreck) {
+          nearest = distance;
+          honking = a;
+        }
+        if (distance < 36) nearbyTraffic += (1 - distance / 36) * (TD_VEHICLE_SPECS[a.kind].isHeavy ? 2 : 1);
       }
-      if (distance < 36) nearbyTraffic += (1 - distance / 36) * (TD_VEHICLE_SPECS[a.kind].isHeavy ? 2 : 1);
+      if (honking) sound.trafficHorn(honking.kind, honking.lateral - sim.player.lateral, nearest);
     }
-    if (honking) sound.trafficHorn(honking.kind, honking.lateral - sim.player.lateral, nearest);
+    sound.updateRoad(wet(sim.sky), sim.sky === 'storm', sim.player.speed, res.tireScrub, nearbyTraffic);
+    // The HUD shows progress through each gear. For sound use wheel speed
+    // relative to the full gear ratio so an upshift retains the engine revs.
+    const gearLimit = reverse ? 24 : sim.spec.gearTopKmh[gear - 1];
+    const revs = Math.min(1, Math.abs(vLong) * 3.6 / gearLimit);
+    sound.updateEngine(revs, kmh, reverse ? 0 : gear, engineLoaded, shiftTimer > 0, res.tireScrub);
+    sound.setHorn(frameInput.horn);
   }
-  sound.updateRoad(wet(sim.sky), sim.sky === 'storm', sim.player.speed, res.tireScrub, nearbyTraffic);
-  // The HUD shows progress through each gear. For sound use wheel speed
-  // relative to the full gear ratio so an upshift retains the engine revs.
-  const gearLimit = reverse ? 24 : sim.spec.gearTopKmh[gear - 1];
-  const revs = Math.min(1, Math.abs(vLong) * 3.6 / gearLimit);
-  sound.updateEngine(revs, kmh, reverse ? 0 : gear, engineLoaded, shiftTimer > 0, res.tireScrub);
-  sound.setHorn(frameInput.horn);
   if (res.passEvent) {
     sound.playPassWhoosh(res.passEvent.heavy, res.passEvent.pan, res.passEvent.relSpeed);
   }
@@ -2341,8 +2404,10 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
   // Slipstream draft & slingshot boost
   if (res.isDrafting && sim.player.boostTimer <= 0) {
     sim.player.draftCharge = Math.min(1, sim.player.draftCharge + dt * 0.9);
-    hudDraftTag.classList.remove('hidden');
-    hudDraftTag.textContent = sim.player.draftCharge >= 0.7 ? 'PULL OUT!' : 'DRAFT';
+    if (isLastStep) {
+      hudDraftTag.classList.remove('hidden');
+      hudDraftTag.textContent = sim.player.draftCharge >= 0.7 ? 'PULL OUT!' : 'DRAFT';
+    }
   } else {
     if (sim.player.draftCharge >= 0.7 && sim.player.boostTimer <= 0) {
       const fullBonus = Math.max(0, (sim.player.draftCharge - 0.7) / 0.3);
@@ -2354,17 +2419,21 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
     } else {
       sim.player.draftCharge = Math.max(0, sim.player.draftCharge - dt * 1.4);
     }
-    if (sim.player.boostTimer > 0) {
-      hudDraftTag.classList.remove('hidden');
-      hudDraftTag.textContent = `BOOST ${sim.player.boostTimer.toFixed(1)}s`;
-    } else {
-      hudDraftTag.classList.add('hidden');
+    if (isLastStep) {
+      if (sim.player.boostTimer > 0) {
+        hudDraftTag.classList.remove('hidden');
+        hudDraftTag.textContent = `BOOST ${sim.player.boostTimer.toFixed(1)}s`;
+      } else {
+        hudDraftTag.classList.add('hidden');
+      }
     }
   }
-  speedDial.classList.toggle('boosting', sim.player.boostTimer > 0);
-  if (sim.recovery > .1 && !sim.speedZone && sim.player.boostTimer <= 0 && !sim.player.reverse && !res.isDrafting) {
-    hudDraftTag.classList.remove('hidden');
-    hudDraftTag.textContent = 'CATCH UP';
+  if (isLastStep) {
+    speedDial.classList.toggle('boosting', sim.player.boostTimer > 0);
+    if (sim.recovery > .1 && !sim.speedZone && sim.player.boostTimer <= 0 && !sim.player.reverse && !res.isDrafting) {
+      hudDraftTag.classList.remove('hidden');
+      hudDraftTag.textContent = 'CATCH UP';
+    }
   }
 
   // Combo decay
@@ -2436,7 +2505,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
       showToast(`${label} -${dmg}% · BODY ${Math.round(integrity)}%`);
     }
   } else {
-    replay.capture(sim,replayCars,elapsed);
+    if (isLastStep) replay.capture(sim,replayCars,elapsed);
     if (sim.player.s >= sim.roadLength) {
       sound.playChime(1.4);
       endRun('finished');

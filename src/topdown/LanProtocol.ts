@@ -14,8 +14,8 @@ export type Pose = Pick<
 /** Compact wire pose: [s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean] */
 export type PoseTuple = [number, number, number, number, number, number, 0 | 1, number];
 
-/** Compact peer tick: [number, s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean] */
-export type PeerTick = [number, number, number, number, number, number, number, 0 | 1, number];
+/** Compact peer tick: [number, s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean, vs?, vl?] */
+export type PeerTick = [number, number, number, number, number, number, number, 0 | 1, number, number?, number?];
 
 /** Static traffic metadata sent once per agent per round:
  * [id, kind, color, helmetColor, jacketColor, direction, wrongSide(0|1), halfW, halfL] */
@@ -31,9 +31,9 @@ export type AgentMeta = [
   number,
 ];
 
-/** Dynamic traffic frame sent at 25Hz:
- * [id, s, lateral, speed, heading, steeringAngle, flags(braking | (blinker+1)<<1 | horn<<3 | incident<<4), lean, headYaw] */
-export type AgentDyn = [number, number, number, number, number, number, number, number, number];
+/** Dynamic traffic frame sent at up to 30Hz (delta/tiered; trailing lean/headYaw omitted when zero; vs/vl included when wrecked):
+ * [id, s, lateral, speed, heading, steeringAngle, flags(braking | (blinker+1)<<1 | horn<<3 | incident<<4), lean?, headYaw?, vs?, vl?] */
+export type AgentDyn = [number, number, number, number, number, number, number, number?, number?, number?, number?];
 
 export type Racer = {
   kind?: TDVehicleKind;
