@@ -1,3 +1,4 @@
+import { deckHeight, hairpinCurvature, incidents, insetAt, sections } from './RoadSections';
 import { courses, wet, type Course, type Sky } from './Courses';
 import { contact, type Body, type Kick } from './HighwayContact';
 import {
@@ -134,6 +135,10 @@ export interface TDAgent {
   straddleOffset?: number;
   /** Stationary service-road blocker (broken-down or parked vehicle). Never driven by the AI. */
   parked?: boolean;
+  incident?: number;
+  clearsAt?: number;
+  frustration?: number;
+  panic?: number;
   /** Belongs to the service road: recycling always puts it back there, even after it merged out. */
   svcHome?: boolean;
   /** Set while the vehicle is out of control after an impact. The AI is suspended. */
@@ -240,7 +245,8 @@ export class TopDownSim {
   sky: Sky = 'clear';
   loadout?: TDPlayerSpec;
   damage = 0;
-  get roadLength() { return courses[this.course].length; }
+  sprint = false;
+  get roadLength() { return this.sprint ? 2000 : courses[this.course].length; }
   get spec() { return this.loadout ?? TD_PLAYER_SPECS[this.player.rideId]; }
   agents: TDAgent[] = [];
   skids: TDSkidMark[] = [];
@@ -268,6 +274,9 @@ export class TopDownSim {
   private serviceDensity = 0;
   // Server races need traffic along the whole route for separated packs.
   sharedHost = false;
+  private trafficTime = 0;
+  private nextClear = Infinity;
+  private get specialRoad() { return this.overheadContacts || this.sharedHost; }
   private get serviceSpawn() { return this.freeCollisions ? 1 : this.sharedHost ? 4 : SVC_SPAWN; }
   private parkedAgents: TDAgent[] = [];
   /** Full-width service-road jams: [first blocked s, merge-zone start before it]. */
@@ -284,7 +293,7 @@ export class TopDownSim {
     const { settle } = TD_HANDLING[this.handling];
     if (!settle) return 0;
     const { x } = courses[this.course], { s } = this.player;
-    const bend = Math.abs(x(s + 8) - 2 * x(s) + x(s - 8));
+    const bend = 64 * hairpinCurvature(this.course, s) + Math.abs(x(s + 8) - 2 * x(s) + x(s - 8));
     return 1 - (1 - settle) * smoothstep(bend, 0, .095);
   }
 
@@ -292,6 +301,18 @@ export class TopDownSim {
     const { s, vLong, reverse } = this.player;
     if (reverse) return '';
     const { x } = courses[this.course];
+    if (this.specialRoad) {
+      let next: TDAgent | undefined;
+      for (const a of this.agents) {
+        if (a.incident && a.s > s - 3 && a.s < s + 135 && (!next || a.s < next.s)) next = a;
+      }
+      if (next) return incidents[next.incident!] + (next.lateral < -7 ? ' · MOVE RIGHT ›' : ' · ‹ MOVE LEFT');
+      for (const z of sections[this.course]) {
+        if (s < z.start - 95 || s >= z.end) continue;
+        if (z.kind === 'hairpin') return (vLong > 22 ? 'BRAKE · ' : '') + 'HAIRPIN › 70 km/h';
+        if (s < z.start + 22) return z.kind === 'tunnel' ? 'TUNNEL · NARROW' : 'FLYOVER · NARROW';
+      }
+    }
     const reach = Math.max(24, Math.min(48, vLong * 1.4));
     const turn = (x(s + reach + 4) - x(s + reach - 4) - x(s + 4) + x(s - 4)) / 8;
     if (Math.abs(turn) < .135) return '';
@@ -389,7 +410,10 @@ export class TopDownSim {
     this.recovery = this.edgeTime = 0;
     this.speedZone = null;
     this.recycleTimer = 0;
+    this.trafficTime = 0;
+    this.nextClear = Infinity;
     this.spawnTraffic(difficulty);
+    if (this.specialRoad) this.placeIncidents();
     if (!this.freeCollisions) this.spaceOncoming(0);
     let forward = 0;
     let serviceForward = 0;
@@ -416,7 +440,7 @@ export class TopDownSim {
     // Keep the stretch around the player at the race's normal traffic density:
     // only pull cars in while the window holds fewer than it would on average.
     const isRecyclable = (a: TDAgent) =>
-      a.direction === 1 && !a.svcHome && a.lane !== CH_SERVICE && a.targetLane !== CH_SERVICE;
+      a.direction === 1 && !a.parked && !a.svcHome && a.lane !== CH_SERVICE && a.targetLane !== CH_SERVICE;
     // Service vehicles that merged out still count as service traffic, so the
     // service road refills instead of draining onto the highway over a race.
     const isServiceRecyclable = (a: TDAgent) =>
@@ -696,6 +720,35 @@ export class TopDownSim {
     };
   }
 
+  // Place the entire scene before the start. The host simulates clearance,
+  // so a trailing pack can encounter a reopened lane, never a new obstacle.
+  private placeIncidents() {
+    const sites = [320, 1110, 2120, 2930, 3750];
+    const first = Math.floor(Math.random() * 3);
+    for (const [index, base] of sites.entries()) {
+      if (base > this.roadLength - 270) break;
+      const type = 1 + (first + index) % 3;
+      const lane = Math.random() < .5 ? 0 : 2;
+      const at = base + Math.random() * 70;
+      const lat = TD_FORWARD_LANES[lane];
+      const clearsAt = at / 15 + 18 + Math.random() * 24;
+      const scene: TDVehicleKind[] = type === 1 ? ['creta'] : type === 2 ? ['swift','nano'] : ['tata_truck','cement_mixer'];
+      // Relocate traffic initially occupying the incident to the other side.
+      for (const a of this.agents) {
+        if (a.direction !== 1 || a.parked || Math.abs(a.lateral-lat)>2.7 || a.s<at-12 || a.s>at+23) continue;
+        a.lane = a.pendingLane = a.targetLane = 1;
+        a.lateral = TD_FORWARD_LANES[1];
+      }
+      scene.forEach((kind,i) => {
+        const a = this.spawnAgent(kind, at + 10*i, lane, lat, 1);
+        Object.assign(a, { incident:type, parked:true, clearsAt, speed:0, baseSpeed:0, braking:true,
+          heading:type === 2 ? (i ? -.34 : .29) : 0 });
+        this.agents.push(a);
+      });
+      this.nextClear = Math.min(this.nextClear, clearsAt);
+    }
+  }
+
   private spawnTraffic(difficulty: TDDifficulty): void {
     this.agents = [];
     this.parkedAgents = [];
@@ -927,7 +980,7 @@ export class TopDownSim {
 
   protected playerLateralBounds(s: number, curLat: number, halfW: number): [number, number] {
     const maxRight = -TD_MEDIAN_HALF - 0.15 - halfW;
-    const highwayMin = TD_DIVIDER_X + 0.35 + halfW;
+    const highwayMin = TD_DIVIDER_X + 0.35 + halfW + (this.specialRoad ? insetAt(this.course,s) : 0);
     // Mula bridge approach: the service road ends at the bridge, so the divider is open
     // and the left edge tapers smoothly onto the highway over ~80 m. It never jumps.
     if (s >= BRIDGE_MERGE_OPEN && s < BRIDGE_FUNNEL_END) {
@@ -952,6 +1005,18 @@ export class TopDownSim {
     const p = this.player;
     const pSpec = this.spec;
     this.localDriverActive = active;
+    if (!sharedTraffic && (active || this.sharedHost)) {
+      this.trafficTime += dt;
+      if (this.trafficTime >= this.nextClear) {
+        this.nextClear = Infinity;
+        this.agents = this.agents.filter(a => {
+          if (!a.clearsAt) return true;
+          if (a.clearsAt <= this.trafficTime) return false;
+          this.nextClear = Math.min(this.nextClear, a.clearsAt);
+          return true;
+        });
+      }
+    }
     let impact: 'none' | 'scrape' | 'crash' = 'none';
     let damagePct = 0;
     let nearMiss = false;
@@ -975,7 +1040,7 @@ export class TopDownSim {
 
       const onService = p.lateral < TD_DIVIDER_X && tdHasServiceRoad(p.s);
       const onBridge = p.s >= TD_MULA_START && p.s <= TD_MULA_END;
-      const onShoulder = !onService && (p.lateral < -12.5 || p.lateral > -2.78);
+      const onShoulder = !onService && (p.lateral < -12.5 + (this.specialRoad ? insetAt(this.course,p.s) : 0) || p.lateral > -2.78);
       // Briefly crossing the paint is fine. Dipping a tyre back in every
       // few frames should not reset a sustained shoulder run.
       this.edgeTime = onShoulder ? Math.min(.8, this.edgeTime + dt) : Math.max(0, this.edgeTime - 2 * dt);
@@ -1088,9 +1153,12 @@ export class TopDownSim {
           aLong = Math.min(aLong, -Math.min(8, (p.vLong - edgeLimit) * 2));
         }
 
+        if (this.specialRoad && !onService && !p.reverse && p.vLong > 1)
+          aLong -= 9.81 * (deckHeight(this.course,p.s+1)-deckHeight(this.course,p.s-1))/2;
+
         // Integrate the change in road tangent in the player’s local frame.
         const { x } = courses[this.course];
-        const kappa = (x(p.s + 4) - 2 * x(p.s) + x(p.s - 4)) / 16;
+        const kappa = hairpinCurvature(this.course,p.s) + (x(p.s + 4) - 2 * x(p.s) + x(p.s - 4)) / 16;
         const follow = TD_HANDLING[this.handling].follow;
         const settle = this.steeringReturn();
         const aCentrifugal = -p.vLong * p.vLong * kappa * 0.52 * follow;
@@ -1377,6 +1445,17 @@ export class TopDownSim {
           this.agents[this.pastNeighbor].s >= a.s - 115) this.pastNeighbor++;
       }
       if (!sharedTraffic) {
+        if (active && !this.sharedHost && this.externalObstacles.length === 0 && !a.wreck && !a.parked && Math.abs(a.s - p.s) > 340) {
+          a.s += a.direction * a.speed * dt;
+          if (a.direction === 1) {
+            if (a.s > this.roadLength + 50) a.s = -30;
+          } else if (a.s < -40) {
+            a.s = this.roadLength - 50;
+            a.passWhooshed = false;
+            a.nearMissAwarded = !a.wrongSide;
+          }
+          continue;
+        }
         const pers = TD_PERSONALITIES[a.kind];
         if (a.wreck) {
           this.stepWreck(a, dt);
@@ -1386,7 +1465,8 @@ export class TopDownSim {
         } else if (a.direction === 1) {
           // Give followers time to read an ordinary pass. Urgent zipper merges
           // and yielding to the horn keep their shorter reaction times.
-          const leadTime = this.freeCollisions ? pers.signalSec :
+          const impatient = (a.frustration ?? 0) > 1.8;
+          const leadTime = impatient ? .28 : this.freeCollisions ? pers.signalSec :
             Math.max(pers.signalSec, .48 + (a.id * 37 % 17) * .013 + (wet(this.sky) ? .18 : 0));
           const approachingWork = a.s + a.halfL > TD_METRO_WORK_START - 140 && a.s - a.halfL < TD_METRO_WORK_END;
           const onBridge = a.s + a.halfL > TD_MULA_START - 45 && a.s - a.halfL < TD_MULA_END + 25;
@@ -1492,6 +1572,18 @@ export class TopDownSim {
             }
           }
 
+          // A delayed driver tries the free side instead of repeatedly
+          // waiting for their preferred lane. Always recheck before moving.
+          if (impatient && !hurdleEscape && a.lane <= 2 && a.pendingLane === a.lane && a.targetLane === a.lane) {
+            for (const lane of [a.lane+1,a.lane-1]) {
+              if (lane<0 || lane>2 || (lane===2 && approachingWork)) continue;
+              if (!this.isChannelClear(a,lane,false) || this.scanAhead(a,CHANNEL_X[lane]).clearDist < 14) continue;
+              a.pendingLane = lane;
+              a.signalTimer = .28;
+              a.frustration = 0;
+              break;
+            }
+          }
           // Execute blinker -> targetLane
           if (a.pendingLane !== a.targetLane) {
             a.signalTimer -= dt;
@@ -1511,7 +1603,7 @@ export class TopDownSim {
           const jamStop = a.lane === CH_SERVICE && a.targetLane === CH_SERVICE && jam ? jam[0] - 6 : Infinity;
           const stopS = Math.min(jamStop, blockedWork ? TD_METRO_WORK_START - 4 : blockedBridgeSvc ? TD_MULA_START - 20 : this.freeCollisions ? this.roadLength + 90 : Infinity);
           const curbCapMs = nearBusStop && a.lane <= CH_L0 ? (a.kind === 'pmpml_bus' ? 6.2 : 8.0) : Infinity;
-          this.advanceAgent(a, dt, stopS - a.halfL, active, curbCapMs);
+          this.advanceAgent(a, dt, stopS - a.halfL, active, curbCapMs, i);
 
           // Real Bicycle-Model Steering + authentic Indian off-center lane-line straddling & organic highway drift
           const prevALat = a.lateral;
@@ -1527,7 +1619,9 @@ export class TopDownSim {
               : 0;
           let targetLat = CHANNEL_X[a.targetLane] + clamp(straddle + wander, -1.25, 1.25);
           if (onHighway) {
-            const minLat = (onBridge ? -12.4 : TD_MAIN_LEFT_EDGE) + a.halfW + 0.28;
+            const inset = this.specialRoad ? insetAt(this.course,a.s+5) : 0;
+            targetLat += inset * clamp((-targetLat-TD_MEDIAN_HALF)/11.1,0,1);
+            const minLat = (onBridge ? -12.4 : TD_MAIN_LEFT_EDGE + inset) + a.halfW + 0.28;
             const maxLat = (approachingWork ? TD_FORWARD_LANES[2] - 2.1 : -TD_MEDIAN_HALF - 0.28) - a.halfW;
             targetLat = clamp(targetLat, minLat, maxLat);
           } else if (a.lane === CH_SERVICE && a.targetLane === CH_SERVICE) {
@@ -1983,11 +2077,12 @@ export class TopDownSim {
     a.lane = a.targetLane = a.pendingLane = best;
   }
 
-  private advanceAgent(a: TDAgent, dt: number, stopS: number, includePlayer: boolean, curbCapMs = Infinity): void {
+  private advanceAgent(a: TDAgent, dt: number, stopS: number, includePlayer: boolean, curbCapMs = Infinity, agentIdx = this.agents.length): void {
     const spec = TD_VEHICLE_SPECS[a.kind];
     const pers = TD_PERSONALITIES[a.kind];
     const jamCap = this.congestionCapMs(a.s, a.targetLane, spec.isTwoWheeler);
-    const desired = Math.min(a.baseSpeed, jamCap, curbCapMs);
+    const curveCap = this.course === 'hills' && a.s > 1600 && a.s < 1880 ? (wet(this.sky) ? 16 : 20) : Infinity;
+    const desired = Math.min(a.baseSpeed, jamCap, curbCapMs, curveCap);
     let targetSpeed = Math.min(desired, Math.sqrt(6 * Math.max(0, stopS - a.s)));
     let limit = stopS;
 
@@ -2009,7 +2104,8 @@ export class TopDownSim {
       targetSpeed = Math.min(targetSpeed, fSpd);
     };
 
-    for (let i = this.firstNeighbor; i < this.pastNeighbor; i++) {
+    const endNeighbor = this.freeCollisions ? this.pastNeighbor : Math.min(this.pastNeighbor, agentIdx);
+    for (let i = this.firstNeighbor; i < endNeighbor; i++) {
       const o = this.agents[i];
       if (o === a || o.direction !== 1) continue;
       follow(o.s, o.lateral, o.halfW, o.halfL, o.speed, o);
@@ -2044,6 +2140,13 @@ export class TopDownSim {
       const closing = a.speed - leaderSpeed;
       const urgent = closing > 4 && gap < Math.min(20, closing * 1.6);
       const blocked = gap < 9 && desired > leaderSpeed + 3 && a.pendingLane === a.lane;
+      const impatient = (a.id % 5) < 2 && !spec.isHeavy;
+      a.frustration = Math.max(0, Math.min(4, (a.frustration ?? 0) + dt * (blocked ? (impatient ? 2 : .74) : -1)));
+      if (urgent && !a.braking) a.panic = .45;
+      if (a.panic) {
+        a.panic = Math.max(0, a.panic - dt);
+        targetSpeed = Math.min(targetSpeed, leaderSpeed);
+      }
       a.blockedTime = blocked ? (a.blockedTime ?? 0) + dt : 0;
       if (!a.hornCooldown && gap > 0 && (urgent || a.blockedTime > .85 + (a.id % 6) * .19)) {
         a.hornTime = spec.isHeavy ? .52 : .24;
@@ -2055,7 +2158,7 @@ export class TopDownSim {
 
     const prev = a.speed;
     const next = Math.min(targetSpeed, prev + pers.accel * dt);
-    const smooth = next < prev ? Math.max(next, prev - pers.brake * dt) : next;
+    const smooth = next < prev ? Math.max(next, prev - pers.brake * (a.panic ? 1.48 : 1) * dt) : next;
     const travel = Math.min(smooth * dt, Math.max(0, limit - a.s));
     a.s += travel;
     a.speed = dt > 0 ? travel / dt : 0;

@@ -35,8 +35,8 @@ export class RaceReplay {
 
   get hasCrash() { return this.impact.length > 1; }
   get available() { return this.frames.length > 1; }
-  play(now: number) {
-    this.clip = this.hasCrash ? this.impact : this.frames;
+  play(now: number, finish = false) {
+    this.clip = !finish && this.hasCrash ? this.impact : this.frames;
     this.start = now;
     this.index = 0;
   }

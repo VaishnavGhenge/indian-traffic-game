@@ -1,10 +1,11 @@
+import { deckHeight, insetAt, sections, turnProfile } from './RoadSections';
 import { DRIVER_COLORS } from './RaceGrid';
 import { drawMotorcycle } from './Motorcycle';
 import { drawPanels, drawFracture } from './VehiclePanels';
-import { courses, dark, wet } from './Courses';
+import { courses, dark, wet, type Course } from './Courses';
 import { canopy } from './RoadArt';
 import type { Pose, Racer } from './LanProtocol';
-import { drawBikeCockpit, drawCarCockpit, drawTraffic, tone, type CockpitState, type MirrorItem, type Project } from './FirstPersonArt';
+import { drawMirror, drawBikeCockpit, drawCarCockpit, drawTraffic, tone, type CockpitState, type MirrorItem, type Project } from './FirstPersonArt';
 import { TD_PLAYER_SPECS } from './TopDownTypes';
 import { TDAgent, TopDownSim } from './TopDownSim';
 import {
@@ -51,21 +52,22 @@ export class TopDownRenderer {
   private width = 1280;
   private height = 720;
   private dpr = 1;
-  private budget = 1.5;
+  private budget = (window.devicePixelRatio || 1) >= 2.5 && window.matchMedia('(pointer: coarse)').matches ? 1.25 : 1.5;
   private sampleTime = 0;
   private slowFrames = 0;
   private fastFrames = 0;
+  private lampGlow: HTMLCanvasElement;
 
 
   private adapt(dt: number) {
     if (dt <= 0 || dt > .2) return;
     this.sampleTime += dt;
-    if (dt > .021) this.slowFrames++;
+    if (dt > .02) this.slowFrames++;
     if (dt < .018) this.fastFrames++;
-    if (this.sampleTime < 2) return;
+    if (this.sampleTime < 1) return;
     let next = this.budget;
-    if (this.slowFrames > 14) next = Math.max(.8, next - .25);
-    else if (this.fastFrames >= 108 && this.slowFrames < 3) next = Math.min(1.5, next + .125);
+    if (this.slowFrames > 7) next = Math.max(.75, next - .25);
+    else if (this.fastFrames >= 54 && this.slowFrames < 2) next = Math.min(1.5, next + .125);
     this.slowFrames = this.fastFrames = this.sampleTime = 0;
     if (next !== this.budget) { this.budget = next; this.resize(); }
   }
@@ -105,6 +107,15 @@ export class TopDownRenderer {
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
+    this.lampGlow = document.createElement('canvas');
+    this.lampGlow.width = this.lampGlow.height = 64;
+    const gctx = this.lampGlow.getContext('2d')!;
+    const pool = gctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    pool.addColorStop(0, '#ffc86a70');
+    pool.addColorStop(.48, '#ffbd562e');
+    pool.addColorStop(1, '#ffc15c00');
+    gctx.fillStyle = pool;
+    gctx.fillRect(0, 0, 64, 64);
     this.generateSkyline();
     this.resize();
   }
@@ -129,7 +140,7 @@ export class TopDownRenderer {
     const resColors = ['#dfd5c5', '#d5cab9', '#e5dcd0', '#cbc4b9'];
     const itColors = ['#3b6380', '#2d4f6b', '#487494'];
 
-    for (let s = 35; s < this.route.length - 55; s += 46) {
+    for (let s = 35; s < this.length - 55; s += 46) {
       if (s > TD_MULA_START - 45 && s < TD_MULA_END + 45) continue;
       for (const side of [-1, 1] as const) {
         if (side === 1 && s > 1360 && s < 1600) continue; // Balewadi Stadium
@@ -173,19 +184,34 @@ export class TopDownRenderer {
   private horizon = .095;
   private depth = 1;
   private slope = 0;
+  private length = courses.city.length;
+  private course: Course = 'city';
+  private eye = 0;
+  private turn = turnProfile(0);
+  private deck = 0;
+  private grade = 0;
+  private inside = false;
+  showMirror = false;
   private scaleAt(s:number) {
     return this.zoom / Math.max(.26, 1 + (s - this.camS) / this.depth);
   }
 
   private toScreen(worldX: number, s: number, elevation = 0): [number, number] {
     const z = this.scaleAt(s), d = s - this.camS;
+    if (this.course === 'hills' && (this.eye > 1680 || s > 1680)) {
+      worldX += turnProfile(s).offset - this.turn.offset - this.turn.heading * (s-this.eye);
+    }
+    if (this.course !== 'hills' && (this.deck || s > 820)) {
+      elevation += deckHeight(this.course,s) - this.deck - this.grade * (s-this.eye);
+    }
     return [this.width * .5 + (worldX - this.camX - this.slope * d) * z,
       this.height * this.anchor - (d * this.pitch + elevation * this.rise) * z];
   }
 
   render(sim: TopDownSim, dt: number, nowMs: number, peers: Racer[] = [], touchRace = false): void {
     const ctx = this.ctx;
-    if (this.route !== courses[sim.course]) {
+    if (this.route !== courses[sim.course] || this.length !== sim.roadLength) {
+      this.length = sim.roadLength;
       this.route = courses[sim.course];
       this.buildings = [];
       this.generateSkyline();
@@ -199,6 +225,12 @@ export class TopDownRenderer {
     const p = sim.player;
     const watchedPeer = this.replaying ? undefined : peers.find(peer => peer.number === this.spectateTarget);
     const focus = watchedPeer?.pose ?? p;
+    this.course = sim.course;
+    this.eye = focus.s;
+    this.turn = turnProfile(this.eye);
+    this.deck = deckHeight(sim.course,this.eye);
+    this.grade = (deckHeight(sim.course,this.eye+1)-deckHeight(sim.course,this.eye-1))*.5;
+    this.inside = focus.lateral > TD_DIVIDER_X && sections[sim.course].some(z => z.kind==='tunnel' && focus.s>=z.start && focus.s<=z.end);
     const fpv = this.cameraMode === 'fpv' && !this.replaying;
     const focusKind = focus === p ? p.kind : (watchedPeer?.kind ?? TD_PLAYER_SPECS[watchedPeer?.ride ?? 'swift'].kind);
     const focusIsBike = TD_VEHICLE_SPECS[focusKind].isTwoWheeler;
@@ -215,6 +247,7 @@ export class TopDownRenderer {
 
     if (fpv) {
       this.renderFirstPerson(sim, dt, nowMs, peers, touchRace, focus, watchedPeer, focusKind, focusIsBike, snap);
+      this.rearView(ctx,sim,peers,focus);
       return;
     }
     {
@@ -280,6 +313,7 @@ export class TopDownRenderer {
 
     // 5. Metro Line 3 barricade squeeze (Lane 2 closure) & Speed Camera lines
     this.drawRoadHazards(ctx, viewMinS, viewMaxS, nowMs);
+    this.drawSections(ctx,sim,viewMinS,viewMaxS,false);
 
     // 6. Radha Chowk finish threshold & painted road stencils
     this.drawRoadStencils(ctx, viewMinS, viewMaxS);
@@ -293,16 +327,10 @@ export class TopDownRenderer {
       const [x,y] = this.toScreen(this.route.x(s), s);
       const z = this.scaleAt(s);
       if (this.night) {
-        const pool = ctx.createRadialGradient(x,y,0,x,y,z*11);
-        pool.addColorStop(0,'#ffc86a70');
-        pool.addColorStop(.48,'#ffbd562e');
-        pool.addColorStop(1,'#ffc15c00');
-        ctx.fillStyle = pool;
-        ctx.fillRect(x-z*11,y-z*11,z*22,z*22);
+        const r = z * 11;
+        ctx.drawImage(this.lampGlow, x - r, y - r, r * 2, r * 2);
         if (this.rainy) {
-          const streak = ctx.createLinearGradient(x,y,x,y+z*10);
-          streak.addColorStop(0,'#ffe6ae6b'); streak.addColorStop(1,'#ffce8300');
-          ctx.fillStyle = streak;
+          ctx.fillStyle = '#ffe09b38';
           ctx.fillRect(x-z*2.25,y,z*.56,z*10);
         }
       } else {
@@ -437,6 +465,7 @@ export class TopDownRenderer {
     ctx.fillStyle = this.night ? '#05103842' : this.rainy ? '#99b7cf26' : sunGrad;
     ctx.fillRect(-60, -60, this.width + 120, this.height + 120);
 
+    this.rearView(ctx,sim,peers,focus);
     ctx.restore();
 
   }
@@ -557,17 +586,11 @@ export class TopDownRenderer {
       // Street-lamp pools, then our own beams.
       for (let s = Math.ceil((eyeS + 7) / 34) * 34; s < eyeS + 230; s += 34) {
         const z = this.scaleAt(s);
+        const r = z * 8;
+        const sy = Math.min(1, eyeH / (s - eyeS)) * 1.6;
         for (const side of [-1, 1]) {
           const [x, y] = this.toScreen(this.route.x(s) + side * 3.2, s);
-          const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, z * 8);
-          pool.addColorStop(0, 'rgba(255,200,106,.3)');
-          pool.addColorStop(1, 'rgba(255,193,92,0)');
-          ctx.save();
-          ctx.translate(x, y);
-          ctx.scale(1, Math.min(1, eyeH / (s - eyeS)) * 1.6);
-          ctx.fillStyle = pool;
-          ctx.fillRect(-z * 8, -z * 8, z * 16, z * 16);
-          ctx.restore();
+          ctx.drawImage(this.lampGlow, x - r, y - r * sy, r * 2, r * 2 * sy);
         }
       }
       const throwM = own && p.dipperOn ? 85 : 48, oneEyed = own && this.damage >= .45;
@@ -597,13 +620,17 @@ export class TopDownRenderer {
     this.drawLandscape(ctx, minS, maxS, 'upright');
     this.drawBuildings25D(ctx, minS, maxS);
     this.drawStructuresFP(ctx, minS, maxS);
+    this.drawSections(ctx,sim,minS,maxS,true);
 
     // Everything standing on the road is painted far to near. Along any forward
     // sight line distance grows with s, so one sort settles all overlaps.
     const queue: { s: number; draw: () => void }[] = [];
     const tiles = this.treeTiles();
     const lamp = this.night ? '#fff0b4' : T('#c4cbd0');
+    const tunnel = sections[sim.course].find(z => z.kind === 'tunnel');
+    const enclosed = (s:number) => tunnel && s >= tunnel.start && s <= tunnel.end;
     for (let s = Math.ceil(minS / 2) * 2; s <= eyeS + 270; s += 2) {
+      if (enclosed(s) || this.inside) continue;
       const far = s - eyeS > 130;
       if (far && s % 4) continue;
       const seed = Math.abs(Math.imul(s, 1597334677));
@@ -627,6 +654,7 @@ export class TopDownRenderer {
       } });
     }
     for (let s = Math.ceil(minS / 34) * 34; s < maxS - 60; s += 34) {
+      if (enclosed(s) || this.inside) continue;
       queue.push({ s, draw: () => {
         const z = this.scaleAt(s);
         const [x, y] = this.toScreen(this.route.x(s), s);
@@ -653,7 +681,7 @@ export class TopDownRenderer {
     // Concrete barrier between the highway and the service road, open at the slip ramps.
     const face = eyeX > this.route.x(eyeS) + TD_DIVIDER_X ? .32 : -.32;
     for (let seg = Math.floor(minS / 6) * 6; seg < eyeS + 190; seg += 6) {
-      if (TD_SERVICE_MERGES.some(z => seg + 6 > z.start && seg < z.end)) continue;
+      if (enclosed(seg) || TD_SERVICE_MERGES.some(z => seg + 6 > z.start && seg < z.end)) continue;
       queue.push({ s: seg + 3, draw: () => {
         const a = Math.max(seg, minS);
         this.drawRibbon(ctx, a, seg + 6, TD_DIVIDER_X - .32, TD_DIVIDER_X + .32, T('#eeebe2'), 6, .85);
@@ -710,7 +738,7 @@ export class TopDownRenderer {
       } });
     }
     for (const g of this.gantries()) {
-      if (g.s < nearS + 1 || g.s > maxS - 40) continue;
+      if (this.inside || enclosed(g.s) || g.s < nearS + 1 || g.s > maxS - 40) continue;
       queue.push({ s: g.s, draw: () => {
         const z = this.scaleAt(g.s), cx = this.route.x(g.s);
         const [lx, gy] = this.toScreen(cx + TD_MAIN_LEFT_EDGE - .6, g.s);
@@ -772,17 +800,9 @@ export class TopDownRenderer {
         ctx.globalAlpha = 1;
       } });
     };
-    const mirror: MirrorItem[] = [];
-    const behind = (kind: TDVehicleKind, color: string, s: number, lateral: number, lamps: boolean) => {
-      const d = focus.s - s;
-      if (d < 1.5 || d > 95) return;
-      const spec = TD_VEHICLE_SPECS[kind];
-      mirror.push({ x: lateral - focus.lateral, d, w: spec.width, h: spec.height, color: tone(color, Math.max(.5, this.shade)), lamps });
-    };
     for (const a of sim.agents) {
       vehicle(a.kind, a.color, a.s, a.lateral, a.heading, a.direction, a.braking, blinkLit ? a.blinker : 0,
         a.helmetColor, a.jacketColor, -a.lean, a.wrongSide);
-      if (a.direction === 1) behind(a.kind, a.color, a.s, a.lateral, this.night);
     }
     for (const { number, name, pose, ride, status, kind } of peers) {
       if (!pose || pose === focus) continue;
@@ -791,11 +811,9 @@ export class TopDownRenderer {
       vehicle(type, tint, pose.s, pose.lateral, pose.heading, 1, pose.braking,
         blinkLit && Math.abs(pose.heading) > .065 ? pose.heading > 0 ? 1 : -1 : 0, tint, '#1e293b', pose.lean ?? 0, false,
         number === 0 ? .33 : sim.solidRivals && status === 'racing' ? 1 : .64, number === 0 ? 'PB' : name || 'P' + number);
-      if (number !== 0) behind(type, tint, pose.s, pose.lateral, this.night);
     }
     if (!own) {
       vehicle(p.kind, p.paint, p.s, p.lateral, p.heading + p.spin, 1, p.braking, 0, '#facc15', '#1e293b', p.lean, p.dipperOn);
-      behind(p.kind, p.paint, p.s, p.lateral, this.night);
     }
     queue.sort((a, b) => b.s - a.s);
     for (const item of queue) item.draw();
@@ -863,11 +881,28 @@ export class TopDownRenderer {
       touch: touchRace,
       motion,
       shade: this.shade,
-      nav: Math.max(0, (this.route.length - focus.s) / 1000).toFixed(1) + ' km',
-      mirror,
+      nav: Math.max(0, (this.length - focus.s) / 1000).toFixed(1) + ' km',
     };
     if (focusIsBike) drawBikeCockpit(ctx, w, h, state);
     else drawCarCockpit(ctx, w, h, state);
+    ctx.restore();
+  }
+
+  private rearView(ctx:CanvasRenderingContext2D,sim:TopDownSim,peers:Racer[],focus:Pose) {
+    if (!this.showMirror || this.replaying) return;
+    const items:MirrorItem[]=[];
+    const add = (kind:TDVehicleKind,color:string,s:number,lateral:number,rival:boolean) => {
+      const d=focus.s-s;
+      if (d<1.5 || d>95 || (lateral<TD_DIVIDER_X)!==(focus.lateral<TD_DIVIDER_X)) return;
+      const spec=TD_VEHICLE_SPECS[kind];
+      items.push({x:lateral-focus.lateral,d,w:spec.width,h:spec.height,color,lamps:this.night||this.inside,rival});
+    };
+    for (const a of sim.agents) if (a.direction===1) add(a.kind,a.color,a.s,a.lateral,false);
+    for (const r of peers) if (r.pose && r.number && r.status==='racing')
+      add(r.kind??TD_PLAYER_SPECS[r.ride].kind,DRIVER_COLORS[(r.number-1)%DRIVER_COLORS.length],r.pose.s,r.pose.lateral,true);
+    ctx.save();
+    ctx.setTransform(this.dpr,0,0,this.dpr,0,0);
+    drawMirror(ctx,this.width,this.height,items,this.night||this.inside,this.rainy);
     ctx.restore();
   }
 
@@ -980,7 +1015,7 @@ export class TopDownRenderer {
     for (let s = Math.floor(s0 / 10) * 10; s < s1; s += 10) {
       const a = Math.max(s, s0), b = s + 3.8;
       if (b <= a) continue;
-      for (const lx of lanes) quad(a, b, lx, .08);
+      for (const lx of lanes) quad(a, b, this.laneMark(lx,a), .08);
       if (a < TD_MULA_START - 16 || a > TD_MULA_END + 16) quad(a, b, TD_SERVICE_CENTER, .07);
     }
     ctx.fill();
@@ -1012,7 +1047,7 @@ export class TopDownRenderer {
       ctx.fillText(st.text, 0, 0, z * 7.5);
       ctx.restore();
     }
-    const end = this.route.length;
+    const end = this.length;
     if (end > eyeS + 2 && end < eyeS + 400) {
       const cx = this.route.x(end);
       for (let row = 0; row < 2; row++) {
@@ -1133,7 +1168,7 @@ export class TopDownRenderer {
 
   private drawHighwaySurface(ctx: CanvasRenderingContext2D, minS: number, maxS: number, markings = true): void {
     const s0 = Math.max(-40, Math.floor(minS / 10) * 10);
-    const s1 = Math.min(this.route.length + 350, Math.ceil(maxS / 10) * 10);
+    const s1 = Math.min(this.length + 350, Math.ceil(maxS / 10) * 10);
 
     // Parallel Left & Right Service Roads (broken cleanly across Mula River Bridge)
     for (const [segA, segB] of [[s0, Math.min(s1, TD_MULA_START - 12)], [Math.max(s0, TD_MULA_END + 12), s1]] as const) {
@@ -1222,8 +1257,8 @@ export class TopDownRenderer {
       const cx0 = this.route.x(sA);
       const cx1 = this.route.x(sEnd);
       for (const lx of [-TD_MEDIAN_HALF - TD_LANE_WIDTH, -TD_MEDIAN_HALF - 2 * TD_LANE_WIDTH, TD_MEDIAN_HALF + TD_LANE_WIDTH, TD_MEDIAN_HALF + 2 * TD_LANE_WIDTH]) {
-        const [x0, y0] = this.toScreen(cx0 + lx, sA);
-        const [x1, y1] = this.toScreen(cx1 + lx, sEnd);
+        const [x0, y0] = this.toScreen(cx0 + this.laneMark(lx,sA), sA);
+        const [x1, y1] = this.toScreen(cx1 + this.laneMark(lx,sEnd), sEnd);
         ctx.moveTo(x0, y0);
         ctx.lineTo(x1, y1);
       }
@@ -1357,6 +1392,80 @@ export class TopDownRenderer {
     }
   }
 
+  private laneMark(lat: number,s: number) {
+    return lat<0 ? lat + insetAt(this.course,s)*(-lat-TD_MEDIAN_HALF)/(3*TD_LANE_WIDTH) : lat;
+  }
+
+  private drawSections(ctx: CanvasRenderingContext2D, sim: TopDownSim, near: number, far: number, fp: boolean) {
+    ctx.save();
+    // Paired points on the same section of pavement keep the guardrails,
+    // overhead lights and chevrons attached through changes in grade.
+    const point = (s:number, l:number, h=0) => this.toScreen(this.route.x(s)+l,s,h);
+    const panel = (a:number[], b:number[], c:number[], d:number[], fill:string) => {
+      ctx.fillStyle=fill; ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]);
+      ctx.lineTo(c[0],c[1]); ctx.lineTo(d[0],d[1]); ctx.closePath(); ctx.fill();
+    };
+    if (this.inside) {
+      ctx.fillStyle='#04112870'; ctx.fillRect(0,0,this.width,this.height);
+    }
+    for (const zone of sections[sim.course]) {
+      if (zone.end+55 < near || zone.start-55 > far) continue;
+      const tunnel = zone.kind==='tunnel';
+      const edge = (s:number) => TD_MAIN_LEFT_EDGE + insetAt(sim.course,s);
+      const step = 5;
+      for(let s=Math.min(zone.end+55,Math.floor(far/step)*step); s>Math.max(near,zone.start-55);s-=step) {
+        const t=Math.max(near,s-step), l=edge(s), m=edge(t);
+        const stripe = (s/step)%2===0;
+        const wall = tunnel && s>zone.start && s<=zone.end;
+        const height = wall ? (fp ? 5.4 : 1.6) : .8;
+        panel(point(s,l),point(t,m),point(t,m,height),point(s,l,height),wall?'#344353':stripe?'#fbc341':'#202d39');
+        panel(point(s,l,height),point(t,m,height),point(t,m-.42,height),point(s,l-.42,height),'#c0cccf');
+        if (wall) {
+          const r = -TD_MEDIAN_HALF;
+          panel(point(s,r),point(t,r),point(t,r,height),point(s,r,height),'#2a3a4b');
+          if (fp) {
+            panel(point(s,l,height),point(t,m,height),point(t,r,height),point(s,r,height),stripe?'#17232e':'#202c37');
+            if (stripe) for (const x of [-11,-4]) {
+              this.drawRibbon(ctx,t,t+.45,x-1,x+1,'#fff4c3',1,height-.06);
+            }
+          }
+          if (stripe) {
+            this.drawRibbon(ctx,t,s,m,m+.14,'#ffd267');
+            this.drawRibbon(ctx,t,s,r-.14,r,'#9decff');
+          }
+        }
+        if (zone.kind==='hairpin' && stripe && s<zone.end && s>zone.start-40) {
+          const [x,y]=point(s,l+.35,1.2), z=this.scaleAt(s);
+          ctx.fillStyle='#ffcd38';ctx.fillRect(x-z*.6,y-z*.86,z*1.2,z*1.3);
+          ctx.fillStyle='#101923';ctx.font='900 '+Math.max(1,z*1.6)+'px system-ui';ctx.textAlign='center';
+          ctx.fillText('›',x,y+z*.25);
+        }
+      }
+      if (tunnel && zone.start>near && zone.start<far) {
+        const [x,y]=point(zone.start,edge(zone.start),5.4);
+        const [right]=point(zone.start,-TD_MEDIAN_HALF,5.4);
+        const z=this.scaleAt(zone.start);
+        ctx.fillStyle='#172936';ctx.fillRect(x,y-z,right-x,z);
+        ctx.fillStyle='#ffe87b';ctx.textAlign='center';ctx.font='bold '+Math.max(1,z*.66)+'px system-ui';
+        ctx.fillText('↓    TUNNEL    ↓',(x+right)/2,y-z*.25);
+      }
+    }
+    for (const a of sim.agents) {
+      if (!a.incident || a.s<near || a.s-28>far || a.wreck) continue;
+      const side = a.lateral < -7 ? 1 : -1;
+      const light = Math.floor(this.clock/450)%2 === 0;
+      for (let i=0;i<6;i++) {
+        const s=a.s-a.halfL-2-i*3;
+        if(s<near) continue;
+        const [x,y]=point(s,a.lateral+side*(1.45-i*.58)),z=this.scaleAt(s);
+        ctx.fillStyle='#19232b';ctx.fillRect(x-.25*z,y-.06*z,.5*z,.13*z);
+        panel([x-.2*z,y],[x+.2*z,y],[x+.05*z,y-.58*z],[x-.05*z,y-.58*z],'#ff752b');
+        ctx.fillStyle=light?'#fff7a4':'white';ctx.fillRect(x-.13*z,y-.34*z,.26*z,.11*z);
+      }
+    }
+    ctx.restore();
+  }
+
   private drawRoadHazards(ctx: CanvasRenderingContext2D, minS: number, maxS: number, nowMs: number): void {
     // 1. PMRDA Pune Metro Line 3 Barricades closing Lane 2 (s = 1320..1480m)
     if (maxS > TD_METRO_WORK_START - 20 && minS < TD_METRO_WORK_END + 20) {
@@ -1410,7 +1519,7 @@ export class TopDownRenderer {
       { s: 575, lat: TD_FORWARD_LANES[1], text: 'RIVER BRIDGE' },
       { s: 1245, lat: TD_FORWARD_LANES[2], text: '◀ '+this.route.work.toUpperCase(), color: 'rgba(253, 224, 71, 0.78)' },
       { s: 2295, lat: TD_FORWARD_LANES[1], text: 'SPEED CAM · 100', color: 'rgba(253, 224, 71, 0.72)' },
-      { s: this.route.length - 8, lat: TD_FORWARD_LANES[1], text: this.route.name.toUpperCase() + ' · FINISH' },
+      { s: this.length - 8, lat: TD_FORWARD_LANES[1], text: this.route.name.toUpperCase() + ' · FINISH' },
     ];
   }
 
@@ -1431,11 +1540,11 @@ export class TopDownRenderer {
     }
 
     // Finish line checkered threshold at Radha Chowk (s = 3200m)
-    if (maxS > this.route.length - 15 && minS < this.route.length + 15) {
-      const cx = this.route.x(this.route.length);
-      const [lx, fy] = this.toScreen(cx + TD_MAIN_LEFT_EDGE, this.route.length);
-      const [rx] = this.toScreen(cx - TD_MEDIAN_HALF, this.route.length);
-      const sq = 0.8 * this.scaleAt(this.route.length);
+    if (maxS > this.length - 15 && minS < this.length + 15) {
+      const cx = this.route.x(this.length);
+      const [lx, fy] = this.toScreen(cx + TD_MAIN_LEFT_EDGE, this.length);
+      const [rx] = this.toScreen(cx - TD_MEDIAN_HALF, this.length);
+      const sq = 0.8 * this.scaleAt(this.length);
       for (let x = lx, idx = 0; x < rx; x += sq, idx++) {
         ctx.fillStyle = idx % 2 === 0 ? '#f8fafc' : '#111827';
         ctx.fillRect(x, fy - sq * 0.5, sq, sq * 0.5);
@@ -1649,10 +1758,14 @@ export class TopDownRenderer {
       this.roundRect(ctx, -w * 0.48, -l * 0.49, w * 0.96, l * 0.98, Math.min(w * 0.28, 6));
       ctx.fill();
 
-      // Metallic shoulders, moulded bonnet and reflective glass.
-      const finish=ctx.createLinearGradient(-w*.5,0,w*.5,0);
-      finish.addColorStop(0,'#0005');finish.addColorStop(.13,'#fff8');finish.addColorStop(.29,'#fff1');
-      finish.addColorStop(.7,'#0001');finish.addColorStop(.88,'#0004');finish.addColorStop(1,'#0009');
+      // Metallic shoulders, moulded bonnet and reflective glass (skip sub-pixel gradients on tiny far cars).
+      const rich = isPlayer || (w >= 16 && this.budget >= 1.1);
+      const finish = rich ? (() => {
+        const g = ctx.createLinearGradient(-w*.5,0,w*.5,0);
+        g.addColorStop(0,'#0005');g.addColorStop(.13,'#fff8');g.addColorStop(.29,'#fff1');
+        g.addColorStop(.7,'#0001');g.addColorStop(.88,'#0004');g.addColorStop(1,'#0009');
+        return g;
+      })() : '#0002';
       ctx.fillStyle=finish;ctx.fill();
       ctx.fillStyle='#172434';
       for(const side of [-1,1]){
@@ -1661,10 +1774,14 @@ export class TopDownRenderer {
         ctx.fillStyle='#172434';
       }
       ctx.fillRect(-w*.14,-l*.48,w*.28,l*.035);
-      const glass=ctx.createLinearGradient(-w*.38,-l*.25,w*.18,l*.25);
-      glass.addColorStop(0,'#141e2c');glass.addColorStop(.16,'#658396');glass.addColorStop(.23,'#39526a');
-      glass.addColorStop(.52,'#0a1624');glass.addColorStop(1,'#2b475e');
-      ctx.fillStyle=glass;
+      if (rich) {
+        const glass=ctx.createLinearGradient(-w*.38,-l*.25,w*.18,l*.25);
+        glass.addColorStop(0,'#141e2c');glass.addColorStop(.16,'#658396');glass.addColorStop(.23,'#39526a');
+        glass.addColorStop(.52,'#0a1624');glass.addColorStop(1,'#2b475e');
+        ctx.fillStyle=glass;
+      } else {
+        ctx.fillStyle='#17293c';
+      }
       this.roundRect(ctx, -w * 0.4, -l * 0.24, w * 0.8, l * 0.58, 4);
       ctx.fill();
 
@@ -1768,12 +1885,14 @@ export class TopDownRenderer {
     // 5. Glowing Brake Lights (tail) & Flashing Amber Turn Indicators!
     const tailY = l * 0.47;
     if ((braking || this.night) && !(isPlayer && this.damage>.54)) {
+      if (braking && this.budget >= 1) {
+        ctx.fillStyle = '#ff383044';
+        ctx.fillRect(-w * 0.48, tailY - 4.5, w * 0.36, 8.5);
+        ctx.fillRect(w * 0.12, tailY - 4.5, w * 0.36, 8.5);
+      }
       ctx.fillStyle = braking ? '#ff4735' : '#bd1820';
-      ctx.shadowColor = '#ef4444';
-      ctx.shadowBlur = this.budget < 1.1 ? 0 : braking ? 10 : 4;
       ctx.fillRect(-w * 0.42, tailY - 2, w * 0.24, 3.5);
       ctx.fillRect(w * 0.18, tailY - 2, w * 0.24, 3.5);
-      ctx.shadowBlur = 0;
     } else if (Math.abs(uy)<.35) {
       ctx.fillStyle = '#991b1b';
       ctx.fillRect(-w * 0.4, tailY - 1.5, w * 0.2, 2.5);
@@ -1782,12 +1901,14 @@ export class TopDownRenderer {
 
     if (blinker !== 0) {
       const bx = blinker < 0 ? -w * 0.46 : w * 0.34;
+      if (this.budget >= 1) {
+        ctx.fillStyle = '#f59e0b44';
+        ctx.fillRect(bx - 2, tailY - 4.5, w * 0.14 + 4, 8);
+        ctx.fillRect(bx - 2, -l * 0.49 - 2, w * 0.14 + 4, 8);
+      }
       ctx.fillStyle = '#fbbf24';
-      ctx.shadowColor = '#f59e0b';
-      ctx.shadowBlur = this.budget < 1.1 ? 0 : braking ? 10 : 4;
       ctx.fillRect(bx, tailY - 2.5, w * 0.14, 4);
       ctx.fillRect(bx, -l * 0.49, w * 0.14, 4);
-      ctx.shadowBlur = 0;
     }
 
     ctx.restore();
@@ -1795,11 +1916,11 @@ export class TopDownRenderer {
 
   private gantries(): Array<{ s: number; label: string; bg?: string }> {
     return [
-      { s: 115, label: this.route.code + '  |  ' + this.route.name.toUpperCase() + ' ' + ((this.route.length-115)/1000).toFixed(1) + ' KM' },
+      { s: 115, label: this.route.code + '  |  ' + this.route.name.toUpperCase() + ' ' + ((this.length-115)/1000).toFixed(1) + ' KM' },
       { s: 910, label: this.route.work.toUpperCase()+' AHEAD' },
-      { s: 2080, label: this.route.landmark.toUpperCase()+'  |  '+this.route.name.toUpperCase() + ' ' + ((this.route.length-2080)/1000).toFixed(1) + ' KM' },
-      { s: this.route.length, label: this.route.name.toUpperCase() + '  |  FINISH', bg: '#0b663a' },
-    ];
+      { s: 2080, label: this.route.landmark.toUpperCase()+'  |  '+this.route.name.toUpperCase() + ' ' + ((this.length-2080)/1000).toFixed(1) + ' KM' },
+      { s: this.length, label: this.route.name.toUpperCase() + '  |  FINISH', bg: '#0b663a' },
+    ].filter(g=>g.s<=this.length);
   }
 
   private drawOverheadStructures(ctx: CanvasRenderingContext2D, minS: number, maxS: number): void {

@@ -1,3 +1,4 @@
+import { crossingTime, orderFinishers, Series } from './RaceTiming';
 import { drawGrid, gridPosition, ROOM_CAPACITY } from '../src/topdown/RaceGrid';
 import { Rankings } from './Rankings';
 import { isCourse, isSky } from '../src/topdown/Courses';
@@ -124,7 +125,9 @@ export function raceServer(gameOrigin?: string) {
     playerContact: boolean;
     solidRound: boolean;
     publicRace: boolean;
-    nextPlace: number;
+    nextEntrant: number;
+    catchUp: boolean;
+    series?: Series;
     departedFinishers: Racer[];
     /** Server time the first racer finished this round, for the DNF grace period. */
     firstFinishAt: number | null;
@@ -144,6 +147,7 @@ export function raceServer(gameOrigin?: string) {
    * Non-host ready flags were cleared at race start; any set since (from the end screen) carry over. */
   function endRaceIfDone(room: Room, now: number): boolean {
     if (room.startsAt === null || room.members.some(member => member.status === 'racing')) return false;
+    room.series?.score([...room.members,...room.departedFinishers]);
     room.startsAt = null;
     room.firstFinishAt = null;
     room.sim.externalObstacles = [];
@@ -241,6 +245,10 @@ export function raceServer(gameOrigin?: string) {
       number: member.number,
       difficulty: room.sim.difficulty,
       handling: room.sim.handling,
+      catchUp: room.catchUp,
+      sprint: room.sim.sprint,
+      championship: !!room.series,
+      series: room.series,
       course: room.sim.course,
       sky: room.sim.sky,
       round: room.round,
@@ -249,8 +257,8 @@ export function raceServer(gameOrigin?: string) {
       serverContacts: member.overhead,
       playerContact: isRacing(room) ? room.solidRound : room.members.every(m => m.overhead) ? room.playerContact : undefined,
       departedFinishers: room.departedFinishers,
-      racers: room.members.map(({ number, gridSlot, name, ride, ready, pose, status, place, timeMs }) => ({
-        number, gridSlot,
+      racers: room.members.map(({ number, gridSlot, name, ride, ready, pose, status, place, timeMs, entrant, sectors }) => ({
+        number, gridSlot, entrant, sectors,
         name,
         ride,
         host: room.host.number === number,
@@ -277,7 +285,7 @@ export function raceServer(gameOrigin?: string) {
     if (!sessions.delete(member.token)) return;
     if (member.place !== undefined) {
       const { number, name, ride, status, place, timeMs } = member;
-      room.departedFinishers.push({ number, name, ride, status, place, timeMs, host: false, ready: false });
+      room.departedFinishers.push({ number, name, ride, status, place, timeMs, entrant:member.entrant, sectors:member.sectors, host: false, ready: false });
     }
     if (member.ws && member.ws.readyState === WebSocket.OPEN) {
       member.ws.close(1000, 'left');
@@ -341,7 +349,7 @@ export function raceServer(gameOrigin?: string) {
             r2(a.halfL),
           ]);
         }
-        const flags = (a.braking ? 1 : 0) | ((a.blinker + 1) << 1) | (member.overhead && a.hornTime ? 8 : 0);
+        const flags = (a.braking ? 1 : 0) | ((a.blinker + 1) << 1) | (member.overhead && a.hornTime ? 8 : 0) | ((a.incident ?? 0) << 4);
         dyn.push([
           a.id,
           r2(a.s),
@@ -483,6 +491,8 @@ export function raceServer(gameOrigin?: string) {
             if (msg.r !== room.round || room.startsAt === null || room.startsAt > now || member.status !== 'racing') {
               return;
             }
+            let sectorChanged = false;
+            let finishAt = now;
             const pose = parsePoseTuple(msg.p, room.sim.roadLength);
             if (pose) {
               // Cap forward progress at a plausible rate since the last accepted pose (or the start line).
@@ -505,15 +515,24 @@ export function raceServer(gameOrigin?: string) {
                     pose.s - START_S > limit * (now - room.startsAt) / 1000 + 20) member.checkpoint = -1;
                 else if (pose.s >= (member.checkpoint + 1) * room.sim.roadLength / 10) member.checkpoint++;
               }
+              const sectors = member.sectors ??= [];
+              const line = room.sim.roadLength*(sectors.length+1)/3;
+              if (sectors.length<2 && pose.s>=line) {
+                const at = crossingTime(prevS,pose.s,line,prevAt,now);
+                sectors.push(at-room.startsAt-(sectors[0] ?? 0));
+                sectorChanged = true;
+              }
+              finishAt = crossingTime(prevS,pose.s,room.sim.roadLength,prevAt,now);
               member.pose = pose;
               member.poseAt = now;
             }
             const minRaceMs = ((room.sim.roadLength - START_S) / MAX_PLAUSIBLE_SPEED) * 1000;
-            let statusChanged = false;
+            let statusChanged = sectorChanged;
             if (msg.st === 'finished' && pose && pose.s >= room.sim.roadLength && now - room.startsAt >= minRaceMs) {
               member.status = 'finished';
-              member.place = room.nextPlace++;
-              member.timeMs = now - room.startsAt;
+              member.timeMs = Math.max(Math.ceil(minRaceMs),finishAt-room.startsAt);
+              if (member.sectors?.length===2) member.sectors.push(member.timeMs-member.sectors[0]-member.sectors[1]);
+              orderFinishers([...room.members,...room.departedFinishers]);
               if (room.publicRace && member.checkpoint >= 10) {
                 rankings.add(board(room), { name: member.name, ride: member.ride, timeMs: member.timeMs });
               }
@@ -548,6 +567,12 @@ export function raceServer(gameOrigin?: string) {
               member.ready = msg.ready;
             }
             if (!room.publicRace && room.host === member && room.members.every(m => m.overhead)) {
+              if (typeof msg.sprint === 'boolean') room.sim.sprint = msg.sprint;
+              if (typeof msg.catchUp === 'boolean') room.catchUp = msg.catchUp;
+              if (typeof msg.championship === 'boolean' && (!room.series?.heat || room.series.completed)) {
+                if (msg.championship) room.series ??= new Series();
+                else room.series = undefined;
+              }
               if (isCourse(msg.course)) room.sim.course = msg.course;
               if (isSky(msg.sky)) room.sim.sky = msg.sky;
             }
@@ -577,13 +602,14 @@ export function raceServer(gameOrigin?: string) {
             room.round++;
             room.updated = room.startsAt = now + 3200;
             room.lastBroadcast = 0;
-            room.nextPlace = 1;
+            room.series?.start();
             room.departedFinishers = [];
             room.firstFinishAt = null;
             room.sim.externalObstacles = [];
             const grid = drawGrid(room.members.length, randomInt);
             for (const [index, player] of room.members.entries()) {
               player.gridSlot = grid[index];
+              player.sectors = [];
               player.status = 'racing';
               player.pose = undefined;
               player.poseAt = undefined;
@@ -682,7 +708,7 @@ export function raceServer(gameOrigin?: string) {
             if (existing.publicRace !== (data.publicRace === true)) {
               return reply(409, { error: existing.publicRace ? 'This room is public. Join it from Open rooms.' : 'Use the private room code to join.' });
             }
-            if (!data.overhead && (existing.sim.course !== 'city' || existing.sim.sky !== 'clear')) {
+            if (!data.overhead && (existing.sim.course !== 'city' || existing.sim.sky !== 'clear' || existing.sim.sprint || !existing.catchUp || existing.series)) {
               return reply(409, { error: 'Open this invite in the 2.5D game for this route or weather.' });
             }
             if (existing.members.length >= ROOM_CAPACITY) return reply(409, { error: `That room is full (${ROOM_CAPACITY}/${ROOM_CAPACITY} players).` });
@@ -726,12 +752,13 @@ export function raceServer(gameOrigin?: string) {
               playerContact: true,
               solidRound: false,
               publicRace: data.publicRace === true,
-              nextPlace: 1,
+              nextEntrant: 1, catchUp: true,
               departedFinishers: [],
               firstFinishAt: null,
             };
             rooms.set(code, room);
           }
+          member.entrant = room!.nextEntrant++;
           room!.members.push(member);
           sessions.set(member.token, { room: room!, member });
           broadcastRoom(room!, now);

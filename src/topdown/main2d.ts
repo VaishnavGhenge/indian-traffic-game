@@ -1,3 +1,5 @@
+import { RaceDirector, preciseTime, finishMargin } from './RaceDirector';
+import { mapOffset } from './RoadSections';
 import { canEditRoom, showRoomSetting } from './RoomSettings';
 import { DRIVER_COLORS, gridPosition, ROOM_CAPACITY } from './RaceGrid';
 import { awards, cups, standings } from './Championship';
@@ -19,7 +21,7 @@ import type {
   Pose,
   PoseTuple,
   Racer,
-  RaceStatus,
+  RaceStatus, RaceOptions,
   RoomView,
   Session,
 } from './LanProtocol';
@@ -170,6 +172,33 @@ camToggleBtn.addEventListener('click', () => {
 pauseFpvCheck.addEventListener('change', () => {
   setCameraView(pauseFpvCheck.checked ? 'fpv' : 'chase', true, false);
 });
+let director = new RaceDirector();
+let finishReplay = false;
+const cupResults = document.getElementById('cup-results')!;
+const rules = document.getElementById('race-rules')!;
+const sprint = document.querySelector<HTMLInputElement>('#room-sprint')!;
+const recovery = document.querySelector<HTMLInputElement>('#room-recovery')!;
+const championship = document.querySelector<HTMLInputElement>('#room-series')!;
+const board = document.getElementById('series-board')!;
+function changeRules(patch: RaceOptions) {
+  if (session && state==='menu' && canEditRoom(session.room)) configureLan(patch);
+}
+sprint.onchange = () => changeRules({sprint:sprint.checked});
+recovery.onchange = () => changeRules({catchUp:recovery.checked});
+championship.onchange = () => changeRules({championship:championship.checked});
+function syncRules(room: RoomView) {
+  rules.classList.toggle('hidden',!!room.publicRace || room.playerContact===undefined);
+  sprint.checked=!!room.sprint;
+  recovery.checked=room.catchUp!==false;
+  championship.checked=!!room.championship;
+  const series=room.series;
+  sprint.disabled=recovery.disabled=!canEditRoom(room);
+  championship.disabled=!canEditRoom(room) || !!(series?.heat && !series.completed);
+  const status=series ? (series.completed?'Final standings': 'Next race '+Math.min(3,series.heat+1)+'/3') +
+    ' · '+(series.standings.map(r=>r.name+' '+r.points).join(' · ') || '25 / 18 / 15 / 12 / 10 / 8 / 6 / 4 pts') : '';
+  board.textContent=(room.host?'':'Set by host · ')+(room.sprint?'2 km sprint':'Full route')+
+    (status?'\n'+status:'');
+}
 let replay = new RaceReplay();
 const replayBtn = document.getElementById('replay-btn')!;
 const exitReplay = document.getElementById('exit-replay')!;
@@ -183,7 +212,7 @@ function stopReplay() {
   replayBtn.focus();
 }
 replayBtn.onclick = () => {
-  replay.play(performance.now());
+  replay.play(performance.now(),finishReplay);
   overhead.replaying = true;
   shot.className = '';
   document.body.classList.add('watching-replay');
@@ -394,6 +423,7 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
     track.rxAt = now;
     track.agent.speed = speed;
     track.agent.braking = (flags & 1) === 1;
+    track.agent.incident = (flags >> 4) & 3;
     track.agent.hornTime = flags & 8 ? .24 : 0;
     track.agent.blinker = (((flags >> 1) & 3) - 1) as -1 | 0 | 1;
     if (!track.initialized) {
@@ -506,20 +536,21 @@ function boardKey() {
 }
 function refreshEvent() {
   const route = courses[sim.course];
-  minimap.setRoute(route.length, route.x);
+  minimap.setRoute(sim.roadLength, sim.course === 'hills' ? s => route.x(s)+mapOffset(s) : route.x);
   courseSelect.value = sim.course;
   skySelect.value = sim.sky;
   document.querySelectorAll('.route-shield').forEach(el => el.textContent = route.code);
   document.querySelector('.board-origin')!.textContent = 'River Bridge → ' + route.name;
   document.querySelector('.board-distance')!.textContent = route.detail;
-  document.querySelector('.board-km strong')!.textContent = (route.length / 1000).toFixed(1);
+  document.querySelector('.board-km strong')!.textContent = (sim.roadLength / 1000).toFixed(1);
   document.querySelector('.navigation-strip')!.setAttribute('aria-label', 'Route to ' + route.name);
   document.querySelector('.nav-dest')!.textContent = route.name;
   markers.forEach((m,i) => {
     if (i === 1) m.name = route.work;
     if (i === 2) m.name = route.landmark;
-    if (i === markers.length - 1) { m.s = route.length; m.name = route.name; }
-    m.el.style.setProperty('--marker-position', (100 * m.s / route.length) + '%');
+    if (i === markers.length - 1) { m.s = sim.roadLength; m.name = route.name; }
+    m.el.classList.toggle('hidden',i<markers.length-1 && m.s>=sim.roadLength);
+    m.el.style.setProperty('--marker-position', (100 * m.s / sim.roadLength) + '%');
   });
   const best = career.data.boards[boardKey()]?.rows[0];
   ghostCheck.disabled = !best;
@@ -800,7 +831,7 @@ function renderLanResults(room: RoomView): void {
   const me = room.racers.find(r => r.number === room.number);
   const winner = order.find(r => r.place === 1);
   const stillRacing = room.racers.filter(r => r.status === 'racing').length;
-  const key = JSON.stringify([over, raceStatus, order.map(r => [r.number, r.name, r.status, r.place, r.timeMs,
+  const key = JSON.stringify([over, raceStatus, room.series, order.map(r => [r.number, r.name, r.status, r.place, r.timeMs,
     r.status === 'racing' ? Math.round((r.pose?.s ?? 0) / 100) : 0])]);
   if (key === lastResultsKey) return;
   lastResultsKey = key;
@@ -809,7 +840,7 @@ function renderLanResults(room: RoomView): void {
   if (me?.status === 'finished' && me.place && me.timeMs !== undefined) {
     endBadge.textContent = me.place === 1 ? 'Winner' : 'Finished';
     endBadge.classList.remove('crash');
-    endTitle.textContent = `${ordinal(me.place)} · ${formatTime(me.timeMs / 1000)}`;
+    endTitle.textContent = `${ordinal(me.place)} · ${preciseTime(me.timeMs)}`;
   } else if (raceStatus === 'finished') {
     endBadge.textContent = 'Finished';
     endBadge.classList.remove('crash');
@@ -832,12 +863,27 @@ function renderLanResults(room: RoomView): void {
   if (winner && winner.timeMs !== undefined) {
     const you = winner.number === room.number ? ' (you)' : '';
     lanWinner.textContent = over
-      ? `Winner: ${winner.name}${you} · ${formatTime(winner.timeMs / 1000)}`
-      : `${winner.name}${you} won in ${formatTime(winner.timeMs / 1000)}. Waiting for the others…`;
+      ? `Winner: ${winner.name}${you} · ${preciseTime(winner.timeMs)}`
+      : `${winner.name}${you} won in ${preciseTime(winner.timeMs)}. Waiting for the others…`;
   } else {
     lanWinner.textContent = over ? 'Nobody finished this race.' : 'No finisher yet.';
   }
+  lanWinner.textContent += finishMargin(order);
   lanWinner.classList.remove('hidden');
+  const series=room.series;
+  const podium = series?.completed && series.standings[0]?.points>0;
+  const lines:string[]=[];
+  if (series && over) {
+    lines.push(podium ? '🏆 CHAMPION · '+series.standings[0].name : series.completed ? 'No finishers' : 'Championship · Race '+series.heat+'/3');
+    const medals = ['1st', '2nd', '3rd'];
+    lines.push(series.standings.map((r,i)=> (series.completed && medals[i] ? medals[i] : (i+1)+'.')+' '+r.name+' · '+r.points+' pts'+(series.completed && r.wins ? ' ('+r.wins+'W)' : '')).join('   /   '));
+  }
+  if (over) {
+    const sectors = [0,1,2].map(i=>order.filter(r=>r.sectors?.[i]).sort((a,b)=>a.sectors![i]-b.sectors![i])[0]);
+    if (sectors.every(Boolean)) lines.push('Fastest sectors · '+sectors.map((r,i)=>'S'+(i+1)+' '+r.name+' '+(r.sectors![i]/1000).toFixed(2)+'s').join(' / '));
+  }
+  cupResults.textContent=lines.join('\n');
+  cupResults.classList.toggle('hidden',!lines.length);
 
   lanResults.replaceChildren();
   lanResults.classList.toggle('final', over);
@@ -855,7 +901,7 @@ function renderLanResults(room: RoomView): void {
     const time = document.createElement('strong');
     time.className = 'mono';
     time.textContent = r.place && r.timeMs !== undefined
-      ? formatTime(r.timeMs / 1000)
+      ? preciseTime(r.timeMs)
       : r.status === 'racing'
         ? `${(Math.max(0, sim.roadLength - (r.pose?.s ?? 0)) / 1000).toFixed(1)} km to go`
         : racerOutcome(r);
@@ -970,6 +1016,7 @@ function refreshSpectate(room: RoomView): void {
 function acceptRoom(room: RoomView): void {
   if (!session) return;
   session.room = room;
+  sim.sprint = !!room.sprint;
   sim.course = room.course ?? 'city';
   sim.sky = room.sky ?? 'clear';
   // Everyone in the room races on the host's driving difficulty.
@@ -1027,6 +1074,7 @@ function acceptRoom(room: RoomView): void {
     contactState.textContent = room.playerContact ? 'On' : 'Ghosts';
     lanRoomCode.textContent = room.code;
     renderRoster(room);
+    syncRules(room);
     syncDiffUI(room.difficulty, !canEditRoom(room));
     syncHandlingUI(room.handling ?? 'easy');
     for (const button of vehicleBtns) button.disabled = running;
@@ -1101,7 +1149,7 @@ function handleLanMessage(msg: LanServerMsg): void {
   }
 }
 
-function configureLan(patch: { course?: Course; sky?: Sky; playerContact?: boolean; ride?: TDPlayerRideId; difficulty?: TDDifficulty; handling?: TDHandling; ready?: boolean }): void {
+function configureLan(patch: RaceOptions & { course?: Course; sky?: Sky; playerContact?: boolean; ride?: TDPlayerRideId; difficulty?: TDDifficulty; handling?: TDHandling; ready?: boolean }): void {
   if (!session || !lanSocket) return;
   lanSocket.send({ t: 'cfg', ...patch });
 }
@@ -1267,6 +1315,7 @@ function leaveLan(message?: string): void {
   goBannerUntil = 0;
   tabSolo.disabled = false;
   courseSelect.disabled = skySelect.disabled = false;
+  sim.sprint = false;
   syncHandlingUI(soloHandling);
   lanRoom.classList.add('hidden');
   lanSetup.classList.remove('hidden');
@@ -1419,6 +1468,8 @@ function startRun(): void {
   resetSpectate();
   resetTouchControls();
   sound.init();
+  director = new RaceDirector();
+  cupResults.classList.add('hidden');
   const localRacer = session?.room.racers.find(racer => racer.number === session?.room.number);
   sim.loadout = session ? undefined : career.build(soloCar);
   const activeRide = localRacer?.ride ?? sim.loadout?.id ?? selectedRide;
@@ -1488,7 +1539,8 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
   shot.className = outcome === 'finished' ? 'flag-shot' : '';
   shot.textContent = 'Finish · ' + formatTime(elapsed);
   replayBtn.classList.toggle('hidden', !replay.available);
-  replayBtn.textContent = replay.hasCrash ? 'Crash replay' : outcome === 'finished' ? 'Finish replay' : 'Watch replay';
+  finishReplay = outcome==='finished';
+  replayBtn.textContent = finishReplay ? 'Finish replay' : replay.hasCrash ? 'Crash replay' : 'Watch replay';
   sound.setHorn(false);
   sound.stopEngine();
   resetTouchControls();
@@ -2151,6 +2203,7 @@ function loop(now: number): void {
   } else {
     minimap.update([]);
   }
+  overhead.showMirror = state === 'playing';
   overhead.opening = state !== 'playing' ? 0 : session ? Math.min(1,countdown/3000) : Math.max(0,1-elapsed/1.5);
   if (overhead.replaying) {
     const frame = replay.sample(sim,now);
@@ -2165,7 +2218,7 @@ function loop(now: number): void {
 
 function advanceRace(dt: number, now: number, frameInput: TDInput): void {
   rivals?.step(sim, dt, elapsed + dt);
-  if (session) sim.updateRecovery(peers);
+  if (session) sim.updateRecovery(session.room.catchUp===false ? [] : peers);
   else if (rivals) sim.updateRecovery(rivals.cars.map(car => car.racer));
   const res = sim.step(dt, frameInput, true, !!session);
   if (!session) career.record(elapsed + dt, sim.player);
@@ -2250,6 +2303,12 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
     }
   }
 
+  const wasBoosting = sim.player.boostTimer > 0;
+  const cleanPass = director.reward(sim.player,sim.agents,elapsed,res.impact!=='none',res.nearMiss);
+  if (!wasBoosting && sim.player.boostTimer > 0) sound.playBoost();
+  if (cleanPass && !res.nearMiss) showToast('CLEAN PASS · +0.8s BOOST');
+  const alert = director.alert(sim.player,elapsed,sim.roadLength,rivals ? rivals.cars.map(c=>c.racer) : peers,session?.room);
+  if (alert && toastTimer<=0 && !res.nearMiss) showToast(alert);
   // Near miss
   if (res.nearMiss) {
     nearMisses++;
@@ -2260,9 +2319,6 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
     const bonusSec = dbl ? 3.0 : 1.5;
     const pts = (dbl ? 300 : 150) * combo;
     if (!session && !rivals) timeLeft += bonusSec;
-    if (sim.player.boostTimer > 0) {
-      sim.player.boostTimer = Math.min(7.5, sim.player.boostTimer + 1.2);
-    }
     score += pts;
     sound.playChime(1 + combo * 0.08);
     hudCombo.textContent = `×${combo}`;

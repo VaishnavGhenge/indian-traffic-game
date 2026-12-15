@@ -132,6 +132,13 @@
                   <span>Player collisions</span>
                   <small id="contact-state"></small>
                 </label>
+                <fieldset class="race-rules hidden" id="race-rules">
+                  <legend>Race rules</legend>
+                  <label><input type="checkbox" id="room-sprint">Sprint · 2 km</label>
+                  <label><input type="checkbox" id="room-recovery" checked>Catch-up</label>
+                  <label><input type="checkbox" id="room-series">Championship · 3 races</label>
+                  <output id="series-board"></output>
+                </fieldset>
                 <p id="lan-status" class="lan-status" role="status">Waiting for players to join…</p>
 
                 <div id="lan-actions" class="lan-actions">
@@ -381,6 +388,7 @@
           <h1 id="end-title">Finish line crossed</h1>
           <p id="end-subtitle" class="receipt-note"></p>
           <p id="lan-winner" class="lan-winner hidden"></p>
+          <div id="cup-results" class="hidden" aria-live="polite"></div>
           <div id="lan-results" class="lan-results-list hidden"></div>
           <p id="solo-summary" class="hidden"></p>
           <dl class="receipt-stats">

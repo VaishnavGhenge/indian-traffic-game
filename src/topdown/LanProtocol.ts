@@ -32,12 +32,14 @@ export type AgentMeta = [
 ];
 
 /** Dynamic traffic frame sent at 25Hz:
- * [id, s, lateral, speed, heading, steeringAngle, flags(braking | (blinker+1)<<1 | horn<<3), lean, headYaw] */
+ * [id, s, lateral, speed, heading, steeringAngle, flags(braking | (blinker+1)<<1 | horn<<3 | incident<<4), lean, headYaw] */
 export type AgentDyn = [number, number, number, number, number, number, number, number, number];
 
 export type Racer = {
   kind?: TDVehicleKind;
   gridSlot?: number;
+  entrant?: number;
+  sectors?: number[];
   number: number;
   name: string;
   ride: TDPlayerRideId;
@@ -52,7 +54,10 @@ export type Racer = {
 
 export type PublicRoom = { code: string; course: Course; sky: Sky; difficulty: TDDifficulty; drivers: number };
 export type RankedTime = { name: string; ride: TDPlayerRideId; timeMs: number };
-export type RoomView = {
+export type SeriesStanding = { entrant:number; name:string; points:number; wins:number; finishes:number; time:number };
+export type RaceOptions = { sprint?: boolean; catchUp?: boolean; championship?: boolean };
+export type RoomView = RaceOptions & {
+  series?: { heat:number; completed:boolean; standings:SeriesStanding[] };
   publicRace?: boolean;
   code: string;
   host: boolean;
@@ -83,7 +88,7 @@ export type LanServerMsg =
 export type LanClientMsg =
   | { t: 'auth'; token: string }
   | { t: 'pose'; r: number; p: PoseTuple; st: RaceStatus; motion?: [number, number]; signals?: number; ack?: number }
-  | { t: 'cfg'; course?: Course; sky?: Sky; playerContact?: boolean; ride?: TDPlayerRideId; difficulty?: TDDifficulty; handling?: TDHandling; ready?: boolean; name?: string }
+  | RaceOptions & { t: 'cfg'; course?: Course; sky?: Sky; playerContact?: boolean; ride?: TDPlayerRideId; difficulty?: TDDifficulty; handling?: TDHandling; ready?: boolean; name?: string }
   | { t: 'start' }
   /** Spectating: centre this client's traffic window on racer number n (null = own position). */
   | { t: 'watch'; n: number | null }

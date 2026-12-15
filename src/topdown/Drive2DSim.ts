@@ -1,6 +1,8 @@
+import { hairpinCurvature } from './RoadSections';
+import { TD_HANDLING } from './TopDownTypes';
 import type { Body, Kick } from './HighwayContact';
 import { TopDownSim, type TDInput, type TDStepResult } from './TopDownSim';
-import { wet } from './Courses';
+import { courses, wet } from './Courses';
 
 /** Highway driving assistance for the overhead racer. Keep traffic, collisions,
  * reverse and handbrake physics in the base simulation. */
@@ -80,6 +82,11 @@ export class Drive2DSim extends TopDownSim {
     } else {
       p.spin = this.spinRate = 0;
     }
+    if (active && !p.reverse && input.handbrake && p.vLong>8 && p.kind!=='pulsar') {
+      const axis=input.steerAxis ?? Number(input.right)-Number(input.left);
+      const rotation=this.spec.drivetrain==='rwd' ? 1.38 : this.spec.drivetrain==='awd' ? .85 : 1;
+      this.spinRate += (axis * rotation * (wet(this.sky)?1.18:1) - this.spinRate)*Math.min(1,dt*9);
+    }
     const assist = active && !sliding && !p.reverse && !input.handbrake;
     if (assist) {
       const axis = input.steerAxis ?? Number(input.right) - Number(input.left);
@@ -98,8 +105,23 @@ export class Drive2DSim extends TopDownSim {
         if (p.leanRate * axis < 0) p.leanRate *= Math.exp(-20 * dt);
       }
       if (p.steerCmd * axis < 0) p.steerCmd = 0;
-      const response = (counter || !axis ? 52 : 36) * (wet(this.sky) ? .69 : 1) * (1 - .35 * this.damage);
-      const yawLimit = (wet(this.sky) ? .78 : 1) * (1 - .22 * this.damage) * Math.min(counter ? 2.5 : 1.8, (counter ? 40 : axis ? 23 : 39) / speed);
+      const inertia = Math.min(1.28,Math.max(.82, this.spec.massKg / 1200));
+      const response = (counter || !axis ? 52 : 36) / inertia * (wet(this.sky) ? .69 : 1) * (1 - .35 * this.damage);
+      let yawLimit = (wet(this.sky) ? .78 : 1) * (1 - .22 * this.damage) * Math.min(counter ? 2.5 : 1.8, (counter ? 40 : axis ? 23 : 39) / speed);
+      // The rack can respond quickly on a straight, but the tyres must
+      // sustain the corner. Front-drive acceleration spends front grip.
+      const { x } = courses[this.course];
+      const curvature = (x(p.s+4)-2*x(p.s)+x(p.s-4))/16 + hairpinCurvature(this.course,p.s);
+      const drive = this.spec.drivetrain;
+      const traction = input.brake ? .79 : !input.throttle ? 1 :
+        drive === 'fwd' ? .91 : drive === 'awd' ? .99 : .95;
+      const grip = 9.81*this.spec.tireGrip*traction*TD_HANDLING[this.handling].grip*
+        (wet(this.sky) ? .72 : 1)*(1-.18*this.damage);
+      const demand = speed*speed*Math.abs(curvature)/grip;
+      if (demand > .72 && axis*curvature>0) {
+        const blend = Math.min(1,(demand-.72)/.28);
+        yawLimit += (Math.min(yawLimit,grip/speed)-yawLimit)*blend;
+      }
       // Centre the wheels on release. Only assisted settings correct
       // heading relative to the road, otherwise a bend steers the car.
       const error = target - p.heading * (axis ? 1 : this.steeringReturn());

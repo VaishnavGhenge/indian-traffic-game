@@ -522,7 +522,7 @@ function drawRider(ctx: Ctx, P: Project, px: number, o: TrafficLook): void {
 }
 
 /** A vehicle seen in the rear-view mirror. */
-export interface MirrorItem { x: number; d: number; w: number; h: number; color: string; lamps: boolean }
+export interface MirrorItem { x: number; d: number; w: number; h: number; color: string; lamps: boolean; rival?: boolean }
 
 export interface CockpitState {
   kind: TDVehicleKind;
@@ -545,7 +545,7 @@ export interface CockpitState {
   motion: boolean;
   shade: number;
   nav: string;
-  mirror: MirrorItem[];
+
 }
 
 function forearm(ctx: Ctx, hx: number, hy: number, sx: number, sy: number, r: number, grip: number, shade: number) {
@@ -650,41 +650,6 @@ export function drawCarCockpit(ctx: Ctx, w: number, h: number, s: CockpitState):
   ctx.beginPath(); ctx.moveTo(w + 2, yD + h * .05); ctx.lineTo(w + 2, -2); ctx.lineTo(w * .945, -2); ctx.lineTo(w * .9, yD + h * .05); ctx.fill();
   ctx.beginPath(); ctx.moveTo(-2, -2); ctx.lineTo(w + 2, -2); ctx.lineTo(w + 2, h * .02);
   ctx.quadraticCurveTo(cx, h * .042, -2, h * .02); ctx.fill();
-
-  // Rear-view mirror shows what is closing from behind.
-  if (w >= 700 && !portrait) {
-    const mw = Math.min(250, w * .17), mh = mw * .3, mx = cx - span * .19 - mw / 2, my = h * .105;
-    ctx.fillStyle = '#080b10';
-    ctx.fillRect(mx + mw * .46, h * .03, mw * .08, my - h * .03 + 2);
-    rr(ctx, mx - 4, my - 4, mw + 8, mh + 8, 9); ctx.fill();
-    ctx.save();
-    rr(ctx, mx, my, mw, mh, 6); ctx.clip();
-    const sky = ctx.createLinearGradient(0, my, 0, my + mh * .5);
-    sky.addColorStop(0, s.night ? '#070d1f' : s.wet ? '#5f7686' : '#6aa9cf');
-    sky.addColorStop(1, s.night ? '#1d2747' : s.wet ? '#93a6ae' : '#f3d9ac');
-    ctx.fillStyle = sky; ctx.fillRect(mx, my, mw, mh * .5);
-    ctx.fillStyle = s.night ? '#10151d' : s.wet ? '#343d48' : '#4a515b';
-    ctx.fillRect(mx, my + mh * .48, mw, mh * .52);
-    const f = mw * 1.25, hy = my + mh * .48;
-    ctx.strokeStyle = 'rgba(236,238,230,.5)'; ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (const lane of [-1, 1]) { ctx.moveTo(mx + mw / 2, hy); ctx.lineTo(mx + mw / 2 + lane * mw * .55, my + mh); }
-    ctx.stroke();
-    for (const it of [...s.mirror].sort((a, b) => b.d - a.d)) {
-      const k = f / (it.d + 3.5), x = mx + mw / 2 + it.x * k, yb = hy + 1.15 * k;
-      const vw = Math.max(2, it.w * k), vh = Math.max(2, it.h * k);
-      ctx.fillStyle = it.color; rr(ctx, x - vw / 2, yb - vh, vw, vh, vw * .15); ctx.fill();
-      ctx.fillStyle = '#0c151f'; ctx.fillRect(x - vw * .36, yb - vh * .88, vw * .72, vh * .32);
-      if (it.lamps) {
-        ctx.fillStyle = '#fff7cf';
-        ctx.fillRect(x - vw * .46, yb - vh * .42, vw * .2, Math.max(1, vh * .14));
-        ctx.fillRect(x + vw * .26, yb - vh * .42, vw * .2, Math.max(1, vh * .14));
-      }
-    }
-    ctx.fillStyle = 'rgba(255,255,255,.07)';
-    ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx + mw * .4, my); ctx.lineTo(mx + mw * .22, my + mh); ctx.lineTo(mx, my + mh); ctx.fill();
-    ctx.restore();
-  }
 
   // Dashboard with a hooded cluster ahead of the driver.
   const R = Math.min(h * (s.touch ? .17 : .2), w * .29);
@@ -883,4 +848,51 @@ export function drawBikeCockpit(ctx: Ctx, w: number, h: number, s: CockpitState)
   ctx.restore();
   ctx.restore();
   chargeMeter(ctx, cx, h * .665 + drop, Math.min(150, w * .3), s);
+}
+
+export function drawMirror(ctx: CanvasRenderingContext2D, w:number, h:number, items:MirrorItem[], night:boolean, wet:boolean) {
+  const portrait = w<h;
+  const mw = Math.min(204, Math.max(106, w * (portrait ? .34 : .16)));
+  const mh = mw * .28;
+  const mx = (w - mw) / 2;
+  const my = portrait ? 98 : h < 480 ? 68 : 112;
+  const closeThreat = items.some(it => it.d < 15);
+  ctx.save();
+  ctx.fillStyle='#0a121a';
+  rr(ctx, mx - 4, my - 4, mw + 8, mh + 8, 9); ctx.fill();
+  ctx.strokeStyle = closeThreat ? '#ff6956cc' : 'rgba(255,255,255,.22)';
+  ctx.lineWidth = closeThreat ? 1.8 : 1;
+  ctx.stroke();
+    ctx.save();
+    rr(ctx, mx, my, mw, mh, 6); ctx.clip();
+    const sky = ctx.createLinearGradient(0, my, 0, my + mh * .5);
+    sky.addColorStop(0, night ? '#070d1f' : wet ? '#5f7686' : '#6aa9cf');
+    sky.addColorStop(1, night ? '#1d2747' : wet ? '#93a6ae' : '#f3d9ac');
+    ctx.fillStyle = sky; ctx.fillRect(mx, my, mw, mh * .5);
+    ctx.fillStyle = night ? '#10151d' : wet ? '#343d48' : '#4a515b';
+    ctx.fillRect(mx, my + mh * .48, mw, mh * .52);
+    const f = mw * .92, hy = my + mh * .48;
+    ctx.strokeStyle = 'rgba(236,238,230,.5)'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const lane of [-1, 1]) { ctx.moveTo(mx + mw / 2, hy); ctx.lineTo(mx + mw / 2 + lane * mw * .55, my + mh); }
+    ctx.stroke();
+    for (const it of items.sort((a, b) => b.d - a.d)) {
+      const k = f / (it.d + 3.5), x = mx + mw / 2 + it.x * k, yb = hy + 1.15 * k;
+      const vw = Math.max(2, it.w * k), vh = Math.max(2, it.h * k);
+      ctx.fillStyle = it.color; rr(ctx, x - vw / 2, yb - vh, vw, vh, vw * .15); ctx.fill();
+      ctx.fillStyle = '#0c151f'; ctx.fillRect(x - vw * .36, yb - vh * .88, vw * .72, vh * .32);
+      if (it.rival) {
+        ctx.fillStyle = '#ffda53';
+        ctx.fillRect(x-4,Math.max(my+2,yb-vh-4),8,2);
+      }
+      if (it.lamps) {
+        ctx.fillStyle = '#fff7cf';
+        ctx.fillRect(x - vw * .46, yb - vh * .42, vw * .2, Math.max(1, vh * .14));
+        ctx.fillRect(x + vw * .26, yb - vh * .42, vw * .2, Math.max(1, vh * .14));
+      }
+    }
+    ctx.fillStyle = 'rgba(255,255,255,.07)';
+    ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx + mw * .4, my); ctx.lineTo(mx + mw * .22, my + mh); ctx.lineTo(mx, my + mh); ctx.fill();
+    ctx.restore();
+  ctx.restore();
 }

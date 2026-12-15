@@ -5,6 +5,7 @@ const vite = await createServer({configFile:false,server:{middlewareMode:true,hm
 try {
   const { Drive2DSim } = await vite.ssrLoadModule('/src/topdown/Drive2DSim.ts');
   const { TopDownSim } = await vite.ssrLoadModule('/src/topdown/TopDownSim.ts');
+  const { hairpinCurvature } = await vite.ssrLoadModule('/src/topdown/RoadSections.ts');
   const { courses } = await vite.ssrLoadModule('/src/topdown/Courses.ts');
   const gas = {throttle:true, brake:false, left:false, right:false, horn:false, dipper:false};
   function drive(course='city', handling='easy', lateral=-7.15, speed=80, s=100) {
@@ -29,7 +30,7 @@ try {
       let error=0;
       for(let i=0;i<60*250 && p.s<length;i++) {
         const s=p.s+6;
-        const bend=(x(s+4)-2*x(s)+x(s-4))/16;
+        const bend=(x(s+4)-2*x(s)+x(s-4))/16 + hairpinCurvature(course,s);
         const steerAxis=Math.max(-1,Math.min(1,-.35*(p.lateral+7.15)-5*p.heading+30*bend));
         sim.step(1/60,{...gas,throttle:p.vLong<20,steerAxis},true,true);
         error=Math.max(error,Math.abs(p.lateral+7.15));
