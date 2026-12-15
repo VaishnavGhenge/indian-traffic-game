@@ -189,12 +189,35 @@
 .board-body .lan-panel {background:#0b121e;border-radius:12px}
 .board-body .lan-panel .secondary-btn {background:#1e2a3c}
 .board-body .lan-panel .secondary-btn::before {display:none}
-@media(min-width:851px) and (max-height:765px) {
-  #start-screen .board-body {padding-block:14px 0}
-  .board-body :is(.event-grid,.board-options,.setup-head,.mode-tabs) {margin-bottom:12px}
-  .board-body .event-grid {row-gap:10px}
-  .board-body .car-specs-card {margin-top:8px}
-  .board-body .car-specs-head {margin-bottom:6px}
+/* Let the space between groups grow with the available laptop height. */
+.board-body .board-footer:not(:has(details[open])) {
+  display:flex;align-items:center;justify-content:space-between;gap:6px;
+}
+@media(min-width:851px) and (max-height:930px) {
+  #start-screen .board-body {
+    --space:clamp(6px,calc(6vh - 37px),18px);
+    padding-block:var(--space) 4px;
+  }
+  .board-body :is(.event-grid,.board-options,.setup-head,.mode-tabs) {margin-bottom:var(--space)}
+  .board-body .event-grid {row-gap:clamp(6px,calc(4vh - 23px),14px)}
+  .board-body .event-grid label {gap:4px}
+  .board-body .section-label {margin-bottom:5px}
+  .board-body .car-specs-card {margin-top:7px}
+  .board-body .car-specs-head {margin-bottom:5px}
+  .board-body .race-select select {height:44px}
+  .board-body .event-grid .ghost-toggle {min-height:44px}
+  .board-body .seg-btn {min-height:clamp(38px,calc(5vh - 1px),46px)}
+  #start-screen #start-btn {min-height:clamp(44px,6vh,56px)}
+  #start-screen #solo-actions {padding-block:3px}
+}
+@media(min-width:851px) and (max-height:745px) {
+  .board-body :is(.density,.handling,.view-mode) {
+    display:grid;grid-template-columns:94px minmax(0,1fr);align-items:center;
+  }
+  .board-body :is(.density,.handling,.view-mode) .section-label {margin:0}
+  .board-body .handling .option-note {grid-column:2;margin-top:4px}
+  .board-body .diff-row .seg-btn {gap:4px;font-size:12px}
+  .board-body .ride-art {height:26px}
 }
 @media(min-width:851px) and (max-width:1050px) {
   .race-poster .career-tools button {font-size:12px;padding-inline:9px;gap:5px}
@@ -273,22 +296,12 @@
   .board-body .board-footer {margin-top:-8px}
 }
 @media(max-width:520px) and (orientation:portrait) {
-  .race-poster {height:clamp(208px,27svh,268px)}
   .race-poster::before {background-size:100% auto;background-position:center 38%}
-  .race-poster .career-tools {margin-top:6px}
   .race-poster .route-caption {text-shadow:0 1px 5px #070c14}
   .race-poster .route-shield {text-shadow:none}
-  #start-screen .board-body {padding-top:10px}
-  .board-body .race-select select {height:44px}
-  .board-body .event-grid .ghost-toggle {min-height:44px}
-  .board-body .board-options,.board-body .event-grid {margin-bottom:10px}
-  .board-body .car-specs-card {margin-top:8px}
-  .board-body .car-specs-head {margin-bottom:6px}
-  .board-body .section-label {margin-bottom:6px}
-  .board-body .mode-tabs {margin-bottom:10px}
   .board-body .ride-art {height:27px}
 }
-@media(min-width:560px) and (max-width:850px) and (max-height:480px) {
+@media(min-width:560px) and (max-width:850px) and (orientation:landscape) {
   #start-screen:has(#solo-actions:not(.hidden)) {bottom:0}
   #start-screen .route-board {display:grid;grid-template-columns:minmax(0,1fr) max(56%,330px);height:100%}
   .setup-scroll {display:block}
@@ -305,6 +318,92 @@
   .board-body .event-grid {gap:8px}
   .board-body .race-select select {font-size:13px;padding-left:28px}
   .board-body .vehicle-btn {font-size:11px}
+}
+
+/* Keep the launcher in normal flow on laptops. On short displays the
+   mode switch and 3D link share a row, leaving room for the footer. */
+@media(min-width:851px) and (min-height:540px) {
+  #start-screen #solo-actions {position:static}
+}
+@media(min-width:851px) and (max-height:640px), (min-width:560px) and (max-width:850px) and (orientation:landscape) {
+  .board-body .setup-head {float:right;margin:0 0 0 8px;height:50px}
+  .setup-head h2,.board-body .tab-pill {display:none}
+  .setup-head .view-switch-link {padding-inline:8px;font-size:12px}
+  .board-body .mode-tab {padding-inline:4px;font-size:12px;gap:4px}
+  .board-body .mode-tabs {overflow:hidden}
+}
+@media(min-width:851px) and (max-height:595px), (max-width:850px) and (max-height:780px) {
+  .board-body .car-specs-card {display:flex;align-items:center;gap:12px}
+  .board-body .car-specs-head {margin:0}
+  .board-body .spec-tags,.board-body .traffic-bars {display:none}
+  .board-body .car-spec-bars {flex:1;gap:6px}
+  .board-body .car-spec-row {display:grid;grid-template-columns:1fr;justify-items:start;gap:1px}
+  .board-body .car-spec-row :is(span,strong) {font-size:11px}
+  .board-body .spec-track {display:none}
+  .board-body .vehicle-btn {padding-block:2px}
+  .board-body .mode-tabs {padding:2px}
+  .board-body .setup-head {height:46px}
+  #start-screen .board-body {--space:4px}
+}
+@media(max-width:850px) and (orientation:portrait) {
+  #start-screen .route-board {position:relative}
+  #start-screen .board-body {position:static}
+  .race-poster {height:clamp(144px,calc(71svh - 380px),350px);padding-top:max(10px,env(safe-area-inset-top))}
+  .race-poster .career-tools {margin-top:4px}
+  .race-poster::before {background-position:center 49%}
+  .race-poster .race-brand [lang] {font-size:11px}
+  .race-poster:has(.board-best:not(.hidden)) .race-brand [lang] {display:none}
+  .race-poster .board-best {margin-top:2px;font-size:10px}
+  .race-poster #route-title {font-size:clamp(26px,3.8svh,46px)}
+  .board-body .setup-head {position:absolute;top:max(10px,env(safe-area-inset-top));right:4%;margin:0}
+  .setup-head h2 {display:none}
+  .setup-head .view-switch-link {background:#0d1421cc;min-height:44px}
+  #start-screen:has(#solo-actions:not(.hidden)) {bottom:calc(59px + max(8px,env(safe-area-inset-bottom)))}
+}
+@media(max-width:850px) {
+  #start-screen .board-body {padding-block:8px 0}
+  .board-body .mode-tabs,.board-body .event-grid,.board-body .board-options {margin-bottom:7px}
+  .board-body .race-select select {height:44px}
+  .board-body .event-grid .ghost-toggle {min-height:44px}
+  .board-body .event-grid {row-gap:6px}
+  .board-body .event-grid label {gap:3px}
+  .board-body .car-specs-card {margin-top:5px}
+  .board-body .car-spec-row {flex-direction:row;gap:2px}
+  .board-body .car-specs-head {margin-bottom:3px}
+  .board-body .car-spec-row,.board-body .car-spec-row strong {font-size:11px}
+  .board-body .car-spec-bars {gap:8px}
+  .board-body .vehicle-btn {padding-block:3px}
+  .board-body .seg-btn {min-height:44px}
+  .board-body .section-label {margin-bottom:4px}
+  .board-body .board-footer {margin:0}
+  .board-body .handling .option-note {margin-top:3px}
+  .board-body .view-mode,.board-body .handling,.board-body .density {
+    display:grid;grid-template-columns:74px minmax(0,1fr);align-items:center;
+  }
+  .board-body .board-options:is(.view-mode,.handling,.density) .section-label {font-size:10px;margin:0;letter-spacing:.06em}
+  .board-body .handling .option-note {grid-column:1/-1}
+  .board-body .traffic-bars {display:none}
+}
+
+@media(max-width:850px) and (max-height:780px) {
+  .board-body .car-spec-row {gap:0}
+  .board-body .car-specs-head {max-width:34%}
+  .board-body .car-specs-head #spec-name {font-size:12px}
+  .board-body .mode-tab {min-height:44px}
+  .board-body .handling .option-note {font-size:10px}
+  .board-body .mode-tabs,.board-body .event-grid,.board-body .board-options {margin-bottom:5px}
+}
+@media(min-width:851px) and (max-height:539px) {
+  #start-screen #solo-actions {position:fixed;right:calc(clamp(454px,40vw,650px) + 3vw);left:3vw;bottom:6px}
+  .race-poster {padding-bottom:74px}
+}
+
+@media(min-width:560px) and (max-width:850px) and (orientation:landscape) {
+  .board-body .setup-head {height:50px}
+  .board-body .mode-tab .setup-icon {display:none}
+  .board-body .mode-tab {font-size:11px;padding-inline:2px}
+  .setup-head .view-switch-link {min-height:44px}
+  .board-body .ride-art {height:26px}
 }
 
 /* Shared race setup dialogs */

@@ -13,6 +13,29 @@ try {
   p.on('pageerror', e=>errors.push(e.message));
   await p.goto(server.resolvedUrls.local[0],{waitUntil:'domcontentloaded'});
   await p.evaluate(()=>document.fonts.ready);
+  // The default board must fit at normal browser zoom. On very short
+  // phones, allow scrolling the options while keeping launch accessible.
+  for (const [width,height] of [[1500,822],[1440,900],[1366,768],[1280,720],[1024,600],
+    [900,540],[800,600],[820,1024],[390,844],[360,740],[320,568],[844,390],[568,320]]) {
+    await p.setViewportSize({width,height});
+    const layout = await p.evaluate(() => {
+      const panels = ['#start-screen','.setup-scroll'].map(s=>document.querySelector(s));
+      const obscured = ['#start-btn','#tab-solo','#tab-lan','.view-switch-link','#course','#sky',
+        '#event-mode','[data-handling=hard]','[data-camera=fpv]','.steady-toggle','summary'].filter(s=>{
+        const el = document.querySelector(s), r = el.getBoundingClientRect();
+        return !el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      });
+      return {obscured, scroll:Math.max(...panels.map(el=>el.scrollHeight-el.clientHeight)),
+        overflow:Math.max(...panels.map(el=>el.scrollWidth-el.clientWidth))};
+    });
+    const context = width+'x'+height+' '+JSON.stringify(layout);
+    assert(layout.overflow<=1 && !layout.obscured.includes('#start-btn'),context);
+    if (height>=540 && width>=560 || height>=740) {
+      assert(layout.scroll<=1 && !layout.obscured.length,context);
+    }
+  }
+  console.log('Setup fit and unobstructed launch at 13 viewport sizes passed');
+  await p.setViewportSize({width:1280,height:720});
   const enhanced = await p.evaluate(()=>CSS.supports('appearance:base-select'));
   if (enhanced) {
     await p.click('#course');
