@@ -66,9 +66,9 @@ export interface TrafficLook {
   lean: number;
 }
 
-interface Face { x: number; y: number; w: number; h: number; vis: number }
+interface Face { x: number; y: number; w: number; h: number; vis: number; topInset: number }
 interface Part {
-  layer: number; a0: number; a1: number; bw: number; h0: number; h1: number;
+  layer: number; a0: number; a1: number; bw: number; topBw: number; h0: number; h1: number;
   side: string; top: string | null; near: string | null;
   detail?: (f: Face) => void;
 }
@@ -120,21 +120,22 @@ export function drawTraffic(ctx: Ctx, P: Project, px: number, o: TrafficLook): v
 
   const parts: Part[] = [];
   const part = (layer: number, v0: number, v1: number, bw: number, h0: number, h1: number,
-    side: string, top: string | null, near: string | null, detail?: (f: Face) => void) => {
+    side: string, top: string | null, near: string | null, detail?: (f: Face) => void, topBw = bw) => {
     const a = A(v0), b = A(v1);
-    parts.push({ layer, a0: Math.min(a, b), a1: Math.max(a, b), bw, h0, h1, side, top, near, detail });
+    parts.push({ layer, a0: Math.min(a, b), a1: Math.max(a, b), bw, topBw, h0, h1, side, top, near, detail });
   };
-  // Quad on the visible flank, in vehicle coordinates.
-  const flank = (c: string, vis: number, v0: number, v1: number, bw: number, h0: number, h1: number) =>
-    fill(c, P(A(v0), vis * bw, h0), P(A(v1), vis * bw, h0), P(A(v1), vis * bw, h1), P(A(v0), vis * bw, h1));
+  // Quad on the visible flank, in vehicle coordinates (supports sloped cabin sides via bw1).
+  const flank = (c: string, vis: number, v0: number, v1: number, bw0: number, h0: number, h1: number, bw1 = bw0) =>
+    fill(c, P(A(v0), vis * bw0, h0), P(A(v1), vis * bw0, h0), P(A(v1), vis * bw1, h1), P(A(v0), vis * bw1, h1));
   const wheel = (vis: number, v: number, bw: number, r: number) => {
     const c = P(A(v), vis * bw, r), e = P(A(v) + r, vis * bw, r), b = P(A(v) - r, vis * bw, r);
     const ry = (P(A(v), vis * bw, 0)[1] - P(A(v), vis * bw, 2 * r)[1]) / 2;
-    const rx = Math.max(.6, Math.abs(e[0] - b[0]) / 2);
+    const rx = Math.abs(e[0] - b[0]) / 2;
+    if (rx < 1.2) return;
     ctx.fillStyle = T('#0c0e12');
     ctx.beginPath(); ctx.ellipse(c[0], c[1], rx, ry, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = T('#8d969f');
-    ctx.beginPath(); ctx.ellipse(c[0], c[1], rx * .5, ry * .5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(c[0], c[1], rx * .48, ry * .48, 0, 0, Math.PI * 2); ctx.fill();
   };
   // Tyres on the near axle, seen end-on.
   const tyres = (track: number, tw: number, r: number) => {
@@ -144,7 +145,7 @@ export function drawTraffic(ctx: Ctx, P: Project, px: number, o: TrafficLook): v
       rr(ctx, x0, y1, x1 - x0, y0 - y1, (x1 - x0) * .3); ctx.fill();
     }
   };
-  let face: Face = { x: 0, y: 0, w: 1, h: 1, vis: 0 };
+  let face: Face = { x: 0, y: 0, w: 1, h: 1, vis: 0, topInset: 0 };
   const u = (c: string, x: number, y: number, w: number, h: number) => {
     ctx.fillStyle = c;
     ctx.fillRect(face.x + face.w * x, face.y + face.h * y, face.w * w, face.h * h);
@@ -196,7 +197,7 @@ export function drawTraffic(ctx: Ctx, P: Project, px: number, o: TrafficLook): v
   if (kind === 'pmpml_bus' || kind === 'shivneri_bus') {
     const volvo = kind === 'shivneri_bus', clear = .42;
     tyres(hw - .32, .34, .5);
-    part(0, -hl, hl, hw, clear, H, T(o.color, .74), null, T(o.color), f => {
+    part(0, -hl, hl, hw, clear, H, T(o.color, .74), T(volvo ? '#dce5ee' : o.color, 1.08), T(o.color), f => {
       face = f;
       if (f.vis) {
         if (volvo) flank(T('#0a6aa8', .8), f.vis, -hl, hl, hw, H * .3, H * .44);
@@ -235,13 +236,16 @@ export function drawTraffic(ctx: Ctx, P: Project, px: number, o: TrafficLook): v
     const cabV = hl * .32, deck = mixer ? 1.25 : 1.02;
     const cabPaint = mixer ? '#ea580c' : '#d97706';
     tyres(hw - .34, .4, .52);
-    // Chassis rails, mudflaps and tail board.
-    part(0, -hl, hl - .3, hw - .12, .5, deck, T('#2a313b'), null, T('#232a33'), f => {
+    // Strict front-to-back layering: when seen from behind (!facing), front cab draws FIRST (0),
+    // rear chassis & bumper second (1), cargo/drum last (2). Reversed when oncoming (facing).
+    const cabLayer = facing ? 2 : 0;
+    const chassisLayer = facing ? 0 : 1;
+    const cargoLayer = facing ? 1 : 2;
+    part(chassisLayer, -hl, cabV, hw - .12, .5, deck, T('#2a313b'), T('#2f3742'), T('#232a33'), f => {
       face = f;
       if (f.vis) {
-        wheel(f.vis, -hl + 1.35, hw, .52);
-        if (L > 7.8) wheel(f.vis, -hl + 2.5, hw, .52);
-        wheel(f.vis, hl - 1.25, hw, .52);
+        wheel(f.vis, -hl + 1.35, hw - .08, .52);
+        if (L > 7.8) wheel(f.vis, -hl + 2.5, hw - .08, .52);
       }
       if (!facing) {
         u(T('#e9b21e'), 0, .02, 1, .2);
@@ -250,9 +254,12 @@ export function drawTraffic(ctx: Ctx, P: Project, px: number, o: TrafficLook): v
         plate(.44, .34, true);
       }
     });
-    part(1, cabV, hl, hw - .05, .55, mixer ? 2.75 : 2.6, T(cabPaint, .72), null, T(cabPaint), f => {
+    part(cabLayer, cabV, hl, hw - .08, .55, mixer ? 2.75 : 2.6, T(cabPaint, .72), T(cabPaint, 1.08), facing ? T(cabPaint) : T(cabPaint, .65), f => {
       face = f;
-      if (f.vis) flank(glass, f.vis, cabV + .5, hl - .35, hw - .05, 1.55, 2.25);
+      if (f.vis) {
+        flank(glass, f.vis, cabV + .5, hl - .35, hw - .08, 1.55, 2.25);
+        wheel(f.vis, hl - 1.25, hw - .06, .52);
+      }
       if (!facing) return;
       if (!mixer) u(T('#f2b52a'), .08, 0, .84, .07);
       u(glass, .07, .11, .86, .3);
@@ -266,24 +273,78 @@ export function drawTraffic(ctx: Ctx, P: Project, px: number, o: TrafficLook): v
       plate(.87, .1, true);
     });
     if (mixer) {
-      part(1, -hl + .35, cabV - .3, hw - .1, deck, H, T('#c2530f'), null, null, f => {
+      part(cargoLayer, -hl + .35, cabV - .3, hw - .1, deck, H, '', null, null, f => {
         face = f;
-        if (f.vis) {
-          for (let v = -hl + .9; v < cabV - 1; v += 1.5) flank(T('#f8fafc', .8), f.vis, v, v + .42, hw - .1, deck + .15, H - .15);
+        // True 3D cylindrical mixer drum: far ellipse + tapered shaded barrel + near circular face.
+        const vNear = facing ? cabV - .3 : -hl + .35;
+        const vFar = facing ? -hl + .35 : cabV - .3;
+        const aNear = A(vNear), aFar = A(vFar);
+        const hMid = (deck + H) * .5;
+        const r = Math.min(hw - .1, (H - deck) * .5);
+        const rFar = r * (facing ? .96 : .88);
+        const nL = P(aNear, -r, hMid), nR = P(aNear, r, hMid);
+        const nB = P(aNear, 0, hMid - r), nT = P(aNear, 0, hMid + r);
+        const fL = P(aFar, -rFar, hMid), fR = P(aFar, rFar, hMid);
+        const fB = P(aFar, 0, hMid - rFar), fT = P(aFar, 0, hMid + rFar);
+        const ncx = (nL[0] + nR[0]) * .5, ncy = (nB[1] + nT[1]) * .5;
+        const nrx = Math.max(1, (nR[0] - nL[0]) * .5), nry = Math.max(1, (nB[1] - nT[1]) * .5);
+        const fcx = (fL[0] + fR[0]) * .5, fcy = (fB[1] + fT[1]) * .5;
+        const frx = Math.max(1, (fR[0] - fL[0]) * .5), fry = Math.max(1, (fB[1] - fT[1]) * .5);
+
+        // Support cradle underneath drum
+        fill(T('#2d3540'), P(aFar, -hw * .6, deck), P(aNear, -hw * .6, deck), P(aNear, -hw * .45, deck + .35), P(aFar, -hw * .45, deck + .35));
+        fill(T('#2d3540'), P(aNear, hw * .6, deck), P(aFar, hw * .6, deck), P(aFar, hw * .45, deck + .35), P(aNear, hw * .45, deck + .35));
+
+        // Cylindrical barrel silhouette (far cap + shaded hull connecting top & bottom tangent edges)
+        const barrelGrad = ctx.createLinearGradient(0, Math.min(nT[1], fT[1]), 0, Math.max(nB[1], fB[1]));
+        barrelGrad.addColorStop(0, T('#fb923c', 1.05));
+        barrelGrad.addColorStop(.45, T('#ea580c', .94));
+        barrelGrad.addColorStop(1, T('#9a3412', .82));
+        ctx.fillStyle = barrelGrad;
+        ctx.beginPath();
+        ctx.ellipse(fcx, fcy, frx, fry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(ncx, ncy - nry);
+        ctx.lineTo(fcx, fcy - fry);
+        ctx.lineTo(fcx, fcy + fry);
+        ctx.lineTo(ncx, ncy + nry);
+        ctx.closePath();
+        ctx.fill();
+        // Diagonal white mixer drum bands on the barrel side
+        if (Math.abs(fcx - ncx) > 3) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(ncx, ncy - nry);
+          ctx.lineTo(fcx, fcy - fry);
+          ctx.lineTo(fcx, fcy + fry);
+          ctx.lineTo(ncx, ncy + nry);
+          ctx.closePath();
+          ctx.clip();
+          ctx.strokeStyle = T('#f8fafc', .85);
+          ctx.lineWidth = Math.max(1.5, nrx * .16);
+          for (const t of [.25, .62]) {
+            const sx0 = ncx + (fcx - ncx) * t, sx1 = ncx + (fcx - ncx) * (t + .22);
+            ctx.beginPath();
+            ctx.moveTo(sx0, ncy - nry * 1.1);
+            ctx.lineTo(sx1, ncy + nry * 1.1);
+            ctx.stroke();
+          }
+          ctx.restore();
         }
-        const cx = f.x + f.w / 2, cy = f.y + f.h * .52;
+        // Near circular drum end + spiral graphic + chute
         ctx.fillStyle = T('#b54a0c');
-        ctx.beginPath(); ctx.ellipse(cx, cy, f.w * .5, f.h * .5, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(ncx, ncy, nrx, nry, 0, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = T('#f97316');
-        ctx.beginPath(); ctx.ellipse(cx, cy, f.w * .44, f.h * .44, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = T('#f8fafc'); ctx.lineWidth = Math.max(1, f.w * .07);
-        ctx.beginPath(); ctx.ellipse(cx, cy, f.w * .27, f.h * .27, 0, .4, Math.PI * 1.5); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(ncx, ncy, nrx * .88, nry * .88, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = T('#f8fafc'); ctx.lineWidth = Math.max(1, nrx * .13);
+        ctx.beginPath(); ctx.ellipse(ncx, ncy, nrx * .55, nry * .55, 0, .4, Math.PI * 1.5); ctx.stroke();
         ctx.fillStyle = T('#39424d');
-        ctx.beginPath(); ctx.ellipse(cx, cy, f.w * .12, f.h * .12, 0, 0, Math.PI * 2); ctx.fill();
-        if (!facing) { face = f; u(T('#4a5560'), .38, .7, .24, .34); }
+        ctx.beginPath(); ctx.ellipse(ncx, ncy, nrx * .24, nry * .24, 0, 0, Math.PI * 2); ctx.fill();
+        if (!facing) { face = f; u(T('#4a5560'), .38, .68, .24, .34); }
       });
     } else {
-      part(1, -hl, cabV - .25, hw, deck, H, T(o.color, .7), null, T(o.color), f => {
+      part(cargoLayer, -hl, cabV - .25, hw, deck, H, T(o.color, .7), T(o.color, 1.06), T(o.color), f => {
         face = f;
         if (f.vis) {
           for (let v = -hl + .3; v < cabV - .6; v += .95) flank(T(o.color, .88), f.vis, v, v + .1, hw, deck + .1, H - .1);
@@ -319,9 +380,9 @@ export function drawTraffic(ctx: Ctx, P: Project, px: number, o: TrafficLook): v
       if (night) glow(ctx, cx, cy, px * .9, '255,243,200', .65);
       u(trim, 0, .82, 1, .18);
     });
-    part(1, -hl + .04, hl * .46, hw - .03, .84, H, T('#101114'), null, T('#17181c'), f => {
+    part(1, -hl + .04, hl * .46, hw - .03, .84, H, T('#101114'), T('#1c1f26'), T('#17181c'), f => {
       face = f;
-      if (f.vis) flank(T('#3b3220'), f.vis, -hl * .25, hl * .4, hw - .03, .84, H - .3);
+      if (f.vis) flank(T('#3b3220'), f.vis, -hl * .25, hl * .4, hw - .03, .84, H - .26, (hw - .03) * .92);
       if (facing) {
         u(glass, .08, .1, .84, .62);
         u(night ? '#1e2b3a' : '#4a6579', .1, .12, .8, .16);
@@ -330,7 +391,7 @@ export function drawTraffic(ctx: Ctx, P: Project, px: number, o: TrafficLook): v
         u(glass, .26, .2, .48, .3);
         u(T('#f4c20d'), 0, .9, 1, .1);
       }
-    });
+    }, (hw - .03) * .9);
   } else {
     const [belt, clear, cabRear, cabFront] = CAR_SHAPES[kind] ?? CAR_SHAPES.swift!;
     const paint = T(o.color), flankPaint = T(o.color, .7);
@@ -368,43 +429,55 @@ export function drawTraffic(ctx: Ctx, P: Project, px: number, o: TrafficLook): v
         u(T('#7c8691'), .74, .88, .08, .07);
       }
     });
-    part(1, cabRear * L, cabFront * L, hw - .09, belt, H, T(kind === 'creta' ? '#181c22' : o.color, .62), null, null, f => {
+    const cabBw = hw - .06, roofBw = cabBw * .86;
+    const roofColor = kind === 'creta' ? '#181c22' : o.color;
+    part(1, cabRear * L, cabFront * L, cabBw, belt, H, T(roofColor, .62), T(roofColor, 1.08), null, f => {
       face = f;
+      const cabH = H - belt;
+      const bwAt = (hVal: number) => cabBw + (roofBw - cabBw) * ((hVal - belt) / cabH);
       if (f.vis) {
-        flank(glass, f.vis, cabRear * L + .28, cabFront * L - .32, hw - .09, belt + .05, H - .13);
+        const g0 = belt + .05, g1 = H - .11;
+        flank(glass, f.vis, cabRear * L + .26, cabFront * L - .3, bwAt(g0), g0, g1, bwAt(g1));
         const mid = (cabRear + cabFront) * L / 2;
-        flank(T(o.color, .6), f.vis, mid - .06, mid + .06, hw - .09, belt + .05, H - .13);
+        flank(T(roofColor, .62), f.vis, mid - .06, mid + .06, bwAt(g0), g0, g1, bwAt(g1));
       }
-      const roof = kind === 'creta' ? T('#181c22') : paint;
-      up(roof, [0, 1], [.07, 0], [.93, 0], [1, 1]);
-      up(glass, [.06, .93], [.13, .13], [.87, .13], [.94, .93]);
-      if (!night) up('#ffffff1c', [.15, .2], [.4, .2], [.3, .86], [.09, .86]);
+      const roof = T(roofColor);
+      const ti = f.topInset;
+      up(roof, [0, 1], [ti, 0], [1 - ti, 0], [1, 1]);
+      up(glass, [.06, .93], [ti + .06, .13], [1 - ti - .06, .13], [.94, .93]);
+      if (!night) up('#ffffff1c', [ti + .08, .2], [ti + .32, .2], [.3, .86], [.09, .86]);
       // Headrests read through the glass.
-      for (const x of [.2, .6]) u('#05090e99', x, .5, .2, .43);
+      for (const x of [.22, .58]) u('#05090e99', x, .5, .2, .43);
       if (facing) {
         up(trim, [.3, .9], [.5, .62], [.52, .64], [.33, .93]);
         up(trim, [.62, .9], [.82, .62], [.84, .64], [.65, .93]);
       } else {
         u(o.braking ? '#ff4a3a' : T('#5c1218'), .4, .04, .2, .055);
         if (o.braking) glow(ctx, f.x + f.w * .5, f.y + f.h * .07, px * .22, '255,60,40', .5);
-        if (kind === 'i20') { face = f; u(trim, -.02, -.1, 1.04, .09); }
-        if (kind === 'fortuner') { u(T('#cbd5e1'), .1, -.05, .04, .06); u(T('#cbd5e1'), .86, -.05, .04, .06); }
+        if (kind === 'i20') { face = f; u(trim, ti - .03, -.09, 1 - 2 * ti + .06, .085); }
+        if (kind === 'fortuner') { u(T('#cbd5e1'), ti + .03, -.05, .04, .06); u(T('#cbd5e1'), 1 - ti - .07, -.05, .04, .06); }
       }
-    });
+    }, roofBw);
   }
 
   parts.sort((x, y) => x.layer - y.layer || y.a0 - x.a0);
   for (const p of parts) {
     const nl = P(p.a0, -p.bw, p.h0), nr = P(p.a0, p.bw, p.h0);
-    const nlt = P(p.a0, -p.bw, p.h1), nrt = P(p.a0, p.bw, p.h1);
+    const nlt = P(p.a0, -p.topBw, p.h1), nrt = P(p.a0, p.topBw, p.h1);
     const fl = P(p.a1, -p.bw, p.h0), fr = P(p.a1, p.bw, p.h0);
-    const flt = P(p.a1, -p.bw, p.h1), frt = P(p.a1, p.bw, p.h1);
-    if (p.top && flt[1] < nlt[1] - .4) fill(p.top, nlt, nrt, frt, flt);
+    const flt = P(p.a1, -p.topBw, p.h1), frt = P(p.a1, p.topBw, p.h1);
+    // Always draw roof when its far edge is visible above the near roof edge (or slightly foreshortened).
+    if (p.top && flt[1] < nlt[1] + .5) fill(p.top, nlt, nrt, frt, flt);
     let vis = 0;
-    if (fl[0] < nl[0] - .4) { fill(p.side, fl, nl, nlt, flt); vis = -1; }
-    else if (fr[0] > nr[0] + .4) { fill(p.side, nr, fr, frt, nrt); vis = 1; }
-    const f: Face = { x: nl[0], y: nlt[1], w: nr[0] - nl[0], h: nl[1] - nlt[1], vis };
-    if (p.near) { ctx.fillStyle = p.near; ctx.fillRect(f.x, f.y, f.w, f.h); }
+    if (fl[0] < nl[0] - .4) { if (p.side) fill(p.side, fl, nl, nlt, flt); vis = -1; }
+    else if (fr[0] > nr[0] + .4) { if (p.side) fill(p.side, nr, fr, frt, nrt); vis = 1; }
+    const faceW = nr[0] - nl[0];
+    const topInset = faceW > 1 ? Math.max(0, (nlt[0] - nl[0]) / faceW) : 0;
+    const f: Face = { x: nl[0], y: nlt[1], w: faceW, h: nl[1] - nlt[1], vis, topInset };
+    if (p.near) {
+      if (topInset > .005) fill(p.near, nl, nlt, nrt, nr);
+      else { ctx.fillStyle = p.near; ctx.fillRect(f.x, f.y, f.w, f.h); }
+    }
     p.detail?.(f);
   }
   // Wet asphalt mirrors the lamps.
@@ -426,92 +499,340 @@ function drawRider(ctx: Ctx, P: Project, px: number, o: TrafficLook): void {
   const T = (c: string, k = 1) => tone(c, o.shade * k);
   const scooter = o.kind === 'activa', sport = o.kind === 'pulsar';
   const { facing, night } = o;
-  ctx.fillStyle = night ? 'rgba(1,3,9,.5)' : 'rgba(6,10,16,.4)';
-  ctx.beginPath(); ctx.ellipse(gx, gy, px * .4, Math.max(1, px * .07), 0, 0, Math.PI * 2); ctx.fill();
+  const half = o.spec.wheelbase * 0.5;
+  const cosL = Math.cos(o.lean), sinL = Math.sin(o.lean);
+  // 3D bike-local projection (f = forward along bike, x = right of bike, h = height) with lean around tyre contact line.
+  const Q = (f: number, x: number, h: number): Pt => {
+    const a = facing ? -f : f;
+    const bx = facing ? -x : x;
+    return P(a, bx * cosL + h * sinL, Math.max(0, h * cosL - bx * sinL));
+  };
+
+  // Elongated ground contact shadow along the wheelbase.
+  const sRear = P(facing ? half : -half, 0, 0);
+  const sFront = P(facing ? -half : half, 0, 0);
+  ctx.save();
+  ctx.strokeStyle = night ? 'rgba(1,3,9,.52)' : 'rgba(6,10,16,.42)';
+  ctx.lineWidth = Math.max(2, px * (scooter ? .44 : .38));
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(sRear[0], sRear[1]);
+  ctx.lineTo(sFront[0], sFront[1]);
+  ctx.stroke();
+  ctx.restore();
+
   if (px < 7) {
     ctx.fillStyle = T(o.jacket);
-    ctx.fillRect(gx - px * .22, gy - px * 1.4, px * .44, px * 1.1);
+    ctx.fillRect(gx - px * .22, gy - px * 1.4, px * .44, px * 1.05);
     ctx.fillStyle = T(o.helmet);
-    ctx.fillRect(gx - px * .14, gy - px * 1.7, px * .28, px * .3);
+    ctx.fillRect(gx - px * .13, gy - px * 1.66, px * .26, px * .27);
     ctx.fillStyle = facing ? '#fff6cf' : o.braking ? '#ff4636' : '#b01c24';
-    ctx.fillRect(gx - px * .1, gy - px * .95, px * .2, Math.max(1, px * .1));
-    if (facing && night) glow(ctx, gx, gy - px * .95, px * 1.4, '255,244,200', .6);
+    ctx.fillRect(gx - px * .1, gy - px * .92, px * .2, Math.max(1, px * .1));
+    if (facing && night) glow(ctx, gx, gy - px * .92, px * 1.4, '255,244,200', .6);
     return;
   }
+
   ctx.save();
-  ctx.translate(gx, gy);
-  ctx.rotate(o.lean);
-  ctx.scale(px, px);
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const box = (c: string, x: number, y: number, w: number, h: number, r = 0) => { ctx.fillStyle = c; rr(ctx, x, y, w, h, r); ctx.fill(); };
-  const poly = (c: string, ...pts: Pt[]) => {
-    ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-    ctx.closePath(); ctx.fill();
-  };
-  const line = (c: string, lw: number, ...pts: Pt[]) => {
-    ctx.strokeStyle = c; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const stroke = (c: string, wM: number, ...pts: Pt[]) => {
+    ctx.strokeStyle = c;
+    ctx.lineWidth = Math.max(1, wM * px);
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     ctx.stroke();
   };
-  const oval = (c: string, x: number, y: number, rx: number, ry: number) => {
-    ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+  const poly = (c: string, ...pts: Pt[]) => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fill();
   };
-  const wheelH = scooter ? .5 : .62;
-  const sh = sport ? 1.3 : 1.4, head = sh + .18;
-  const jacket = T(o.jacket), paint = T(o.color), dark = T('#11161e'), chrome = T('#aab8c5');
-  const barY = scooter ? -1.0 : -1.05;
-  let lampY: number;
+  const disc = (c: string, pt: Pt, rxM: number, ryM: number, rot = o.lean) => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.ellipse(pt[0], pt[1], Math.max(.8, rxM * px), Math.max(.8, ryM * px), rot, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  const wheelR = scooter ? .245 : .315;
+  const wheelW = scooter ? .12 : sport ? .175 : .13;
+  const jacket = T(o.jacket), jacketDark = T(o.jacket, .68), jacketHi = T(o.jacket, 1.18);
+  const paint = T(o.color), paintDark = T(o.color, .68), paintHi = T(o.color, 1.15);
+  const dark = T('#11161e'), denim = T('#1b2535'), chrome = T('#b8c6d2'), trim = T('#252e3a');
+  const reach = sport ? .26 : scooter ? .06 : .14;
+  const shH = sport ? 1.26 : 1.37;
+  const headH = shH + .21;
+
+  // Draw one 3D wheel (shows real side alloy rim when offset laterally, chunky tread when end-on).
+  const drawWheel = (atF: number, isRear: boolean) => {
+    const bot = Q(atF, 0, 0), top = Q(atF, 0, wheelR * 2);
+    const frontPt = Q(atF + wheelR, 0, wheelR), backPt = Q(atF - wheelR, 0, wheelR);
+    const cx = (bot[0] + top[0]) * .5, cy = (bot[1] + top[1]) * .5;
+    const ry = Math.max(2, Math.hypot(top[0] - bot[0], top[1] - bot[1]) * .5);
+    const sideRx = Math.abs(frontPt[0] - backPt[0]) * .5;
+    const treadRx = (isRear && sport ? wheelW * .66 : wheelW * .58) * px;
+    const rx = Math.max(treadRx, sideRx);
+    ctx.fillStyle = T('#0b0e14');
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, o.lean, 0, Math.PI * 2);
+    ctx.fill();
+    if (sideRx > treadRx * .9) {
+      ctx.fillStyle = T('#36404d');
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, sideRx * .62, ry * .62, o.lean, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = T('#8592a0');
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, sideRx * .28, ry * .28, o.lean, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Subtle centre tread sheen
+      ctx.fillStyle = T('#1e2530');
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx * .38, ry * .84, o.lean, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+
+  const barF = half - .22, barH = scooter ? 1.0 : sport ? .96 : 1.04;
+  const gripL = Q(barF, -.33, barH), gripR = Q(barF, .33, barH);
+
+  const drawHandlebars = () => {
+    stroke(trim, .036, gripL, gripR);
+    for (const sd of [-1, 1]) {
+      const mPt = Q(barF + .06, sd * .41, barH + .16);
+      stroke(dark, .018, Q(barF, sd * .24, barH), mPt);
+      disc(dark, mPt, .062, .036);
+      disc(T('#8fa9bc'), mPt, .044, .022);
+      if (facing && o.blinker === sd) disc('#ffb81c', Q(half - .02, sd * .19, .88), .04, .036);
+    }
+  };
+
+  const drawFrontEnd = () => {
+    drawWheel(half, false);
+    for (const sd of [-1, 1]) stroke(chrome, .038, Q(half, sd * .085, wheelR), Q(half - .14, sd * .095, .96));
+    // Front mudguard hugging tyre
+    stroke(paint, .165, Q(half + .14, 0, wheelR * 1.85), Q(half - .12, 0, wheelR * 2.02));
+    if (scooter) {
+      // Wide sculpted Activa legshield apron covering rider's legs cleanly
+      poly(paintDark, Q(half - .04, -.24, .34), Q(half - .08, -.21, .94), Q(half - .08, .21, .94), Q(half - .04, .24, .34));
+      poly(paint, Q(half - .03, -.2, .38), Q(half - .07, -.17, .91), Q(half - .07, .17, .91), Q(half - .03, .2, .38));
+      // Handlebar headlight cowl
+      poly(paint, Q(barF + .08, -.16, .95), Q(barF + .06, -.13, 1.12), Q(barF + .06, .13, 1.12), Q(barF + .08, .16, .95));
+      if (facing) {
+        const lamp = Q(barF + .1, 0, 1.03);
+        disc(night ? '#fffbe2' : T('#eef4f8'), lamp, .085, .052);
+        disc('#ffffff', lamp, .042, .026);
+        for (const sd of [-1, 1]) disc(T('#f59e0b', .85), Q(half - .04, sd * .14, .74), .028, .042);
+      }
+    } else {
+      // Sport fairing / headlamp cowl + smoked windscreen
+      poly(paintDark, Q(half - .02, -.18, .72), Q(half - .1, -.15, 1.06), Q(half - .1, .15, 1.06), Q(half - .02, .18, .72));
+      poly(paint, Q(half - .01, -.14, .76), Q(half - .08, -.12, 1.03), Q(half - .08, .12, 1.03), Q(half - .01, .14, .76));
+      if (sport) {
+        poly(night ? '#0f1b28dd' : '#253d52dd', Q(half - .07, -.11, 1.03), Q(half - .14, -.075, 1.22), Q(half - .14, .075, 1.22), Q(half - .07, .11, 1.03));
+      }
+      if (facing) {
+        const lamp = Q(half + .02, 0, .92);
+        disc(night ? '#fffbe2' : T('#edf3f7'), lamp, .088, .06);
+        disc('#ffffff', lamp, .045, .03);
+      }
+    }
+  };
+
+  const drawRearEnd = () => {
+    // Swingarm & wheel closest to camera when !facing
+    stroke(dark, .075, Q(-half, 0, wheelR), Q(-.15, 0, .44));
+    drawWheel(-half, true);
+    if (!scooter) {
+      // Upswept sport muffler (Pulsar) or classic chrome exhaust (Splendor)
+      if (sport) {
+        stroke(T('#1c222b'), .088, Q(-.06, .19, .32), Q(-half - .02, .21, .54));
+        stroke(chrome, .026, Q(-.14, .21, .39), Q(-half + .06, .22, .49));
+        disc(T('#090c10'), Q(-half - .04, .21, .54), .04, .04);
+      } else {
+        stroke(chrome, .068, Q(-.04, .19, .28), Q(-half - .04, .21, .38));
+        disc(dark, Q(-half - .06, .21, .38), .034, .034);
+        for (const sd of [-1, 1]) stroke(chrome, .024, Q(-half + .04, sd * .12, .35), Q(-.36, sd * .12, .68));
+      }
+    }
+    if (!facing) {
+      // Compact black rear mudguard + tiny crisp plate
+      const fTop = Q(-half - .04, 0, scooter ? .6 : .72);
+      const fBot = Q(-half - .09, 0, scooter ? .43 : .52);
+      stroke(dark, .145, fTop, fBot);
+      const pl = Q(-half - .08, 0, scooter ? .5 : .6);
+      ctx.save();
+      ctx.translate(pl[0], pl[1]);
+      ctx.rotate(o.lean);
+      const pw = Math.max(4, px * .15), ph = Math.max(2.5, px * .072);
+      ctx.fillStyle = T('#f2efe2');
+      ctx.fillRect(-pw * .5, -ph * .5, pw, ph);
+      ctx.fillStyle = T('#1e2530');
+      ctx.fillRect(-pw * .36, -ph * .12, pw * .72, Math.max(1, ph * .24));
+      ctx.restore();
+    }
+    if (scooter) {
+      // Sculpted wide Activa rear body shell + seat cushion + chrome grab rail
+      poly(paintDark, Q(-half - .04, -.24, .44), Q(-half - .02, -.26, .79), Q(-half - .02, .26, .79), Q(-half - .04, .24, .44));
+      poly(paint, Q(-half - .03, -.21, .5), Q(-.12, -.23, .83), Q(-.12, .23, .83), Q(-half - .03, .21, .5));
+      poly(dark, Q(-half + .02, -.2, .81), Q(-.08, -.21, .87), Q(-.08, .21, .87), Q(-half + .02, .2, .81));
+      stroke(chrome, .028, Q(-half - .02, -.18, .85), Q(-half - .04, 0, .86), Q(-half - .02, .18, .85));
+    } else if (sport) {
+      // Sharp tapered sport tail cowl + split grab rails
+      poly(paintDark, Q(-half - .05, -.14, .74), Q(-.18, -.2, .88), Q(-.18, .2, .88), Q(-half - .05, .14, .74));
+      poly(paint, Q(-half - .05, -.12, .8), Q(-.22, -.17, .91), Q(-.22, .17, .91), Q(-half - .05, .12, .8));
+      poly(paintHi, Q(-half - .04, -.09, .86), Q(-.24, -.12, .92), Q(-.24, .12, .92), Q(-half - .04, .09, .86));
+      poly(dark, Q(-half + .04, -.11, .89), Q(-.2, -.13, .86), Q(-.2, .13, .86), Q(-half + .04, .11, .89));
+    } else {
+      // Commuter tail panel + chrome grab rail
+      poly(paintDark, Q(-half - .05, -.15, .72), Q(-.18, -.18, .84), Q(-.18, .18, .84), Q(-half - .05, .15, .72));
+      poly(paint, Q(-half - .05, -.13, .78), Q(-.22, -.16, .86), Q(-.22, .16, .86), Q(-half - .05, .13, .78));
+      stroke(chrome, .025, Q(-half - .03, -.14, .87), Q(-half - .05, 0, .88), Q(-half - .03, .14, .87));
+    }
+    if (!facing) {
+      const lampH = scooter ? .74 : sport ? .83 : .8;
+      const tailCol = o.braking ? '#ff3b2c' : night ? '#d91c28' : T('#a81822');
+      if (sport) {
+        // Signature twin vertical/angled LED tail bars
+        for (const sd of [-1, 1]) {
+          stroke(tailCol, .036, Q(-half - .06, sd * .05, lampH - .03), Q(-half - .06, sd * .085, lampH + .04));
+          if (o.braking) stroke('#ffd8a3', .015, Q(-half - .06, sd * .055, lampH - .02), Q(-half - .06, sd * .08, lampH + .03));
+        }
+      } else {
+        const halfLamp = scooter ? .12 : .075;
+        stroke(tailCol, scooter ? .062 : .055, Q(-half - .06, -halfLamp, lampH), Q(-half - .06, halfLamp, lampH));
+        if (o.braking) stroke('#ffd8a3', .022, Q(-half - .06, -halfLamp * .6, lampH), Q(-half - .06, halfLamp * .6, lampH));
+        if (scooter) {
+          for (const sd of [-1, 1]) {
+            disc(o.blinker === sd ? '#ffb81c' : T('#b45309'), Q(-half - .05, sd * .175, lampH), .032, .032);
+          }
+        }
+      }
+      if (!scooter) {
+        for (const sd of [-1, 1]) {
+          if (o.blinker === sd) disc('#ffb81c', Q(-half - .06, sd * .16, lampH - .04), .036, .032);
+        }
+      }
+    }
+  };
+
+  const drawLegs = () => {
+    // On an Activa scooter, legs are tucked inside the legshield behind the wide rear body.
+    if (scooter) return;
+    const hipL = Q(-.2, -.11, .87), hipR = Q(-.2, .11, .87);
+    for (const sd of [-1, 1]) {
+      const hip = sd < 0 ? hipL : hipR;
+      const knee = Q(.16, sd * .21, .64);
+      const boot = Q(-.06, sd * .19, .3);
+      stroke(denim, .125, hip, knee, boot);
+      stroke(T('#2d3a4f'), .042, Q(-.1, sd * .15, .79), knee);
+      disc(dark, boot, .055, .048);
+    }
+  };
+
+  const drawRiderUpper = () => {
+    const shL = Q(reach, -.21, shH), shR = Q(reach, .21, shH);
+    const waistL = Q(-.18, -.135, .89), waistR = Q(-.18, .135, .89);
+    // Arms reaching from shoulders to handlebar grips
+    for (const sd of [-1, 1]) {
+      const sh = sd < 0 ? shL : shR;
+      const elbow = Q(reach * .45 + .08, sd * .28, shH - .19);
+      const grip = sd < 0 ? gripL : gripR;
+      stroke(jacketDark, .092, sh, elbow);
+      stroke(jacket, .074, sh, elbow);
+      stroke(dark, .07, elbow, grip);
+      disc(dark, grip, .046, .046);
+    }
+    // Sculpted athletic jacket torso
+    poly(jacketDark, waistL, shL, shR, waistR);
+    poly(jacket, Q(-.16, -.12, .91), Q(reach, -.185, shH), Q(reach, .185, shH), Q(-.16, .12, .91));
+    disc(jacket, Q(reach, 0, shH), .21, .068);
+    // Subtle shoulder yoke highlight & centre jacket line
+    stroke(jacketHi, .036, Q(reach - .02, -.15, shH - .03), Q(reach - .02, .15, shH - .03));
+    stroke(jacketDark, .022, Q(-.16, 0, .92), Q(reach, 0, shH - .02));
+
+    // Contoured full-face helmet (clean shell from behind — NO horizontal face slit!)
+    const neck = Q(reach + .02, 0, shH + .055);
+    const head = Q(reach + .04, 0, headH);
+    disc(dark, neck, .08, .05);
+    // Lower chin/nape dark rim
+    disc(T('#0d131c'), [head[0], head[1] + .04 * px], .122, .112);
+    // Main aerodynamic helmet shell + shaded lower bevel
+    disc(T(o.helmet, .74), [head[0], head[1] + .018 * px], .14, .148);
+    disc(T(o.helmet), head, .134, .142);
+    if (facing) {
+      // Curved wrap-around tinted visor + diagonal sheen
+      ctx.save();
+      ctx.translate(head[0], head[1]);
+      ctx.rotate(o.lean);
+      const vr = px * .13;
+      ctx.fillStyle = T('#0c1724');
+      ctx.beginPath();
+      ctx.moveTo(-vr * .84, -vr * .14);
+      ctx.quadraticCurveTo(0, -vr * .34, vr * .84, -vr * .14);
+      ctx.quadraticCurveTo(vr * .76, vr * .34, 0, vr * .4);
+      ctx.quadraticCurveTo(-vr * .76, vr * .34, -vr * .84, -vr * .14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff80';
+      ctx.lineWidth = Math.max(1, px * .016);
+      ctx.beginPath();
+      ctx.moveTo(-vr * .52, -vr * .08);
+      ctx.lineTo(vr * .18, -vr * .18);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      // Subtle centre racing stripe + glossy crown specular highlight
+      ctx.save();
+      ctx.translate(head[0], head[1]);
+      ctx.rotate(o.lean);
+      const hr = px * .134;
+      ctx.fillStyle = T(o.helmet, .84);
+      ctx.fillRect(-hr * .14, -hr * .94, hr * .28, hr * 1.65);
+      // Glossy highlight arc on top-left crown
+      ctx.fillStyle = 'rgba(255,255,255,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(-hr * .32, -hr * .38, hr * .26, hr * .38, -.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  };
+
+  // True 3D back-to-front draw order so near bike body cleanly overlaps rider's lower legs/hips!
   if (facing) {
-    box(T('#0a0c10'), -.055, -wheelH, .11, wheelH, .05);
-    for (const sd of [-1, 1]) line(chrome, .035, [sd * .085, -wheelH + .28], [sd * .1, -.98]);
-    box(paint, -.09, -wheelH - .05, .18, .11, .04);
-    for (const sd of [-1, 1]) line(dark, .14, [sd * .11, -.8], [sd * .28, -.62], [sd * .24, -.28]);
-    poly(jacket, [-.2, -.86], [-.25, -sh], [.25, -sh], [.2, -.86]);
-    oval(jacket, 0, -sh, .25, .08);
-    if (scooter) poly(paint, [-.21, -.34], [-.17, -.9], [.17, -.9], [.21, -.34]);
-    else poly(paint, [-.16, -.86], [-.12, -1.1], [.12, -1.1], [.16, -.86]);
-    if (sport) poly(night ? '#1a2634aa' : '#9fc1d6aa', [-.11, -1.1], [-.08, -1.24], [.08, -1.24], [.11, -1.1]);
-    lampY = scooter ? -.82 : -.97;
-    oval(night ? '#fffbe2' : T('#eef3f6'), 0, lampY, .085, .065);
-    line(T('#2a2f38'), .04, [-.36, barY], [.36, barY]);
+    drawRearEnd();
+    stroke(dark, .22, Q(-.26, 0, .46), Q(.26, 0, .52));
+    if (!scooter) {
+      poly(paint, Q(-.08, -.16, .78), Q(.26, -.15, .94), Q(.26, .15, .94), Q(-.08, .16, .78));
+    }
+    drawLegs();
+    drawRiderUpper();
+    drawHandlebars();
+    drawFrontEnd();
   } else {
-    box(T('#0a0c10'), sport ? -.08 : -.06, -wheelH, sport ? .16 : .12, wheelH, .06);
-    if (!scooter) { oval(chrome, .2, -.42, .06, .075); oval(dark, .2, -.42, .035, .045); }
-    for (const sd of [-1, 1]) line(dark, .14, [sd * .1, -.84], [sd * .27, -.66], [sd * .25, -.3]);
-    box(T('#ece9dc'), -.1, -.75, .2, .1, .01);
-    if (scooter) poly(paint, [-.21, -.36], [-.19, -.9], [.19, -.9], [.21, -.36]);
-    poly(paint, [-.17, -.8], [-.13, -.98], [.13, -.98], [.17, -.8]);
-    poly(jacket, [-.19, -.88], [-.25, -sh], [.25, -sh], [.19, -.88]);
-    oval(jacket, 0, -sh, .25, .08);
-    box(T('#dbe6ed'), -.15, -sh + .2, .3, .03);
-    lampY = -.9;
-    box(o.braking ? '#ff3b2c' : night ? '#c81b25' : T('#96151f'), -.09, -.93, .18, .055, .02);
-    line(T('#2a2f38'), .035, [-.36, barY], [.36, barY]);
+    drawFrontEnd();
+    drawHandlebars();
+    stroke(dark, .22, Q(-.26, 0, .46), Q(.26, 0, .52));
+    if (!scooter) {
+      poly(paint, Q(-.08, -.17, .78), Q(.26, -.16, .95), Q(.26, .16, .95), Q(-.08, .17, .78));
+      poly(dark, Q(-.38, -.14, .82), Q(-.04, -.13, .85), Q(-.04, .13, .85), Q(-.38, .14, .82));
+    }
+    drawLegs();
+    drawRearEnd();
+    drawRiderUpper();
   }
-  for (const sd of [-1, 1]) {
-    line(jacket, .1, [sd * .23, -sh + .04], [sd * .33, -sh + .22], [sd * .36, barY]);
-    oval(dark, sd * .36, barY, .06, .06);
-    line(dark, .022, [sd * .3, barY], [sd * .42, barY - .15]);
-    oval(dark, sd * .42, barY - .17, .075, .05);
-    oval(T('#a9c2d2'), sd * .42, barY - .17, .055, .032);
-    if (o.blinker === sd) oval('#ffb81c', sd * .2, facing ? -.9 : -.86, .05, .045);
-  }
-  oval(T('#0a1421'), 0, -head + .03, .16, .17);
-  oval(T(o.helmet), 0, -head, .15, .16);
-  if (facing) {
-    oval(T('#0d1826'), 0, -head + .01, .12, .06);
-    line('#ffffff66', .018, [-.08, -head - .01], [.02, -head - .03]);
-  } else {
-    line(T('#1e2c3b'), .04, [0, -head - .13], [0, -head + .1]);
-    oval('#ffffff40', -.06, -head - .05, .035, .05);
-  }
+
   ctx.restore();
-  // Lamp glow, drawn unrotated at the leaned position.
-  const lx = gx - Math.sin(o.lean) * lampY * px, ly = gy + Math.cos(o.lean) * lampY * px;
-  if (facing) glow(ctx, lx, ly, px * (night ? 1.3 : .35), '255,244,200', night ? .7 : .4);
-  else if (o.braking) glow(ctx, lx, ly, px * .4, '255,50,36', .6);
-  else if (night) glow(ctx, lx, ly, px * .22, '230,30,40', .45);
+
+  const lampPt = Q(facing ? (scooter ? barF + .1 : half + .02) : -half - .06, 0, facing ? (scooter ? 1.03 : .92) : (scooter ? .74 : sport ? .83 : .8));
+  if (facing) glow(ctx, lampPt[0], lampPt[1], px * (night ? 1.3 : .35), '255,244,200', night ? .7 : .4);
+  else if (o.braking) glow(ctx, lampPt[0], lampPt[1], px * .42, '255,50,36', .6);
+  else if (night) glow(ctx, lampPt[0], lampPt[1], px * .24, '230,30,40', .45);
   if (o.wet) {
     const g = ctx.createLinearGradient(0, gy, 0, gy + px * .8);
     const c = facing ? '255,244,205' : '230,44,48';
