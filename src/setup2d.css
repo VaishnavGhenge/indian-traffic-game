@@ -171,13 +171,16 @@
 .board-body .car-spec-row strong {font:650 12px system-ui}
 .board-body .spec-track {width:100%;height:4px;border-radius:4px;mask:none;order:2;overflow:hidden}
 .board-body .spec-fill {background:var(--yellow)}
-.board-body .diff-row .seg-btn {display:flex;justify-content:center;align-items:center;gap:8px}
+.board-body .diff-row .seg-btn {display:flex;justify-content:center;align-items:center;gap:6px}
+.board-body .density-row {grid-template-columns:repeat(4,minmax(0,1fr))}
 .board-body .camera-row {grid-template-columns:repeat(2,1fr)}
 .board-body .camera-row .seg-btn {display:flex;justify-content:center;align-items:center;gap:8px}
 .traffic-bars {display:flex;align-items:end;gap:2px;transform:skew(-14deg)}
 .traffic-bars b {width:4px;height:8px;background:currentColor}
 .traffic-bars b:nth-child(2) {height:12px}
 .traffic-bars b:nth-child(3) {height:16px}
+.traffic-bars.none {width:12px;height:12px;border:1.8px solid currentColor;border-radius:50%;transform:none;position:relative;opacity:.85}
+.traffic-bars.none::after {content:'';position:absolute;inset:50% -1px auto;height:1.8px;background:currentColor;transform:translateY(-50%) rotate(-45deg)}
 #start-screen .primary-btn::before {transform:none;inset:0;background:var(--yellow);border-radius:10px;box-shadow:none}
 #start-screen .primary-btn {font:var(--heading);font-size:22px;min-height:48px}
 #start-screen .primary-btn:disabled::before {background:#857650}
@@ -215,7 +218,7 @@
     display:grid;grid-template-columns:94px minmax(0,1fr);align-items:center;
   }
   .board-body :is(.density,.handling,.view-mode) .section-label {margin:0}
-  .board-body .handling .option-note {grid-column:2;margin-top:4px}
+  .board-body :is(.density,.handling) .option-note {grid-column:2;margin-top:4px}
   .board-body .diff-row .seg-btn {gap:4px;font-size:12px}
   .board-body .ride-art {height:26px}
 }
@@ -376,12 +379,11 @@
   .board-body .seg-btn {min-height:44px}
   .board-body .section-label {margin-bottom:4px}
   .board-body .board-footer {margin:0}
-  .board-body .handling .option-note {margin-top:3px}
+  .board-body :is(.density,.handling) .option-note {margin-top:3px;grid-column:1/-1}
   .board-body .view-mode,.board-body .handling,.board-body .density {
     display:grid;grid-template-columns:74px minmax(0,1fr);align-items:center;
   }
   .board-body .board-options:is(.view-mode,.handling,.density) .section-label {font-size:10px;margin:0;letter-spacing:.06em}
-  .board-body .handling .option-note {grid-column:1/-1}
   .board-body .traffic-bars {display:none}
 }
 
@@ -390,7 +392,7 @@
   .board-body .car-specs-head {max-width:34%}
   .board-body .car-specs-head #spec-name {font-size:12px}
   .board-body .mode-tab {min-height:44px}
-  .board-body .handling .option-note {font-size:10px}
+  .board-body :is(.density,.handling) .option-note {font-size:10px}
   .board-body .mode-tabs,.board-body .event-grid,.board-body .board-options {margin-bottom:5px}
 }
 @media(min-width:851px) and (max-height:539px) {

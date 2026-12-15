@@ -438,6 +438,7 @@ kbd {
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
 }
+.density-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .vehicle-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 
 .seg-btn {

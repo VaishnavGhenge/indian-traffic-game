@@ -503,7 +503,7 @@ function setLanError(msg: string | null): void {
 }
 
 function syncDiffUI(diff: TDDifficulty, disabled: boolean): void {
-  showRoomSetting('difficulty', { light: 'Light', moderate: 'Moderate', heavy: 'Rush hour' }[diff], session?.room);
+  showRoomSetting('difficulty', { none: 'No traffic', light: 'Light', moderate: 'Moderate', heavy: 'Rush hour' }[diff], session?.room);
   selectedDiff = diff;
   diffBtns.forEach((btn) => {
     const isAct = btn.dataset.difficulty === diff;

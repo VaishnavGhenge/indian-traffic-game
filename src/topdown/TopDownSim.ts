@@ -247,6 +247,8 @@ export class TopDownSim {
   damage = 0;
   sprint = false;
   get roadLength() { return this.sprint ? 2000 : courses[this.course].length; }
+  /** No-traffic mode seals all slip ramps so drivers stay on the main highway. */
+  get serviceRoadClosed() { return this.difficulty === 'none'; }
   get spec() { return this.loadout ?? TD_PLAYER_SPECS[this.player.rideId]; }
   agents: TDAgent[] = [];
   skids: TDSkidMark[] = [];
@@ -413,7 +415,7 @@ export class TopDownSim {
     this.trafficTime = 0;
     this.nextClear = Infinity;
     this.spawnTraffic(difficulty);
-    if (this.specialRoad) this.placeIncidents();
+    if (this.specialRoad && difficulty !== 'none') this.placeIncidents();
     if (!this.freeCollisions) this.spaceOncoming(0);
     let forward = 0;
     let serviceForward = 0;
@@ -752,6 +754,11 @@ export class TopDownSim {
   private spawnTraffic(difficulty: TDDifficulty): void {
     this.agents = [];
     this.parkedAgents = [];
+    if (difficulty === 'none') {
+      this.deadlocks = [];
+      this.trafficGap = 999;
+      return;
+    }
     const density = this.freeCollisions ? 1 : { light: 1.08, moderate: 1.18, heavy: 1.12 }[difficulty];
     const scale = this.roadLength / TD_ROAD_LENGTH * density;
     const cfg = { ...TD_DIFFICULTIES[difficulty] };
@@ -811,7 +818,7 @@ export class TopDownSim {
     }
 
     // 3. Left Service-Road Traffic distributed across the entire service road based on traffic density!
-    const svcPools: Record<TDDifficulty, TDVehicleKind[]> = {
+    const svcPools: Record<Exclude<TDDifficulty, 'none'>, TDVehicleKind[]> = {
       light: ['auto', 'activa', 'splendor', 'nano', 'swift', 'pulsar', 'auto', 'tata_truck'],
       moderate: ['auto', 'activa', 'splendor', 'pulsar', 'nano', 'swift', 'pmpml_bus', 'tata_truck', 'auto'],
       heavy: ['auto', 'pmpml_bus', 'tata_truck', 'cement_mixer', 'activa', 'splendor', 'nano', 'swift', 'auto', 'pulsar'],
@@ -981,6 +988,9 @@ export class TopDownSim {
   protected playerLateralBounds(s: number, curLat: number, halfW: number): [number, number] {
     const maxRight = -TD_MEDIAN_HALF - 0.15 - halfW;
     const highwayMin = TD_DIVIDER_X + 0.35 + halfW + (this.specialRoad ? insetAt(this.course,s) : 0);
+    if (this.serviceRoadClosed) {
+      return [highwayMin, maxRight];
+    }
     // Mula bridge approach: the service road ends at the bridge, so the divider is open
     // and the left edge tapers smoothly onto the highway over ~80 m. It never jumps.
     if (s >= BRIDGE_MERGE_OPEN && s < BRIDGE_FUNNEL_END) {

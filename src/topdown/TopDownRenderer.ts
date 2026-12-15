@@ -191,6 +191,7 @@ export class TopDownRenderer {
   private deck = 0;
   private grade = 0;
   private inside = false;
+  private serviceClosed = false;
   private crestMinS = 0;
   private readonly crestStep = 2;
   private crestY: number[] = [];
@@ -281,6 +282,7 @@ export class TopDownRenderer {
     this.deck = deckHeight(sim.course,this.eye);
     this.grade = (deckHeight(sim.course,this.eye+1)-deckHeight(sim.course,this.eye-1))*.5;
     this.inside = focus.lateral > TD_DIVIDER_X && sections[sim.course].some(z => z.kind==='tunnel' && focus.s>=z.start && focus.s<=z.end);
+    this.serviceClosed = sim.serviceRoadClosed;
     const fpv = this.cameraMode === 'fpv' && !this.replaying;
     const focusKind = focus === p ? p.kind : (watchedPeer?.kind ?? TD_PLAYER_SPECS[watchedPeer?.ride ?? 'swift'].kind);
     const focusIsBike = TD_VEHICLE_SPECS[focusKind].isTwoWheeler;
@@ -774,7 +776,7 @@ export class TopDownRenderer {
     const face = eyeX > this.route.x(eyeS) + TD_DIVIDER_X ? .32 : -.32;
     for (let seg = Math.floor(minS / 6) * 6; seg < eyeS + 190; seg += 6) {
       if (enclosed(seg) || (this.inside && tunnel && seg <= tunnel.end + 4)) continue;
-      if (inSectionZone(seg + 3) || TD_SERVICE_MERGES.some(z => seg + 6 > z.start && seg < z.end)) continue;
+      if (inSectionZone(seg + 3) || (!this.serviceClosed && TD_SERVICE_MERGES.some(z => seg + 6 > z.start && seg < z.end))) continue;
       queue.push({ s: seg + 3, clipS: Math.max(seg, minS), draw: () => {
         const a = Math.max(seg, minS);
         this.drawRibbon(ctx, a, seg + 6, TD_DIVIDER_X - .32, TD_DIVIDER_X + .32, T('#eeebe2'), 6, .85);
@@ -1354,22 +1356,26 @@ export class TopDownRenderer {
     this.drawRibbon(ctx, s0, s1, -TD_MEDIAN_HALF - 0.36, -TD_MEDIAN_HALF - 0.2, '#d8ab3a');
     this.drawRibbon(ctx, s0, s1, TD_MEDIAN_HALF + 0.2, TD_MEDIAN_HALF + 0.36, '#d8ab3a');
 
-    // Left divider wall between Main NH-48 & Left Service Road (with OPEN slip-ramp aprons!)
-    let cursor = s0;
-    for (const z of TD_SERVICE_MERGES) {
-      const a = Math.max(cursor, s0);
-      const b = Math.min(z.start, s1);
-      if (b > a) this.drawRibbon(ctx, a, b, TD_DIVIDER_X - 0.32, TD_DIVIDER_X + 0.32, '#e2dfd5');
-      // Open slip-ramp merge apron
-      const ma = Math.max(z.start, s0);
-      const mb = Math.min(z.end, s1);
-      if (mb > ma) {
-        this.drawRibbon(ctx, ma, mb, TD_DIVIDER_X - 0.5, TD_MAIN_LEFT_EDGE + 0.3, '#3f454d');
+    // Left divider wall between Main NH-48 & Left Service Road (solid end-to-end when service road is closed)
+    if (this.serviceClosed) {
+      this.drawRibbon(ctx, s0, s1, TD_DIVIDER_X - 0.32, TD_DIVIDER_X + 0.32, '#e2dfd5');
+    } else {
+      let cursor = s0;
+      for (const z of TD_SERVICE_MERGES) {
+        const a = Math.max(cursor, s0);
+        const b = Math.min(z.start, s1);
+        if (b > a) this.drawRibbon(ctx, a, b, TD_DIVIDER_X - 0.32, TD_DIVIDER_X + 0.32, '#e2dfd5');
+        // Open slip-ramp merge apron
+        const ma = Math.max(z.start, s0);
+        const mb = Math.min(z.end, s1);
+        if (mb > ma) {
+          this.drawRibbon(ctx, ma, mb, TD_DIVIDER_X - 0.5, TD_MAIN_LEFT_EDGE + 0.3, '#3f454d');
+        }
+        cursor = Math.max(cursor, z.end);
       }
-      cursor = Math.max(cursor, z.end);
-    }
-    if (cursor < s1) {
-      this.drawRibbon(ctx, cursor, s1, TD_DIVIDER_X - 0.32, TD_DIVIDER_X + 0.32, '#e2dfd5');
+      if (cursor < s1) {
+        this.drawRibbon(ctx, cursor, s1, TD_DIVIDER_X - 0.32, TD_DIVIDER_X + 0.32, '#e2dfd5');
+      }
     }
 
     // Mula River Bridge concrete side parapets
@@ -1823,14 +1829,17 @@ export class TopDownRenderer {
   }
 
   private stencils(): Array<{ s: number; lat: number; text: string; color?: string }> {
-    return [
+    const out: Array<{ s: number; lat: number; text: string; color?: string }> = [
       { s: 55, lat: TD_FORWARD_LANES[1], text: this.route.code + ' · START' },
-      { s: 255, lat: TD_SERVICE_CENTER, text: 'SERVICE MERGE ↗', color: 'rgba(250, 204, 21, 0.65)' },
       { s: 575, lat: TD_FORWARD_LANES[1], text: 'RIVER BRIDGE' },
       { s: 1245, lat: TD_FORWARD_LANES[2], text: '◀ '+this.route.work.toUpperCase(), color: 'rgba(253, 224, 71, 0.78)' },
       { s: 2295, lat: TD_FORWARD_LANES[1], text: 'SPEED CAM · 100', color: 'rgba(253, 224, 71, 0.72)' },
       { s: this.length - 8, lat: TD_FORWARD_LANES[1], text: this.route.name.toUpperCase() + ' · FINISH' },
     ];
+    if (!this.serviceClosed) {
+      out.splice(1, 0, { s: 255, lat: TD_SERVICE_CENTER, text: 'SERVICE MERGE ↗', color: 'rgba(250, 204, 21, 0.65)' });
+    }
+    return out;
   }
 
   private drawRoadStencils(ctx: CanvasRenderingContext2D, minS: number, maxS: number): void {

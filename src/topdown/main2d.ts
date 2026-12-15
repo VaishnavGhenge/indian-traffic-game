@@ -526,13 +526,18 @@ for (const [id, name] of Object.entries(skies)) {
   option.dataset.note = weatherNotes[id as Sky];
   skySelect.add(option);
 }
+let soloEvent: 'solo' | 'race' = savedChoices.event ?? 'solo';
+const DIFF_LABEL: Record<TDDifficulty, string> = { none: 'No traffic', light: 'Light', moderate: 'Moderate', heavy: 'Rush hour' };
+const trafficNote = document.querySelector<HTMLParagraphElement>('#traffic-note');
+
 if (savedChoices.course) sim.course = savedChoices.course;
 if (savedChoices.sky) sim.sky = savedChoices.sky;
-if (savedChoices.event) eventSelect.value = savedChoices.event;
+eventSelect.value = selectedDiff === 'none' ? 'solo' : soloEvent;
 if (typeof savedChoices.ghost === 'boolean') ghostCheck.checked = savedChoices.ghost;
 
 function boardKey() {
-  return [sim.course, sim.sky, selectedDiff, eventSelect.value].join('/');
+  const ev = selectedDiff === 'none' ? 'solo' : eventSelect.value;
+  return [sim.course, sim.sky, selectedDiff, ev].join('/');
 }
 function refreshEvent() {
   const route = courses[sim.course];
@@ -559,16 +564,19 @@ function refreshEvent() {
   bestLabel.classList.toggle('hidden', !best || activeTab === 'lan');
   bestLabel.textContent = best ? 'Best ' + formatTime(best.time) + ' · ' + best.car : '';
   document.getElementById('wallet')!.textContent = career.data.credits + ' CR';
-  startBtn.firstChild!.textContent = eventSelect.value === 'race' ? 'Race 3 rivals ' : 'Start drive ';
+  startBtn.firstChild!.textContent = selectedDiff !== 'none' && eventSelect.value === 'race' ? 'Race 3 rivals ' : 'Start drive ';
 }
 
 function chooseEvent() {
   sim.course = courseSelect.value as Course;
   sim.sky = skySelect.value as Sky;
+  if (!eventSelect.disabled) {
+    soloEvent = eventSelect.value === 'race' ? 'race' : 'solo';
+  }
   saveChoices({
     course: sim.course,
     sky: sim.sky,
-    event: eventSelect.value === 'race' ? 'race' : 'solo',
+    event: soloEvent,
   });
   if (session?.room.host) configureLan({ course: sim.course, sky: sim.sky });
   refreshEvent();
@@ -656,6 +664,7 @@ function startLeg() {
   sim.course = course;
   sim.sky = sky;
   syncDiffUI(traffic, false);
+  soloEvent = 'race';
   eventSelect.value = 'race';
   refreshEvent();
   tour = true;
@@ -694,11 +703,11 @@ document.getElementById('garage')!.onclick = showGarage;
 document.getElementById('records')!.onclick = () => {
   openPanel('Leaderboard');
   detail('h3', courses[sim.course].name + ' · ' + skies[sim.sky]);
-  detail('p', selectedDiff + ' traffic · ' + eventSelect.selectedOptions[0].text + ' · Fastest five on this device');
+  detail('p', (selectedDiff === 'none' ? 'No traffic' : DIFF_LABEL[selectedDiff] + ' traffic') + ' · ' + eventSelect.selectedOptions[0].text + ' · Fastest five on this device');
   const rows = career.data.boards[boardKey()]?.rows ?? [];
   if (!rows.length) {
     emptyPanel('No times yet', 'Finish this event to set your best time and unlock a replay ghost.');
-    panelButton(eventSelect.value === 'race' ? 'Race 3 rivals' : 'Start drive', () => {
+    panelButton(selectedDiff !== 'none' && eventSelect.value === 'race' ? 'Race 3 rivals' : 'Start drive', () => {
       careerDialog.close();
       startBtn.click();
     }, true);
@@ -750,8 +759,17 @@ function setLanError(msg: string | null): void {
 }
 
 function syncDiffUI(diff: TDDifficulty, disabled: boolean): void {
-  showRoomSetting('difficulty', { light: 'Light', moderate: 'Moderate', heavy: 'Rush hour' }[diff], session?.room);
+  showRoomSetting('difficulty', DIFF_LABEL[diff], session?.room);
   selectedDiff = diff;
+  const noTraffic = diff === 'none';
+  if (trafficNote) {
+    trafficNote.textContent = noTraffic ? 'Empty highway · Service roads closed · Solo vehicle or multiplayer only' : '';
+    trafficNote.hidden = !noTraffic;
+  }
+  if (!session) {
+    eventSelect.disabled = noTraffic;
+    eventSelect.value = noTraffic ? 'solo' : soloEvent;
+  }
   diffBtns.forEach((btn) => {
     const isAct = btn.dataset.difficulty === diff;
     btn.classList.toggle('active', isAct);
@@ -1167,7 +1185,7 @@ async function browsePublic(times: boolean) {
       const result = await lanRequest<{ rows: RankedTime[]; persistent: boolean }>({action:'rankings', ...event});
       if (!loading.isConnected || !careerDialog.open) return;
       loading.remove();
-      detail('h3', [courses[event.course].name, skies[event.sky], event.difficulty].join(' · '));
+      detail('h3', [courses[event.course].name, skies[event.sky], DIFF_LABEL[event.difficulty]].join(' · '));
       if (!result.rows.length) emptyPanel('No qualifying finishes yet', 'Finish a public race on these settings to set the first time.');
       else detail('p','Fastest 20 public finishes on this server.');
       if (!result.persistent) detail('p','Times are only available for this server session.');
@@ -1186,7 +1204,7 @@ async function browsePublic(times: boolean) {
         const row = detail('div','');
         row.className = 'career-row';
         const info = detail('div', courses[room.course].name, row);
-        detail('small', [skies[room.sky], room.difficulty, room.drivers + '/' + ROOM_CAPACITY + ' drivers'].join(' · '), info);
+        detail('small', [skies[room.sky], DIFF_LABEL[room.difficulty], room.drivers + '/' + ROOM_CAPACITY + ' drivers'].join(' · '), info);
         const join = detail('button','Join',row);
         join.className = 'panel-primary';
         join.onclick = () => { careerDialog.close(); void connectLan('join',room.code); };
@@ -1479,7 +1497,7 @@ function startRun(): void {
   sim.reset(session?.room.difficulty ?? selectedDiff, !session);
   lastContact = 0;
   sim.serverContacts = !!session?.room.serverContacts;
-  rivals = !session && eventSelect.value === 'race' ? new Rivals() : undefined;
+  rivals = !session && selectedDiff !== 'none' && eventSelect.value === 'race' ? new Rivals() : undefined;
   eventKey = boardKey();
   if (!session) career.start(sim.player);
   sim.solidRivals = !!rivals || !!session?.room.playerContact;

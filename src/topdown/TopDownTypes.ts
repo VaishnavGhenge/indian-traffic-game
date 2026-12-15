@@ -14,7 +14,7 @@ export type TDVehicleKind =
   | 'cement_mixer';
 
 export type TDPlayerRideId = 'swift' | 'fortuner' | 'creta' | 'i20' | 'pulsar';
-export type TDDifficulty = 'light' | 'moderate' | 'heavy';
+export type TDDifficulty = 'none' | 'light' | 'moderate' | 'heavy';
 export type TDGameState = 'menu' | 'playing' | 'finished' | 'crashed';
 
 export interface TDPersonality {
@@ -302,6 +302,15 @@ export interface TDDifficultyCfg {
 }
 
 export const TD_DIFFICULTIES: Record<TDDifficulty, TDDifficultyCfg> = {
+  none: {
+    label: 'No traffic',
+    timeLimitSec: 125,
+    forwardCars: 0,
+    twoWheelers: 0,
+    serviceVehicles: 0,
+    oncomingVehicles: 0,
+    jamMinKmh: 999,
+  },
   light: {
     label: '6:30 AM',
     timeLimitSec: 140,

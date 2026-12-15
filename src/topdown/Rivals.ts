@@ -27,7 +27,7 @@ export class Rivals {
     const player = sim.roadBody();
     const active = this.cars.filter(c => c.racer.status === 'racing');
     const grip = wet(sim.sky) ? .75 : 1;
-    const pace = { light: .91, moderate: 1, heavy: 1.06 }[sim.difficulty];
+    const pace = { none: 1, light: .91, moderate: 1, heavy: 1.06 }[sim.difficulty];
     for (const car of active) {
       const { body: b, driver, pose } = car;
       const ahead = [100,100,100], speed = [45,45,45], safe = [true,true,true];
