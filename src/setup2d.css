@@ -385,3 +385,4 @@
   #race-pause[open] {grid-template-columns:1fr 1fr;align-items:center}
   #race-pause :is(h1,p,#race-resume,.steady-toggle) {grid-column:1/-1}
 }
+.board-body .option-note {margin:7px 0 0;font:600 11px/1.3 system-ui;color:#9aa8bc;min-height:14px}

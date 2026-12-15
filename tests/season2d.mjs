@@ -98,7 +98,7 @@ try {
   console.log('Private rooms excluded, public browsing, joining, quick match and grid settings passed');
   await host.evaluate(()=>window.season.drive(44));
   await guest.evaluate(()=>window.season.drive(66));
-  await host.waitForFunction(()=>window.season.done(),null,{timeout:170000});
+  await host.waitForFunction(()=>window.season.done(),null,{timeout:85000});
   await host.click('#menu-btn');
   await host.click('#global-times');
   await host.waitForSelector('#career-body .career-row');

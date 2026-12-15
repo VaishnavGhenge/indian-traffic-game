@@ -366,7 +366,7 @@ export const TD_SERVICE_MERGES: ReadonlyArray<{ start: number; end: number; labe
   { start: 1040, end: 1215, label: 'Stadium Entry' },
   { start: 2080, end: 2260, label: 'Market Junction Entry' },
   { start: 2850, end: 3080, label: 'City Gate Re-Entry' },
-  // Second half of the doubled routes.
+  // Ramps past 3.2 km (Harbour Road).
   { start: 3560, end: 3740, label: 'Ring Road Entry' },
   { start: 4330, end: 4510, label: 'Depot Entry' },
   { start: 5120, end: 5300, label: 'Flyover Slip-Ramp' },
@@ -383,14 +383,22 @@ export const TD_LANDMARKS = [
 ] as const;
 
 /**
- * Driving difficulty. `follow` is the share of each bend the car takes by itself,
- * `settle` scales how hard it straightens along the road with the steering released.
+ * Driving difficulty.
+ * - `follow`: share of each bend the car takes by itself.
+ * - `settle`: how hard it straightens along the road with the steering released.
+ * - `grip`: tyre grip multiplier. `damage`: multiplier on body damage per hit.
+ * - `time`: multiplier on the time-trial clock.
  */
 export type TDHandling = 'easy' | 'medium' | 'hard';
-export const TD_HANDLING: Record<TDHandling, { label: string; follow: number; settle: number }> = {
-  easy: { label: 'Easy', follow: 1, settle: 1 },
-  medium: { label: 'Medium', follow: 0.55, settle: 0.6 },
-  hard: { label: 'Hard', follow: 0, settle: 0.18 },
+export const TD_HANDLING: Record<TDHandling, {
+  label: string; follow: number; settle: number; grip: number; damage: number; time: number; note: string;
+}> = {
+  easy: { label: 'Easy', follow: 0.12, settle: 0.18, grip: 1, damage: 1.25, time: 1,
+    note: 'Steer through bends · 12% assist · Damage ×1.25' },
+  medium: { label: 'Medium', follow: 0.05, settle: 0.08, grip: 0.92, damage: 1.6, time: 0.9,
+    note: '5% assist · Grip −8% · Damage ×1.6 · Clock −10%' },
+  hard: { label: 'Hard', follow: 0, settle: 0, grip: 0.84, damage: 2.2, time: 0.8,
+    note: 'No steering assist · Grip −16% · Damage ×2.2 · Clock −20%' },
 };
 
 export function tdIsInServiceMerge(s: number): boolean {
@@ -405,16 +413,31 @@ export function tdHasServiceRoad(s: number): boolean {
   return s < TD_MULA_START - 12 || s > TD_MULA_END + 12;
 }
 
-/**
- * Analytical highway centerline X(s): two long sweeps plus medium and short bends.
- * The road runs straight off the grid and into the finish of a route `length` metres long.
- */
+// A pair of linked turns with straight tangents at both ends. Quintic
+// easing also takes curvature to zero at each join.
+export function roadBends(points: [number, number][]) {
+  return (s: number) => {
+    let left = 0, right = points.length - 1;
+    while (right - left > 1) {
+      const mid = (left + right) >> 1;
+      if (s < points[mid][0]) right = mid;
+      else left = mid;
+    }
+    const [start, x] = points[left], [end, y] = points[right];
+    const t = Math.max(0, Math.min(1, (s - start) / (end - start)));
+    return x + (y - x) * t ** 3 * (10 + t * (6 * t - 15));
+  };
+}
+
+// City blocks, a straight bridge, a long approach to the works and a
+// succession of shorter bends through the market.
+const cityLine = roadBends([
+  [100,0],[290,46],[540,-25],[765,-25],[965,31],[1150,-15],[1310,12],
+  [1530,12],[1780,-66],[2010,8],[2180,-31],[2320,-8],[2480,-46],
+  [2680,6],[2930,68],[3120,15],
+]);
 export function tdRoadCenterX(s: number, length = TD_ROAD_LENGTH): number {
-  const bStart = Math.max(0, Math.min(1, (s - 100) / 260));
-  const bEnd = 1 - Math.max(0, Math.min(1, (s - (length - 340)) / 260));
-  const env = bStart * bStart * (3 - 2 * bStart) * (bEnd * bEnd * (3 - 2 * bEnd));
-  return env * (Math.sin(s * 0.00175) * 40 + Math.sin(s * 0.0041 + 0.85) * 12 +
-    Math.sin(s * 0.0098 + 2.1) * 9 + Math.sin(s * 0.0205 + 0.4) * 2.6);
+  return cityLine(s * TD_ROAD_LENGTH / length);
 }
 
 export function tdRoadSlopeX(s: number): number {

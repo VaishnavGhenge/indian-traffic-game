@@ -134,6 +134,8 @@ export interface TDAgent {
   straddleOffset?: number;
   /** Stationary service-road blocker (broken-down or parked vehicle). Never driven by the AI. */
   parked?: boolean;
+  /** Belongs to the service road: recycling always puts it back there, even after it merged out. */
+  svcHome?: boolean;
   /** Set while the vehicle is out of control after an impact. The AI is suspended. */
   wreck?: TDWreck;
 }
@@ -187,6 +189,9 @@ export interface TDStepResult {
 
 // Channel indices for forward vehicles
 // Mula bridge approach: divider opens at the merge, taper starts, taper complete, bridge deck.
+/** Service traffic relative to the base table: spawned along the route, and held around the player. */
+const SVC_SPAWN = 3;
+const SVC_WINDOW = 7;
 const RECYCLE_AHEAD = 340;
 const RECYCLE_BEHIND = 160;
 const ROAD_MESH_START = -50;
@@ -261,9 +266,47 @@ export class TopDownSim {
   private recycleTimer = 0;
   private forwardDensity = 0;
   private serviceDensity = 0;
+  // Server races need traffic along the whole route for separated packs.
+  sharedHost = false;
+  private get serviceSpawn() { return this.freeCollisions ? 1 : this.sharedHost ? 4 : SVC_SPAWN; }
   private parkedAgents: TDAgent[] = [];
+  /** Full-width service-road jams: [first blocked s, merge-zone start before it]. */
+  deadlocks: Array<[number, number]> = [];
   /** How much the car follows the road by itself. Hard leaves every bend to the driver. */
   handling: TDHandling = 'easy';
+  recovery = 0;
+  edgeTime = 0;
+  speedZone: 'SERVICE' | 'SHOULDER' | null = null;
+
+  // On a straight, unwind a lane change promptly. As the road curves the
+  // driver must supply the turn. Hard leaves heading entirely to the driver.
+  protected steeringReturn() {
+    const { settle } = TD_HANDLING[this.handling];
+    if (!settle) return 0;
+    const { x } = courses[this.course], { s } = this.player;
+    const bend = Math.abs(x(s + 8) - 2 * x(s) + x(s - 8));
+    return 1 - (1 - settle) * smoothstep(bend, 0, .095);
+  }
+
+  get bendNotice() {
+    const { s, vLong, reverse } = this.player;
+    if (reverse) return '';
+    const { x } = courses[this.course];
+    const reach = Math.max(24, Math.min(48, vLong * 1.4));
+    const turn = (x(s + reach + 4) - x(s + reach - 4) - x(s + 4) + x(s - 4)) / 8;
+    if (Math.abs(turn) < .135) return '';
+    return turn > 0 ? 'RIGHT ››' : '‹‹ LEFT';
+  }
+
+  // Only active opponents count. A small launch gap or a crashed leader
+  // must never grant extra power. Keep the final sprint unassisted.
+  updateRecovery(opponents: readonly {status: string; pose?: {s: number}}[]) {
+    let gap = 0;
+    for (const other of opponents) {
+      if (other.status === 'racing' && other.pose) gap = Math.max(gap, other.pose.s - this.player.s);
+    }
+    this.recovery = smoothstep(gap, 22, 155) * smoothstep(this.roadLength - this.player.s, 80, 240);
+  }
 
   constructor(rideId: TDPlayerRideId = 'swift') {
     this.player = this.makePlayer(rideId);
@@ -343,6 +386,8 @@ export class TopDownSim {
     this.skids = [];
     this.sparks = [];
     this.lastSparkEvent = null;
+    this.recovery = this.edgeTime = 0;
+    this.speedZone = null;
     this.recycleTimer = 0;
     this.spawnTraffic(difficulty);
     if (!this.freeCollisions) this.spaceOncoming(0);
@@ -350,12 +395,14 @@ export class TopDownSim {
     let serviceForward = 0;
     for (const a of this.agents) {
       if (a.direction !== 1 || a.parked) continue;
-      if (a.lane === CH_SERVICE) serviceForward++;
+      if (a.svcHome) serviceForward++;
       else forward++;
     }
     this.forwardDensity = forward / this.roadLength;
     const serviceLength = Math.max(1, this.roadLength - (TD_MULA_END - TD_MULA_START + 24));
-    this.serviceDensity = serviceForward / serviceLength;
+    // Recycling holds the stretch around the player denser than the route average,
+    // so the service road looks packed without simulating it packed end to end.
+    this.serviceDensity = serviceForward / serviceLength * (this.freeCollisions ? 1 : SVC_WINDOW / this.serviceSpawn);
   }
 
   /**
@@ -369,9 +416,11 @@ export class TopDownSim {
     // Keep the stretch around the player at the race's normal traffic density:
     // only pull cars in while the window holds fewer than it would on average.
     const isRecyclable = (a: TDAgent) =>
-      a.direction === 1 && a.lane !== CH_SERVICE && a.targetLane !== CH_SERVICE;
+      a.direction === 1 && !a.svcHome && a.lane !== CH_SERVICE && a.targetLane !== CH_SERVICE;
+    // Service vehicles that merged out still count as service traffic, so the
+    // service road refills instead of draining onto the highway over a race.
     const isServiceRecyclable = (a: TDAgent) =>
-      a.direction === 1 && !a.parked && a.lane === CH_SERVICE && a.targetLane === CH_SERVICE;
+      a.direction === 1 && !a.parked && !!a.svcHome && !a.wreck;
     let inWindow = 0;
     let serviceInWindow = 0;
     for (let i = 0; i < this.agents.length; i++) {
@@ -379,7 +428,8 @@ export class TopDownSim {
       const relS = a.s - p.s;
       if (relS >= -RECYCLE_BEHIND && relS <= RECYCLE_AHEAD) {
         if (isRecyclable(a)) inWindow++;
-        else if (isServiceRecyclable(a)) serviceInWindow++;
+        // Only count what is physically on the service road; merged-out ones still recycle back.
+        else if (isServiceRecyclable(a) && a.lateral < TD_DIVIDER_X) serviceInWindow++;
       }
     }
     const target = this.forwardDensity * (RECYCLE_AHEAD + RECYCLE_BEHIND);
@@ -425,6 +475,30 @@ export class TopDownSim {
         a.wreck = undefined;
         a.passWhooshed = false;
         a.nearMissAwarded = !a.wrongSide;
+      }
+    }
+  }
+
+  // The server has no local driver. Refill upcoming service-road sections
+  // for each pack, never moving a vehicle in any driver's broadcast window.
+  private refillSharedService() {
+    const drivers = this.externalObstacles;
+    for (const driver of drivers) {
+      const start = driver.s + 220;
+      const end = Math.min(start + 134, this.roadLength - 70);
+      if (end <= start) continue;
+      let needed = Math.ceil((end - start) * this.serviceDensity);
+      for (const a of this.agents) {
+        if (a.svcHome && a.lateral < TD_DIVIDER_X && a.s >= start && a.s < end) needed--;
+      }
+      if (needed <= 0) continue;
+      for (const a of this.agents) {
+        if (!a.svcHome || a.wreck || a.parked || (a.s >= start && a.s < end)) continue;
+        if (drivers.some(d => a.s > d.s - 155 && a.s < d.s + 220)) continue;
+        if (a.s > driver.s - 155 && a.lateral < TD_DIVIDER_X && a.s < this.roadLength) continue;
+        const s = start + Math.random() * (end - start);
+        if (drivers.some(d => s > d.s - 155 && s < d.s + 220)) continue;
+        if (this.respawnService(a, s)) break;
       }
     }
   }
@@ -497,6 +571,11 @@ export class TopDownSim {
     return false;
   }
 
+  /** True from a deadlock's merge zone up to the far end of the jam. */
+  private inDeadlockApproach(s: number): boolean {
+    return this.deadlocks.some(([d, zs]) => s > zs && s < d + 34);
+  }
+
   /** Lateral line that takes `a` past the nearest parked vehicle in its path, else `want`. */
   private clearOfParked(a: TDAgent, want: number, dir: 1 | -1): number {
     let lat = want;
@@ -515,6 +594,7 @@ export class TopDownSim {
 
   private respawnService(a: TDAgent, s: number): boolean {
     if (!tdHasServiceRoad(s) || (s > TD_MULA_START - 36 && s < TD_MULA_END + 24)) return false;
+    if (this.inDeadlockApproach(s)) return false;
     const minLat = TD_SERVICE_OUTER + a.halfW + 0.5;
     const maxLat = TD_DIVIDER_X - 0.45 - a.halfW;
     const tracks = Math.random() < 0.5 ? [-17.7, -20.6] : [-20.6, -17.7];
@@ -624,7 +704,8 @@ export class TopDownSim {
     const cfg = { ...TD_DIFFICULTIES[difficulty] };
     cfg.forwardCars = Math.round(cfg.forwardCars * scale);
     cfg.twoWheelers = Math.round(cfg.twoWheelers * scale);
-    cfg.serviceVehicles = Math.round(cfg.serviceVehicles * scale);
+    // The service road is the rat run: per track it carries more than a highway lane.
+    cfg.serviceVehicles = Math.round(cfg.serviceVehicles * scale * this.serviceSpawn);
     cfg.oncomingVehicles = Math.round(cfg.oncomingVehicles * scale);
 
     // Authentic Indian NH-48 mix: slow trucks, buses & autos also occupy middle & fast lanes!
@@ -664,7 +745,7 @@ export class TopDownSim {
 
     // 2. Pune Two-Wheeler Swarm (Pulsar, Splendor, Activa — evenly spaced along the route)
     const bikeKinds: TDVehicleKind[] = ['pulsar', 'splendor', 'activa'];
-    const bikeChannels = [CH_SPLIT_01, CH_SPLIT_12, CH_SHOULDER, CH_SPLIT_01, CH_SPLIT_12, CH_L0, CH_L1];
+    const bikeChannels = [CH_SPLIT_01, CH_SPLIT_12, CH_SHOULDER, CH_SPLIT_01, CH_SPLIT_12, CH_SHOULDER, CH_L0, CH_L1];
     const bikeStep = Math.max(12, (this.roadLength - 130) / Math.max(1, cfg.twoWheelers));
     for (let i = 0; i < cfg.twoWheelers; i++) {
       const bikeS = clamp(55 + (i + 0.5) * bikeStep + (Math.random() - 0.5) * bikeStep * 0.5, 52, this.roadLength - 65);
@@ -692,7 +773,7 @@ export class TopDownSim {
     // Parked and broken-down vehicles on the service road. They sit against one
     // kerb, some in staggered pairs, so the service road is no free bypass.
     const blockPool: TDVehicleKind[] = ['tata_truck', 'auto', 'pmpml_bus', 'cement_mixer', 'nano', 'swift', 'tata_truck', 'auto'];
-    const perKm = { light: 1.7, moderate: 2.5, heavy: 3.3 }[difficulty];
+    const perKm = { light: 2.8, moderate: 3.8, heavy: 4.8 }[difficulty];
     const siteCount = Math.max(2, Math.round(perKm * totalSvcLen / 1000));
     const sites: number[] = [];
     const park = (s: number, inner: boolean) => {
@@ -712,13 +793,52 @@ export class TopDownSim {
       // Clear of the grid, the slip ramps and the forced merge before the bridge.
       if (s < 150 || s > this.roadLength - 130 || (s > TD_MULA_START - 160 && s < TD_MULA_END + 60)) continue;
       if (tdIsInServiceMerge(s - 30) || tdIsInServiceMerge(s) || tdIsInServiceMerge(s + 62)) continue;
-      if (sites.some((o) => Math.abs(o - s) < 115)) continue;
+      if (sites.some((o) => Math.abs(o - s) < 80)) continue;
       sites.push(s);
       const inner = Math.random() < 0.5;
       park(s, inner);
       if (Math.random() < 0.45) park(s + 26 + Math.random() * 10, !inner);
     }
 
+    // Deadlocks: a knot of stalled and wedged vehicles across the full service
+    // road, just past a slip ramp. Whoever is on the service road must merge out
+    // in the ramp or reverse back to it.
+    this.deadlocks = [];
+    if (!this.freeCollisions) {
+      const chance = { light: .55, moderate: .75, heavy: .9 }[difficulty];
+      const zones = TD_SERVICE_MERGES.filter((z) => z.end < this.roadLength - 400 &&
+        !(z.end > TD_MULA_START - 200 && z.start < TD_MULA_END + 40) && z.start > 150);
+      const picked = zones.filter(() => Math.random() < chance);
+      if (!picked.length && zones.length) picked.push(zones[Math.floor(Math.random() * zones.length)]);
+      const knot: Array<[TDVehicleKind, number, number, number]> = [
+        // kind, ds, lateral, heading
+        ['tata_truck', 0, -17.4, 0.32],
+        ['auto', 2.5, -21.6, -0.5],
+        ['swift', 7, -19.6, 0.9],
+        ['pmpml_bus', 12, -21.0, -0.12],
+        ['nano', 15, -17.0, -0.4],
+        ['cement_mixer', 22, -18.4, 0.2],
+      ];
+      for (const z of picked) {
+        const d = z.end + 14 + Math.random() * 30;
+        if (!tdHasServiceRoad(d + 30)) continue;
+        this.deadlocks.push([d, z.start]);
+        // The slip road itself stays open for a highway exit. Queue along
+        // its outer kerb instead of leaving an empty run up to the jam.
+        for (let tail = d - 18; tail > z.start + 8; tail -= 19 + Math.random() * 11) {
+          park(tail, false);
+        }
+        for (const [kind, ds, lat, heading] of knot) {
+          const a = this.spawnAgent(kind, d + ds + TD_VEHICLE_SPECS[kind].length * 0.47, CH_SERVICE, lat + (Math.random() - .5) * .3, 1);
+          a.parked = true;
+          a.speed = a.baseSpeed = 0;
+          a.braking = true;
+          a.heading = heading + (Math.random() - .5) * .15;
+          this.agents.push(a);
+          this.parkedAgents.push(a);
+        }
+      }
+    }
     const svcCount = Math.max(4, cfg.serviceVehicles);
     let spawnedSvc = 0;
     for (let r = 0; r < svcRanges.length; r++) {
@@ -730,7 +850,7 @@ export class TopDownSim {
       const step = rLen / count;
       for (let k = 0; k < count; k++) {
         const s = clamp(rStart + (k + 0.5) * step + (Math.random() - 0.5) * step * 0.48, rStart, rEnd);
-        if (!tdHasServiceRoad(s)) continue;
+        if (!tdHasServiceRoad(s) || this.inDeadlockApproach(s)) continue;
         const kind = svcPool[(spawnedSvc + Math.floor(Math.random() * svcPool.length)) % svcPool.length];
         const hw = TD_VEHICLE_SPECS[kind].width * 0.5;
         const minLat = TD_SERVICE_OUTER + hw + 0.5;
@@ -742,7 +862,9 @@ export class TopDownSim {
           const need = o.halfW + hw + 0.7;
           if (Math.abs(o.s - s) < 16 && Math.abs(o.lateral - lat) < need) lat = o.lateral < TD_SERVICE_CENTER ? o.lateral + need : o.lateral - need;
         }
-        this.agents.push(this.spawnAgent(kind, s, CH_SERVICE, lat, 1));
+        const svc = this.spawnAgent(kind, s, CH_SERVICE, lat, 1);
+        svc.svcHome = true;
+        this.agents.push(svc);
         spawnedSvc++;
       }
     }
@@ -781,7 +903,7 @@ export class TopDownSim {
   }
 
   private congestionCapMs(s: number, channel: number, isBike: boolean): number {
-    if (channel === CH_SERVICE) return (isBike ? 56 : 42) / 3.6;
+    if (channel === CH_SERVICE) return (isBike ? 44 : 30) / 3.6;
     const cfg = TD_DIFFICULTIES[this.difficulty];
     const mula = Math.exp(-Math.pow((s - 495) / 115, 2));
     const metro = Math.exp(-Math.pow((s - 1345) / 110, 2));
@@ -850,12 +972,21 @@ export class TopDownSim {
     if (active) {
       const isBike = pSpec.drivetrain === 'bike';
       const isBoost = p.boostTimer > 0;
-      const maxSpeed = (isBoost ? pSpec.maxSpeedKmh + 18 : pSpec.maxSpeedKmh) / 3.6;
+
       const onService = p.lateral < TD_DIVIDER_X && tdHasServiceRoad(p.s);
       const onBridge = p.s >= TD_MULA_START && p.s <= TD_MULA_END;
-      const onShoulder = !onService && p.lateral < -12.6;
+      const onShoulder = !onService && (p.lateral < -12.5 || p.lateral > -2.78);
+      // Briefly crossing the paint is fine. Dipping a tyre back in every
+      // few frames should not reset a sustained shoulder run.
+      this.edgeTime = onShoulder ? Math.min(.8, this.edgeTime + dt) : Math.max(0, this.edgeTime - 2 * dt);
+      this.speedZone = onService ? 'SERVICE' : onShoulder && this.edgeTime > .48 ? 'SHOULDER' : null;
+      const recovery = onService || onShoulder || p.reverse ? 0 : this.recovery;
+      const maxSpeed = (pSpec.maxSpeedKmh + Math.max(isBoost ? 18 : 0, recovery * 20)) / 3.6;
+      // Crossing a shoulder to dodge a car is fine. Sustained edge running
+      // loses drive progressively, without snapping speed or locking steering.
+      const edgeLimit = onService ? 48 / 3.6 : this.speedZone ? 66 / 3.6 : Infinity;
       const surfaceGrip = (onService ? 0.86 : onShoulder ? 0.80 : onBridge ? 0.94 : 1.0)
-        * (wet(this.sky) ? .72 : 1) * (1 - this.damage * .18);
+        * (wet(this.sky) ? .72 : 1) * (1 - this.damage * .18) * TD_HANDLING[this.handling].grip;
 
       const steerInput =
         typeof input.steerAxis === 'number' && Math.abs(input.steerAxis) > 0.01
@@ -918,7 +1049,7 @@ export class TopDownSim {
         const gearMult = [1.0, 0.84, 0.72, 0.62, 0.54, 0.48][p.gear - 1] ?? 0.48;
         const torqueBand = 0.72 + 0.32 * Math.sin(clamp(gearFrac, 0, 1) * Math.PI * 0.88 + 0.2);
         const shiftCut = p.shiftTimer > 0 ? 0.25 : 1.0;
-        const boostMult = isBoost ? 1.38 : 1.0;
+        const boostMult = (isBoost ? 1.38 : 1.0) * (1 + .34 * recovery);
         const speedRatio = clamp(p.vLong / maxSpeed, 0, 1.08);
         const topEndTaper = clamp(1 - Math.pow(speedRatio, 3.2), 0, 1);
 
@@ -953,13 +1084,15 @@ export class TopDownSim {
           aLong = -(aeroDrag + rollingDrag);
         }
 
-        // Gentle highway curve centrifugal feel (subtle enough not to shove you off-lane)
+        if (!p.reverse && !input.brake && p.vLong >= edgeLimit) {
+          aLong = Math.min(aLong, -Math.min(8, (p.vLong - edgeLimit) * 2));
+        }
+
+        // Integrate the change in road tangent in the player’s local frame.
         const { x } = courses[this.course];
         const kappa = (x(p.s + 4) - 2 * x(p.s) + x(p.s - 4)) / 16;
-        // Easy: the car tracks the road and bends only tug at it. Hard: the car
-        // holds its own line, so the road turns away underneath it.
         const follow = TD_HANDLING[this.handling].follow;
-        const settle = TD_HANDLING[this.handling].settle;
+        const settle = this.steeringReturn();
         const aCentrifugal = -p.vLong * p.vLong * kappa * 0.52 * follow;
         const slopeX = (x(p.s + 1) - x(p.s - 1)) * 0.5;
         const roadTurn = p.reverse ? 0 : (1 - follow) * (kappa / (1 + slopeX * slopeX)) * Math.max(0, p.vLong);
@@ -1219,11 +1352,12 @@ export class TopDownSim {
       sp.vlat *= Math.exp(-3.0 * dt);
     }
 
-    if (active && !sharedTraffic) {
+    if (!sharedTraffic && (active || this.externalObstacles.length)) {
       this.recycleTimer -= dt;
       if (this.recycleTimer <= 0) {
         this.recycleTimer = 0.25;
-        this.recycleTraffic();
+        if (active) this.recycleTraffic();
+        else this.refillSharedService();
       }
     }
 
@@ -1257,7 +1391,9 @@ export class TopDownSim {
           const approachingWork = a.s + a.halfL > TD_METRO_WORK_START - 140 && a.s - a.halfL < TD_METRO_WORK_END;
           const onBridge = a.s + a.halfL > TD_MULA_START - 45 && a.s - a.halfL < TD_MULA_END + 25;
           const needsWorkEscape = approachingWork && (a.lane === CH_L2 || a.targetLane === CH_L2 || a.lane === CH_SPLIT_12 || a.targetLane === CH_SPLIT_12);
-          const needsBridgeSvcEscape = a.lane === CH_SERVICE && a.s > TD_MULA_START - 115 && a.s < TD_MULA_START - 14;
+          const jam = a.lane === CH_SERVICE ? this.deadlocks.find(([d, zs]) => a.s > zs && a.s < d) : undefined;
+          const needsBridgeSvcEscape = a.lane === CH_SERVICE &&
+            ((a.s > TD_MULA_START - 115 && a.s < TD_MULA_START - 14) || (!!jam && a.s < jam[0] - 14));
           const hurdleEscape = needsWorkEscape || needsBridgeSvcEscape;
 
           a.cooldown -= dt;
@@ -1292,7 +1428,7 @@ export class TopDownSim {
           // Decision logic
           if (a.lane === CH_SERVICE) {
             const canMerge = TD_SERVICE_MERGES.some((z) => a.s >= z.start + 4 && a.s <= z.end - (needsBridgeSvcEscape ? 8 : 48));
-            const wantsHighway = needsBridgeSvcEscape || a.id % 3 === 0;
+            const wantsHighway = needsBridgeSvcEscape || a.id % 5 === 0;
             if (canMerge && wantsHighway && a.pendingLane === CH_SERVICE && a.targetLane === CH_SERVICE && (needsBridgeSvcEscape || a.cooldown <= 0)) {
               a.pendingLane = spec.isTwoWheeler && !needsBridgeSvcEscape && Math.random() < 0.4 ? CH_SPLIT_01 : CH_L0;
               a.signalTimer = needsBridgeSvcEscape ? 0.1 : Math.min(pers.signalSec, 0.45);
@@ -1372,7 +1508,8 @@ export class TopDownSim {
           const pullingOutWork = approachingWork && a.targetLane !== a.lane && a.targetLane < CH_L2;
           const blockedWork = approachingWork && !pullingOutWork && a.lateral + a.halfW > TD_FORWARD_LANES[2] - 1.85;
           const blockedBridgeSvc = a.lane === CH_SERVICE && a.targetLane === CH_SERVICE && a.s < TD_MULA_START;
-          const stopS = blockedWork ? TD_METRO_WORK_START - 4 : blockedBridgeSvc ? TD_MULA_START - 20 : this.freeCollisions ? this.roadLength + 90 : Infinity;
+          const jamStop = a.lane === CH_SERVICE && a.targetLane === CH_SERVICE && jam ? jam[0] - 6 : Infinity;
+          const stopS = Math.min(jamStop, blockedWork ? TD_METRO_WORK_START - 4 : blockedBridgeSvc ? TD_MULA_START - 20 : this.freeCollisions ? this.roadLength + 90 : Infinity);
           const curbCapMs = nearBusStop && a.lane <= CH_L0 ? (a.kind === 'pmpml_bus' ? 6.2 : 8.0) : Infinity;
           this.advanceAgent(a, dt, stopS - a.halfL, active, curbCapMs);
 
@@ -1417,6 +1554,11 @@ export class TopDownSim {
         } else {
           // Oncoming carriageway OR wrong-side service-road Activa scooter!
           a.s -= a.speed * dt;
+          if (a.wrongSide && this.deadlocks.some(([d]) => a.s > d && a.s < d + 40)) {
+            // Riding the wrong way into a jam: wait unseen, then reappear far up the road.
+            if (Math.abs(a.s - p.s) > 260) { a.s = this.roadLength - 50; a.passWhooshed = false; }
+            else a.s += a.speed * dt;
+          }
           if (a.wrongSide) a.lateral = damp(a.lateral, this.clearOfParked(a, TD_SERVICE_OUTER + 1.1, -1), 2.6, dt);
           // Wrong-side scooters can't ride across the river: the service road stops at the bridge.
           if (a.wrongSide && !tdHasServiceRoad(a.s) && a.s > TD_MULA_START - 12) {

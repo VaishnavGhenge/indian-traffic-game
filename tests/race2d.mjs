@@ -158,7 +158,7 @@ try {
     await route.fulfill({response,body:await response.text()+`
       window.queueDriver = behind => {
         const p=sim.player;
-        Object.assign(p,{speed:12,vLong:12,s:160,lateral:TD_FORWARD_LANES[1]});
+        Object.assign(p,{speed:12,vLong:12,s:160,lateral:gridPosition(1).lateral});
         const a=sim.spawnAgent('swift',behind?146:178,1,p.lateral,1);
         Object.assign(a,{id:5,speed:behind?24:12,baseSpeed:behind?24:12,cooldown:4});
         sim.agents=[a];

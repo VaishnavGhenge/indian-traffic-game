@@ -101,7 +101,7 @@
             <div class="mode-tabs" role="tablist" aria-label="Game mode">
               <button id="tab-solo" class="mode-tab active" type="button" role="tab" aria-selected="true">Free drive</button>
               <button id="tab-timed" class="mode-tab" type="button" role="tab" aria-selected="false">Time trial</button>
-              <button id="tab-lan" class="mode-tab" type="button" role="tab" aria-selected="false">Multiplayer <span class="tab-pill">2-4P</span></button>
+              <button id="tab-lan" class="mode-tab" type="button" role="tab" aria-selected="false">Multiplayer <span class="tab-pill">2-8P</span></button>
             </div>
 
             <div id="lan-panel" class="lan-panel hidden">
@@ -146,8 +146,8 @@
                 <div id="lan-address" class="lan-address hidden"></div>
 
                 <div class="roster-header">
-                  <span class="section-label">Starting grid</span>
-                  <span id="lan-count" class="roster-count">1 / 4</span>
+                  <span class="section-label">Drivers · Random grid</span>
+                  <span id="lan-count" class="roster-count">1 / 8</span>
                 </div>
                 <ul id="lan-roster" class="lan-roster" aria-live="polite"></ul>
 
@@ -180,6 +180,7 @@
                 <button class="seg-btn active" type="button" data-difficulty="moderate" aria-pressed="true">Moderate</button>
                 <button class="seg-btn" type="button" data-difficulty="heavy" aria-pressed="false">Rush hour</button>
               </div>
+              <output id="difficulty-summary" class="room-setting hidden" aria-labelledby="traffic-label"></output>
             </div>
 
             <div class="board-options">

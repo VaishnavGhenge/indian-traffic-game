@@ -1,11 +1,18 @@
-import { tdRoadCenterX, TD_ROAD_LENGTH } from './TopDownTypes';
+import { roadBends, tdRoadCenterX, TD_ROAD_LENGTH } from './TopDownTypes';
 
 export const courses = {
-  city: { code: 'TR 01', work: 'Metro Line 3 Works', landmark: 'Market Junction', name: 'City Gate', length: TD_ROAD_LENGTH * 2, detail: 'River bridge · Metro works · Market junction', x: (s: number) => tdRoadCenterX(s, TD_ROAD_LENGTH * 2) },
-  hills: { code: 'TR 02', work: 'Slope repairs', landmark: 'Summit Bend', name: 'Hill Pass', length: 5200, detail: 'Tight S-bends · Mountain run',
-    x: (s: number) => 13 * Math.sin(s / 68) + 5 * Math.sin(s / 40) + 2.2 * Math.sin(s / 27 + 0.6) },
-  coast: { code: 'TR 03', work: 'Seawall repairs', landmark: 'Ferry Junction', name: 'Harbour Road', length: 8400, detail: 'Sweeping bends · Long expressway',
-    x: (s: number) => 37 * Math.sin(s / 195) - 14 * Math.sin(s / 103) + 5 * Math.sin(s / 50 + 1) },
+  city: { code: 'TR 01', work: 'Metro Line 3 Works', landmark: 'Market Junction', name: 'City Gate', length: TD_ROAD_LENGTH, detail: 'River bridge · Metro works · Market junction', x: (s: number) => tdRoadCenterX(s, TD_ROAD_LENGTH) },
+  hills: { code: 'TR 02', work: 'Slope repairs', landmark: 'Summit Bend', name: 'Hill Pass', length: 2600, detail: 'Tight S-bends · Short sprint',
+    x: roadBends([
+      [100,0],[255,-42],[405,6],[565,-44],[735,14],[950,99],[1090,54],[1240,98],
+      [1430,38],[1580,82],[1750,22],[1910,79],[2060,29],[2200,71],[2350,25],[2520,80],
+    ]) },
+  coast: { code: 'TR 03', work: 'Seawall repairs', landmark: 'Ferry Junction', name: 'Harbour Road', length: 4200, detail: 'Sweeping bends · Long expressway',
+    x: roadBends([
+      [100,0],[405,101],[790,-39],[1030,30],[1190,-3],[1430,69],[1710,2],[2050,125],
+      [2270,59],[2450,102],[2730,18],[3080,138],[3310,64],[3500,106],
+      [3650,73],[3890,142],[4120,81],
+    ]) },
 };
 export type Course = keyof typeof courses;
 export const skies = { clear: 'Daylight', rain: 'Monsoon', night: 'Night', storm: 'Night rain' };

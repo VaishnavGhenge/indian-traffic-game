@@ -39,7 +39,7 @@ try {
   sim.reset('light',true);
   sim.agents = [];
   const rivals = new Rivals();
-  for(let i=1; i<=6600; i++) rivals.step(sim,1/30,i/30);
+  for(let i=1; i<=3300; i++) rivals.step(sim,1/30,i/30);
   assert.ok(rivals.cars.every(c => c.racer.status === 'finished'));
   assert.equal(rivals.positionOrder[0].driver.name, 'Mira');
   assert.equal(rivals.place(1000),4);
@@ -68,7 +68,7 @@ try {
   if (process.env.CAPTURE_RACE) await p.screenshot({path:'/tmp/race-board.png'});
   await p.tap('#start-btn');
   await p.waitForTimeout(500);
-  assert.deepEqual(await p.evaluate(()=>window.testCareer.inspect()),['Swift',5200,'storm',3,0]);
+  assert.deepEqual(await p.evaluate(()=>window.testCareer.inspect()),['Swift',2600,'storm',3,0]);
   await p.evaluate(()=>window.testCareer.damage());
   if (process.env.CAPTURE_RACE) await p.screenshot({path:'/tmp/race-storm.png'});
   await p.evaluate(()=>window.testCareer.finish());

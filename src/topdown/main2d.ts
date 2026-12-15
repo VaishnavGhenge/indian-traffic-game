@@ -1,3 +1,5 @@
+import { canEditRoom, showRoomSetting } from './RoomSettings';
+import { DRIVER_COLORS, gridPosition, ROOM_CAPACITY } from './RaceGrid';
 import { awards, cups, standings } from './Championship';
 import { Career, specials, prices, upgrades, type Upgrade } from './Career';
 import { courses, skies, wet, type Course, type Sky } from './Courses';
@@ -29,7 +31,6 @@ import { TopDownRenderer } from './TopDownRenderer';
 import type { GameRenderer } from './TopDown3DRenderer';
 import {
   TD_DIFFICULTIES,
-  TD_FORWARD_LANES,
   TD_LANDMARKS,
   TD_PLAYER_SPECS,
   TD_ROAD_LENGTH,
@@ -37,6 +38,7 @@ import {
   TD_VEHICLE_SPECS,
   TDDifficulty,
   type TDHandling,
+  TD_HANDLING,
   TDGameState,
   TDPlayerRideId,
 } from './TopDownTypes';
@@ -113,6 +115,9 @@ const markers: {s: number; name: string; el: HTMLElement}[] = TD_LANDMARKS.map((
 const savedChoices = loadChoices();
 let selectedRide: TDPlayerRideId = savedChoices.ride ?? 'swift';
 let selectedDiff: TDDifficulty = savedChoices.difficulty ?? 'moderate';
+const handlingBtns = document.querySelectorAll<HTMLButtonElement>('#handling-buttons .seg-btn');
+/** The player's own solo choice. Multiplayer rooms override it without saving. */
+let soloHandling: TDHandling = savedChoices.handling ?? 'easy';
 const sim = new Drive2DSim(selectedRide);
 const overhead = new TopDownRenderer(canvas);
 const renderer: GameRenderer = overhead;
@@ -236,7 +241,7 @@ const lanStart = document.querySelector<HTMLButtonElement>('#lan-start')!;
 const lanReady = document.querySelector<HTMLButtonElement>('#lan-ready')!;
 const lanStatus = document.querySelector<HTMLParagraphElement>('#lan-status')!;
 const lanRaceHud = document.querySelector<HTMLDivElement>('#lan-race')!;
-const lanStandings = document.querySelector<HTMLSpanElement>('#lan-standings')!;
+const lanStandings = document.getElementById('lan-standings')!;
 const lanResults = document.querySelector<HTMLDivElement>('#lan-results')!;
 const lanWinner = document.querySelector<HTMLParagraphElement>('#lan-winner')!;
 const endCollapse = document.querySelector<HTMLButtonElement>('#end-collapse')!;
@@ -257,7 +262,7 @@ let peers: Racer[] = [];
 let lastPoseSent = 0;
 /** Pose captured when this client finished/crashed; resent until the server's room view confirms it. */
 let finalPose: PoseTuple | null = null;
-let lastStandingsText = '';
+
 let lastStandingsAt = 0;
 let inviteUrl = '';
 /** Racer number the camera follows while the local player is out of the race (null = own car). */
@@ -302,14 +307,6 @@ function updateStandingsDisplay(room: RoomView, force = false): void {
   const now = performance.now();
   if (!force && now - lastStandingsAt < 200) return;
   lastStandingsAt = now;
-  const order = resultOrder(room);
-  const standings = order.map(p =>
-    `${p.name}${p.number === room.number ? ' (you)' : ''}${p.place ? ` · #${p.place}` : p.status === 'racing' ? '' : ` · ${racerOutcome(p)}`}`
-  ).join('  /  ');
-  if (standings !== lastStandingsText) {
-    lastStandingsText = standings;
-    lanStandings.textContent = standings;
-  }
   if (state === 'finished' || state === 'crashed') {
     renderLanResults(room);
     refreshSpectate(room);
@@ -505,8 +502,7 @@ if (savedChoices.event) eventSelect.value = savedChoices.event;
 if (typeof savedChoices.ghost === 'boolean') ghostCheck.checked = savedChoices.ghost;
 
 function boardKey() {
-  // The route length is part of the key: times set on the old half-length routes do not compare.
-  return [sim.course, sim.sky, selectedDiff, eventSelect.value, courses[sim.course].length].join('/');
+  return [sim.course, sim.sky, selectedDiff, eventSelect.value].join('/');
 }
 function refreshEvent() {
   const route = courses[sim.course];
@@ -687,6 +683,7 @@ document.getElementById('records')!.onclick = () => {
 function setModeTab(tab: 'solo' | 'lan'): void {
   if (session && tab === 'solo') return;
   activeTab = tab;
+  syncHandlingUI(session?.room.handling ?? soloHandling);
   refreshEvent();
   updateRideCard(selectedRide);
   const isLan = tab === 'lan';
@@ -722,6 +719,7 @@ function setLanError(msg: string | null): void {
 }
 
 function syncDiffUI(diff: TDDifficulty, disabled: boolean): void {
+  showRoomSetting('difficulty', { light: 'Light', moderate: 'Moderate', heavy: 'Rush hour' }[diff], session?.room);
   selectedDiff = diff;
   diffBtns.forEach((btn) => {
     const isAct = btn.dataset.difficulty === diff;
@@ -732,14 +730,15 @@ function syncDiffUI(diff: TDDifficulty, disabled: boolean): void {
 }
 
 function renderRoster(room: RoomView): void {
-  lanCount.textContent = `${room.racers.length} / 4`;
+  lanCount.textContent = `${room.racers.length} / ${ROOM_CAPACITY}`;
   lanRoster.replaceChildren();
-  for (let seat = 1; seat <= 4; seat++) {
+  for (let seat = 1; seat <= ROOM_CAPACITY; seat++) {
     const racer = room.racers.find(r => r.number === seat);
     const li = document.createElement('li');
+    li.dataset.p = String(seat);
     if (!racer) {
       li.className = 'roster-slot empty';
-      li.innerHTML = `<span class="roster-driver"><span class="roster-seat">P${seat}</span><span>Open seat — waiting for driver…</span></span>`;
+      li.innerHTML = `<span class="roster-driver"><span class="roster-seat">D${seat}</span><span>Open seat — waiting for driver…</span></span>`;
     } else {
       const isSelf = racer.number === room.number;
       li.className = `roster-slot${isSelf ? ' is-self' : ''}`;
@@ -747,7 +746,7 @@ function renderRoster(room: RoomView): void {
       left.className = 'roster-driver';
       const badge = document.createElement('span');
       badge.className = `roster-seat p${racer.number}`;
-      badge.textContent = `P${racer.number}`;
+      badge.textContent = `D${racer.number}`;
       const nameEl = document.createElement('span');
       nameEl.className = 'roster-name';
       nameEl.textContent = isSelf ? `${racer.name} (you)` : racer.name;
@@ -973,6 +972,8 @@ function acceptRoom(room: RoomView): void {
   session.room = room;
   sim.course = room.course ?? 'city';
   sim.sky = room.sky ?? 'clear';
+  // Everyone in the room races on the host's driving difficulty.
+  sim.handling = room.handling ?? 'easy';
   courseSelect.disabled = skySelect.disabled = !!room.publicRace || !room.host || room.startsIn !== null || room.playerContact === undefined;
   refreshEvent();
   const now = performance.now();
@@ -987,8 +988,8 @@ function acceptRoom(room: RoomView): void {
     peerTargets.clear();
     lastPoseSent = 0;
     startRun();
-    sim.player.lateral = TD_FORWARD_LANES[(room.number - 1) % 3];
-    sim.player.s -= room.number === 4 ? 6 : 0;
+    const slot = room.racers.find(r => r.number === room.number)?.gridSlot ?? room.number - 1;
+    Object.assign(sim.player, gridPosition(slot));
     sim.player.speed = 0;
     sim.player.vLong = 0;
     peers = [];
@@ -1026,7 +1027,8 @@ function acceptRoom(room: RoomView): void {
     contactState.textContent = room.playerContact ? 'On' : 'Ghosts';
     lanRoomCode.textContent = room.code;
     renderRoster(room);
-    syncDiffUI(room.difficulty, !!room.publicRace || !room.host || running);
+    syncDiffUI(room.difficulty, !canEditRoom(room));
+    syncHandlingUI(room.handling ?? 'easy');
     for (const button of vehicleBtns) button.disabled = running;
 
     lanStart.classList.toggle('hidden', !room.host);
@@ -1099,7 +1101,7 @@ function handleLanMessage(msg: LanServerMsg): void {
   }
 }
 
-function configureLan(patch: { course?: Course; sky?: Sky; playerContact?: boolean; ride?: TDPlayerRideId; difficulty?: TDDifficulty; ready?: boolean }): void {
+function configureLan(patch: { course?: Course; sky?: Sky; playerContact?: boolean; ride?: TDPlayerRideId; difficulty?: TDDifficulty; handling?: TDHandling; ready?: boolean }): void {
   if (!session || !lanSocket) return;
   lanSocket.send({ t: 'cfg', ...patch });
 }
@@ -1136,7 +1138,7 @@ async function browsePublic(times: boolean) {
         const row = detail('div','');
         row.className = 'career-row';
         const info = detail('div', courses[room.course].name, row);
-        detail('small', [skies[room.sky], room.difficulty, room.drivers + '/4 drivers'].join(' · '), info);
+        detail('small', [skies[room.sky], room.difficulty, room.drivers + '/' + ROOM_CAPACITY + ' drivers'].join(' · '), info);
         const join = detail('button','Join',row);
         join.className = 'panel-primary';
         join.onclick = () => { careerDialog.close(); void connectLan('join',room.code); };
@@ -1180,7 +1182,8 @@ async function connectLan(action: 'create' | 'join' | 'match', publicCode?: stri
       code: publicCode ?? lanCode.value.trim().toUpperCase(),
       publicRace: !!publicCode,
       ride: selectedRide,
-      difficulty: selectedDiff,
+      ...(action !== 'join' && { difficulty: selectedDiff }),
+      ...(action === 'create' && { handling: soloHandling }),
       name: nameVal,
     });
     raceRound = session.room.round;
@@ -1202,10 +1205,9 @@ async function connectLan(action: 'create' | 'join' | 'match', publicCode?: stri
       handleLanMessage,
       wsState => {
         if (!session) return;
-        if (wsState === 'reconnecting') {
-          lanStandings.textContent = 'Reconnecting…';
-          lastStandingsText = '';
-        } else {
+        const reconnecting = wsState === 'reconnecting';
+        lanStandings.textContent = reconnecting ? 'Reconnecting…' : '';
+        if (!reconnecting) {
           if (spectateTarget !== null) lanSocket?.send({ t: 'watch', n: spectateTarget });
           lastPoseSent = 0; // resend pose / pending finish immediately
         }
@@ -1258,13 +1260,14 @@ function leaveLan(message?: string): void {
   peerTargets.clear();
   finalPose = null;
   raceStatus = 'racing';
-  lastStandingsText = '';
+
   inviteUrl = '';
   raceRound = 0;
   countdownAt = 0;
   goBannerUntil = 0;
   tabSolo.disabled = false;
   courseSelect.disabled = skySelect.disabled = false;
+  syncHandlingUI(soloHandling);
   lanRoom.classList.add('hidden');
   lanSetup.classList.remove('hidden');
   lanAddress.classList.add('hidden');
@@ -1273,7 +1276,8 @@ function leaveLan(message?: string): void {
   quickMatch.disabled = lanHost.disabled = false;
   lanCode.disabled = false;
   lanJoin.querySelector('button')!.disabled = false;
-  for (const button of [...vehicleBtns, ...diffBtns]) button.disabled = false;
+  syncDiffUI(loadChoices().difficulty ?? 'moderate', false);
+  for (const button of vehicleBtns) button.disabled = false;
   restartBtn.classList.remove('hidden');
   restartBtn.disabled = false;
   restartBtn.innerHTML = 'Drive again <span aria-hidden="true">→</span>';
@@ -1437,7 +1441,7 @@ function startRun(): void {
   lanResults.classList.toggle('hidden', !session);
   document.querySelector('#clock-chip .metric-label')!.textContent = session || rivals ? 'RACE TIME' : 'CLOCK';
   elapsed = 0;
-  timeLeft = Math.round(TD_DIFFICULTIES[selectedDiff].timeLimitSec * sim.roadLength / TD_ROAD_LENGTH * (wet(sim.sky) ? 1.15 : 1) * (selectedDiff === 'heavy' ? 1.23 : 1));
+  timeLeft = Math.round(TD_DIFFICULTIES[selectedDiff].timeLimitSec * sim.roadLength / TD_ROAD_LENGTH * (wet(sim.sky) ? 1.15 : 1) * (selectedDiff === 'heavy' ? 1.23 : 1) * TD_HANDLING[sim.handling].time);
   score = 0;
   combo = 1;
   comboTimer = 0;
@@ -1584,32 +1588,46 @@ vehicleBtns.forEach((btn) => {
 updateRideCard(selectedRide);
 syncDiffUI(selectedDiff, false);
 
-const handlingBtns = document.querySelectorAll<HTMLButtonElement>('#handling-buttons .seg-btn');
-function setHandling(mode: TDHandling, persist = true): void {
+function syncHandlingUI(mode: TDHandling): void {
+  const waiting = activeTab === 'lan' && !session;
+  const disabled = session ? !canEditRoom(session.room) : waiting;
+  document.getElementById('handling-label')!.parentElement!.classList.toggle('hidden', waiting);
+  showRoomSetting('handling', TD_HANDLING[mode].label, session?.room);
   sim.handling = mode;
+  const note = document.getElementById('handling-note');
+  if (note) note.textContent = TD_HANDLING[mode].note;
   handlingBtns.forEach((btn) => {
     const on = btn.dataset.handling === mode;
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-pressed', String(on));
+    btn.disabled = disabled;
   });
-  if (persist) saveChoices({ handling: mode });
 }
-setHandling(savedChoices.handling ?? 'easy', false);
-handlingBtns.forEach((btn) => btn.addEventListener('click', () => setHandling((btn.dataset.handling as TDHandling) || 'easy')));
+syncHandlingUI(soloHandling);
+handlingBtns.forEach((btn) => btn.addEventListener('click', () => {
+  const mode = (btn.dataset.handling as TDHandling) || 'easy';
+  if (session) {
+    // Only a private-room host in the lobby can change it; the server echoes it to every racer.
+    if (state === 'menu' && canEditRoom(session.room)) configureLan({ handling: mode });
+    return;
+  }
+  if (activeTab !== 'solo') return;
+  soloHandling = mode;
+  saveChoices({ handling: mode });
+  syncHandlingUI(mode);
+}));
 
 diffBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
-    selectedDiff = (btn.dataset.difficulty as TDDifficulty) || 'moderate';
-    saveChoices({ difficulty: selectedDiff });
-    diffBtns.forEach((b) => {
-      b.classList.toggle('active', b === btn);
-      b.setAttribute('aria-pressed', String(b === btn));
-    });
-    sim.reset(selectedDiff, false);
-    refreshEvent();
-    if (session && session.room.host && state === 'menu') {
-      void configureLan({ difficulty: selectedDiff });
+    const difficulty = (btn.dataset.difficulty as TDDifficulty) || 'moderate';
+    if (session) {
+      if (state === 'menu' && canEditRoom(session.room)) configureLan({ difficulty });
+      return;
     }
+    syncDiffUI(difficulty, false);
+    saveChoices({ difficulty });
+    sim.reset(difficulty, false);
+    refreshEvent();
   });
 });
 
@@ -2049,7 +2067,14 @@ function loop(now: number): void {
     }
     const nextLm = markers[nextLmIdx];
     const lmRem = nextLm ? nextLm.s - sim.player.s : Infinity;
-    if (lmRem <= 240) {
+    const bend = sim.bendNotice;
+    if (sim.speedZone) {
+      landmarkNotice.textContent = sim.speedZone === 'SERVICE' ? 'SERVICE · 48 km/h' : 'SHOULDER · 66 km/h';
+      landmarkNotice.classList.remove('hidden');
+    } else if (bend) {
+      landmarkNotice.textContent = bend;
+      landmarkNotice.classList.remove('hidden');
+    } else if (lmRem <= 240) {
       landmarkNotice.textContent = `${nextLm.name} · ${Math.ceil(lmRem / 25) * 25} m`;
       landmarkNotice.classList.remove('hidden');
     } else {
@@ -2085,19 +2110,19 @@ function loop(now: number): void {
     if (activeGhost) visible.push(activeGhost);
   }
   if (state === 'playing' && !overhead.replaying) {
-    const mapColors = ['#38bdf8', '#fb7185', '#a78bfa', '#34d399'];
     const code = (name: string, fallback: string) =>
       name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || fallback;
     const mapRacers: MinimapRacer[] = [
-      { id: 'self', label: 'YOU', s: sim.player.s, color: '#ffd144', isSelf: true, status: session ? raceStatus : 'racing' },
+      { id: 'self', label: 'YOU', s: sim.player.s, color: '#ffd144', isSelf: true, slot: session?.room.racers.find(r => r.number === session?.room.number)?.gridSlot, status: session ? raceStatus : 'racing' },
     ];
     if (session) {
       for (const peer of peers) {
         mapRacers.push({
           id: `p${peer.number}`,
-          label: code(peer.name, `P${peer.number}`),
-          s: peer.pose?.s ?? 0,
-          color: mapColors[(peer.number - 1) % mapColors.length],
+          label: /^Driver \d+$/.test(peer.name) ? `D${peer.number}` : code(peer.name, `D${peer.number}`),
+          s: peer.pose?.s ?? gridPosition(peer.gridSlot ?? peer.number - 1).s,
+          place: peer.place, slot: peer.gridSlot,
+          color: DRIVER_COLORS[(peer.number - 1) % DRIVER_COLORS.length],
           status: peer.status,
         });
       }
@@ -2107,7 +2132,7 @@ function loop(now: number): void {
           id: `r${idx}`,
           label: code(c.driver.name, `R${idx + 1}`),
           s: c.racer.pose?.s ?? 0,
-          color: mapColors[idx % mapColors.length],
+          color: DRIVER_COLORS[idx % DRIVER_COLORS.length],
           status: c.racer.status,
         });
       });
@@ -2140,6 +2165,8 @@ function loop(now: number): void {
 
 function advanceRace(dt: number, now: number, frameInput: TDInput): void {
   rivals?.step(sim, dt, elapsed + dt);
+  if (session) sim.updateRecovery(peers);
+  else if (rivals) sim.updateRecovery(rivals.cars.map(car => car.racer));
   const res = sim.step(dt, frameInput, true, !!session);
   if (!session) career.record(elapsed + dt, sim.player);
   elapsed = session ? (now - countdownAt) / 1000 : elapsed + dt;
@@ -2209,6 +2236,10 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
     }
   }
   speedDial.classList.toggle('boosting', sim.player.boostTimer > 0);
+  if (sim.recovery > .1 && !sim.speedZone && sim.player.boostTimer <= 0 && !sim.player.reverse && !res.isDrafting) {
+    hudDraftTag.classList.remove('hidden');
+    hudDraftTag.textContent = 'CATCH UP';
+  }
 
   // Combo decay
   if (combo > 1) {
@@ -2259,7 +2290,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput): void {
   const replayCars = rivals ? rivals.cars.map(c=>c.racer) : peers;
   // Impact handling (both roadside scrapes & car crashes cost body % + minimal sparks)
   if (res.impact === 'scrape' || res.impact === 'crash') {
-    const dmg = res.damagePct || (res.impact === 'crash' ? 20 : 8);
+    const dmg = Math.round((res.damagePct || (res.impact === 'crash' ? 20 : 8)) * TD_HANDLING[sim.handling].damage);
     integrity = Math.max(0, integrity - dmg);
     sim.damage = 1 - integrity / 100;
     replay.capture(sim,replayCars,elapsed,res.impact === 'crash' || integrity <= 0);

@@ -1,3 +1,4 @@
+import { drawGrid, gridPosition, ROOM_CAPACITY } from '../src/topdown/RaceGrid';
 import { Rankings } from './Rankings';
 import { isCourse, isSky } from '../src/topdown/Courses';
 import { contact, type Body, type Kick } from '../src/topdown/HighwayContact';
@@ -9,7 +10,7 @@ import type { Socket } from 'node:net';
 import type { Plugin, ViteDevServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
 import { TopDownSim, type TDObstacle } from '../src/topdown/TopDownSim';
-import { TD_DIFFICULTIES, TD_PLAYER_SPECS, TD_VEHICLE_SPECS } from '../src/topdown/TopDownTypes';
+import { TD_DIFFICULTIES, TD_HANDLING, TD_PLAYER_SPECS, TD_VEHICLE_SPECS, type TDHandling } from '../src/topdown/TopDownTypes';
 import type { TDDifficulty, TDPlayerRideId } from '../src/topdown/TopDownTypes';
 import type {
   AgentDyn,
@@ -38,6 +39,10 @@ const OBSTACLE_MAX_AGE_MS = 1_000;
 
 function isRide(v: unknown): v is TDPlayerRideId {
   return typeof v === 'string' && Object.hasOwn(TD_PLAYER_SPECS, v);
+}
+
+function isHandling(v: unknown): v is TDHandling {
+  return typeof v === 'string' && Object.hasOwn(TD_HANDLING, v);
 }
 
 function isDifficulty(v: unknown): v is TDDifficulty {
@@ -127,7 +132,7 @@ export function raceServer(gameOrigin?: string) {
 
   const rooms = new Map<string, Room>();
   const rankings = new Rankings();
-  const available = (r: Room) => r.publicRace && !isRacing(r) && r.members.length < 4;
+  const available = (r: Room) => r.publicRace && !isRacing(r) && r.members.length < ROOM_CAPACITY;
   const board = (r: Room) => [r.sim.course,r.sim.sky,r.sim.difficulty].join('/');
   const sessions = new Map<string, { room: Room; member: Member }>();
 
@@ -235,6 +240,7 @@ export function raceServer(gameOrigin?: string) {
       host: room.host === member,
       number: member.number,
       difficulty: room.sim.difficulty,
+      handling: room.sim.handling,
       course: room.sim.course,
       sky: room.sim.sky,
       round: room.round,
@@ -243,13 +249,17 @@ export function raceServer(gameOrigin?: string) {
       serverContacts: member.overhead,
       playerContact: isRacing(room) ? room.solidRound : room.members.every(m => m.overhead) ? room.playerContact : undefined,
       departedFinishers: room.departedFinishers,
-      racers: room.members.map(({ number, name, ride, ready, pose, status, place, timeMs }) => ({
-        number,
+      racers: room.members.map(({ number, gridSlot, name, ride, ready, pose, status, place, timeMs }) => ({
+        number, gridSlot,
         name,
         ride,
         host: room.host.number === number,
         ready,
-        pose,
+        // Show the full grid during countdown, before the first movement
+        // packet. Keep simulated obstacles limited to reported poses.
+        pose: pose ?? (gridSlot !== undefined && room.startsAt !== null && now < room.startsAt ? {
+          ...gridPosition(gridSlot), speed: 0, heading: 0, steeringAngle: 0, wheelPhase: 0, braking: false,
+        } : undefined),
         status,
         place,
         timeMs,
@@ -476,7 +486,7 @@ export function raceServer(gameOrigin?: string) {
             const pose = parsePoseTuple(msg.p, room.sim.roadLength);
             if (pose) {
               // Cap forward progress at a plausible rate since the last accepted pose (or the start line).
-              const prevS = member.pose?.s ?? START_S;
+              const prevS = member.pose?.s ?? gridPosition(member.gridSlot ?? 0).s;
               const prevAt = member.poseAt ?? room.startsAt;
               const maxS = prevS + (MAX_PLAUSIBLE_SPEED * Math.max(0, now - prevAt)) / 1000 + 20;
               if (pose.s > maxS) pose.s = maxS;
@@ -544,8 +554,10 @@ export function raceServer(gameOrigin?: string) {
             if (!room.publicRace && room.host === member && typeof msg.playerContact === 'boolean') {
               room.playerContact = msg.playerContact;
             }
-            if (!room.publicRace && room.host === member && isDifficulty(msg.difficulty)) {
-              room.sim.difficulty = msg.difficulty;
+            // Active rounds returned above. Guests can only configure their own driver.
+            if (!room.publicRace && room.host === member) {
+              if (isDifficulty(msg.difficulty)) room.sim.difficulty = msg.difficulty;
+              if (isHandling(msg.handling)) room.sim.handling = msg.handling;
             }
             broadcastRoom(room, now);
             break;
@@ -569,7 +581,9 @@ export function raceServer(gameOrigin?: string) {
             room.departedFinishers = [];
             room.firstFinishAt = null;
             room.sim.externalObstacles = [];
-            for (const player of room.members) {
+            const grid = drawGrid(room.members.length, randomInt);
+            for (const [index, player] of room.members.entries()) {
+              player.gridSlot = grid[index];
               player.status = 'racing';
               player.pose = undefined;
               player.poseAt = undefined;
@@ -671,10 +685,10 @@ export function raceServer(gameOrigin?: string) {
             if (!data.overhead && (existing.sim.course !== 'city' || existing.sim.sky !== 'clear')) {
               return reply(409, { error: 'Open this invite in the 2.5D game for this route or weather.' });
             }
-            if (existing.members.length >= 4) return reply(409, { error: 'That room is full (4/4 players).' });
+            if (existing.members.length >= ROOM_CAPACITY) return reply(409, { error: `That room is full (${ROOM_CAPACITY}/${ROOM_CAPACITY} players).` });
             if (isRacing(existing)) return reply(409, { error: 'That room is currently mid-race. Try again after the round.' });
           }
-          const number = [1, 2, 3, 4].find(n => !existing?.members.some(player => player.number === n))!;
+          const number = Array.from({length: ROOM_CAPACITY}, (_,i) => i+1).find(n => !existing?.members.some(player => player.number === n))!;
           const member: Member = {
             token: randomBytes(24).toString('hex'),
             number,
@@ -694,9 +708,12 @@ export function raceServer(gameOrigin?: string) {
             do { code = Array.from({ length: 5 }, () => ALPHABET[randomInt(ALPHABET.length)]).join(''); }
             while (rooms.has(code));
             const sim = new TopDownSim();
+            sim.sharedHost = true;
             if (member.overhead && isCourse(data.course)) sim.course = data.course;
             if (member.overhead && isSky(data.sky)) sim.sky = data.sky;
             sim.difficulty = isDifficulty(data.difficulty) ? data.difficulty : 'moderate';
+            // Public rooms race on Easy so strangers share one standard; private hosts choose.
+            sim.handling = !data.publicRace && isHandling(data.handling) ? data.handling : 'easy';
             room = {
               code,
               sim,

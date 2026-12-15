@@ -15,7 +15,7 @@ try {
       stdio: 'inherit',
     });
     process.env.VITE_RACE_ORIGIN = race;
-    web = await createServer({ configFile: false, server: { host: '127.0.0.1', port: 5287, strictPort: true } });
+    web = await createServer({ configFile: false, server: { host: '127.0.0.1', port: 5287, strictPort: true, hmr: false, watch: null } });
     await web.listen();
     for (let i = 0; i < 50; i++) {
       if (backend.exitCode !== null) throw Error('Race server exited before startup');
@@ -43,7 +43,7 @@ try {
       await route.fulfill({ response, body: await response.text() + `
         window.raceTest = {
           lineUp: (distance, speed) => Object.assign(sim.player, {
-            lateral: TD_FORWARD_LANES[1], s: distance, speed, vLong: speed, vLat: 0, heading: 0,
+            lateral: gridPosition(1).lateral, s: distance, speed, vLong: speed, vLat: 0, heading: 0,
           }),
           damage: () => 100 - integrity,
           started: () => state === 'playing' && elapsed > 0.2,
@@ -92,6 +92,7 @@ try {
   const invite = await host.innerText('#lan-address');
   assert.equal(new URL(invite).origin, origin);
   await guest.goto(invite, { waitUntil: 'domcontentloaded' });
+  if (local2d) assert(await guest.isHidden('#handling-buttons'));
   await guest.click('#lan-join button');
   if (local2d) {
     await guest.waitForSelector('#lan-ready');
@@ -102,8 +103,29 @@ try {
     await guest.waitForFunction(() => document.querySelector('#course').value === 'hills');
     await host.selectOption('#sky', 'storm');
     await guest.waitForFunction(() => document.querySelector('#sky').value === 'storm');
-    assert.equal(await guest.innerText('.board-km strong'), '5.2');
+    assert.equal(await guest.innerText('.board-km strong'), '2.6');
     console.log('Host route and night rain synced to guest');
+    for (const id of ['handling', 'difficulty']) {
+      assert(await guest.isHidden('#' + id + '-buttons'));
+      assert(await guest.locator('#' + id + '-buttons button').evaluateAll(nodes => nodes.every(n => n.disabled)));
+      assert.match(await guest.innerText('#' + id + '-summary'), /Set by host/);
+    }
+    await guest.dispatchEvent('[data-handling=hard]', 'click');
+    await guest.dispatchEvent('[data-difficulty=heavy]', 'click');
+    assert.equal(await guest.innerText('#handling-summary'), 'Easy · Set by host');
+    assert.equal(await guest.innerText('#difficulty-summary'), 'Moderate · Set by host');
+    await host.click('[data-handling=hard]');
+    await host.click('[data-difficulty=heavy]');
+    await guest.waitForFunction(() => document.querySelector('#handling-summary').textContent.startsWith('Hard') &&
+      document.querySelector('#difficulty-summary').textContent.startsWith('Rush hour'));
+    const choices = await guest.evaluate(() => JSON.parse(localStorage.getItem('rush-last-choices-v1') || '{}'));
+    assert.equal(choices.handling, undefined);
+    assert.equal(choices.difficulty, undefined);
+    await host.click('[data-handling=easy]');
+    await host.click('[data-difficulty=moderate]');
+    await guest.waitForFunction(() => document.querySelector('#handling-summary').textContent.startsWith('Easy') &&
+      document.querySelector('#difficulty-summary').textContent.startsWith('Moderate'));
+    console.log('Host-only driving difficulty and traffic synced to read-only guest values');
     await host.uncheck('#player-contact');
     await guest.waitForSelector('#player-contact:not(:checked)');
     assert.equal(await guest.innerText('#contact-state'), 'Ghosts');
@@ -167,9 +189,9 @@ try {
       return camera === peer;
     });
     console.log('Multiplayer controls, points and spectator camera passed');
-    await host.waitForSelector('.lan-result-row.winner', { timeout: 110000 });
+    await host.waitForSelector('.lan-result-row.winner', { timeout: 65000 });
     const duration = (Date.now() - started) / 1000;
-    assert.ok(duration > 69 && duration < 77, `10 FPS finish took ${duration}s`);
+    assert.ok(duration > 33 && duration < 41, `10 FPS finish took ${duration}s`);
     console.log('10 FPS finish passed in', duration, 'seconds');
     await guest.click('#spectate-results');
     await guest.waitForSelector('.lan-result-row.winner');

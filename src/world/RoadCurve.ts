@@ -1,3 +1,4 @@
+import { tdRoadCenterX } from '../topdown/TopDownTypes';
 import * as THREE from 'three';
 
 export interface RoadSample {
@@ -31,17 +32,7 @@ export class RoadCurve {
 
   /** Horizontal NH-48 Wakad → Mula Bridge → Balewadi → Baner Radha Chowk centerline X(s) */
   getCenterX(s: number): number {
-    // Straight off Wakad Flyover (0..220m), gentle sweep across Mula River & Balewadi, straight into Radha Chowk (2960..3300m)
-    const blendStart = THREE.MathUtils.smoothstep(s, 110, 360);
-    const blendEnd = 1 - THREE.MathUtils.smoothstep(s, 2860, 3120);
-    const env = blendStart * blendEnd;
-    return (
-      env *
-      (Math.sin(s * 0.00175) * 44 +
-        Math.sin(s * 0.0041 + 0.85) * 14 +
-        Math.cos(s * 0.00115) * 16 -
-        16)
-    );
+    return tdRoadCenterX(s);
   }
 
   /** Elevation profile Y(s): Wakad Flyover ramp -> Mula River Bridge crest -> rolling Balewadi-Baner grade */

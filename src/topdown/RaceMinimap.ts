@@ -9,12 +9,15 @@ export interface MinimapRacer {
   isSelf?: boolean;
   isGhost?: boolean;
   status?: RaceStatus;
+  place?: number;
+  slot?: number;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const VIEW_W = 84;
 const VIEW_H = 176;
-const PAD_X = 18;
+const PAD_X = 9;
+const LABEL_X = 52;
 const PAD_TOP = 16;
 const PAD_BOT = 16;
 
@@ -43,12 +46,15 @@ export class RaceMinimap {
   private centerX: (s: number) => number = tdRoadCenterX;
   private minX = -60;
   private maxX = 60;
-  private dotNodes = new Map<string, { g: SVGGElement; circle: SVGCircleElement; ring?: SVGCircleElement; text: SVGTextElement }>();
+  private dotNodes = new Map<string, { g: SVGGElement; line: SVGLineElement; pin: SVGCircleElement; circle: SVGCircleElement; ring?: SVGCircleElement; text: SVGTextElement }>();
   private lastGapText = '';
+  private start = 0;
+  private end = 0;
+  private header = document.createElement('div');
 
   constructor(private root: HTMLElement) {
     this.root.replaceChildren();
-    const header = document.createElement('div');
+    const header = this.header;
     header.className = 'minimap-head';
     header.textContent = 'TRACK';
 
@@ -97,12 +103,20 @@ export class RaceMinimap {
   setRoute(roadLength: number, x?: (s: number) => number): void {
     this.centerX = x ?? ((s) => tdRoadCenterX(s, roadLength));
     this.roadLength = Math.max(200, roadLength);
-    const samples = 48;
+    this.drawWindow(0, this.roadLength);
+  }
+
+  private drawWindow(start: number, end: number) {
+    this.start = start;
+    this.end = end;
+    this.startLine.style.display = start === 0 ? '' : 'none';
+    this.finishLine.style.display = end === this.roadLength ? '' : 'none';
+    const samples = Math.min(160, Math.max(32, Math.ceil((end - start) / 16)));
     let minX = Infinity;
     let maxX = -Infinity;
     const raw: Array<[number, number]> = [];
     for (let i = 0; i <= samples; i++) {
-      const s = (i / samples) * this.roadLength;
+      const s = start + (i / samples) * (end - start);
       const x = this.centerX(s);
       raw.push([x, s]);
       if (x < minX) minX = x;
@@ -134,9 +148,9 @@ export class RaceMinimap {
   }
 
   private project(worldX: number, s: number): { x: number; y: number } {
-    const t = Math.max(0, Math.min(1, s / this.roadLength));
+    const t = Math.max(0, Math.min(1, (s - this.start) / (this.end - this.start)));
     const nx = (worldX - this.minX) / Math.max(1, this.maxX - this.minX);
-    const x = PAD_X + nx * (VIEW_W - PAD_X * 2);
+    const x = PAD_X + nx * (LABEL_X - PAD_X * 2);
     const y = VIEW_H - PAD_BOT - t * (VIEW_H - PAD_TOP - PAD_BOT);
     return { x, y };
   }
@@ -151,15 +165,37 @@ export class RaceMinimap {
     this.root.classList.toggle('hidden', !show);
     if (!show) return;
 
-    // Draw non-self markers first, self last so player dot stays clearly visible on top.
-    const ordered = racers.slice().sort((a, b) => Number(!!a.isSelf) - Number(!!b.isSelf));
-    const activeIds = new Set<string>();
+    const active = racers.filter(r => !r.status || r.status === 'racing');
+    const field = racers.filter(r => !r.isGhost && (!r.status || r.status === 'racing' || r.status === 'finished'));
+    const sorted = field.sort((a,b) => (a.place ?? Infinity) - (b.place ?? Infinity) ||
+      b.s - a.s || (a.slot ?? 0) - (b.slot ?? 0));
+    const self = sorted.find(r => r.isSelf);
+    const rank = self ? sorted.indexOf(self) + 1 : 0;
+    const title = rank && sorted.length > 1 ? `P${rank} / ${sorted.length}` : 'TRACK';
+    if (this.header.textContent !== title) this.header.textContent = title;
 
-    for (const r of ordered) {
+    // Fit the racing pack, with more road ahead than behind. Quantize the
+    // window to avoid rebuilding a long SVG path every frame.
+    const pack = active.filter(r=>!r.isGhost);
+    const front = Math.max(0, ...pack.map(r=>r.s));
+    const back = Math.min(front, ...pack.map(r=>r.s));
+    const span = Math.min(this.roadLength, Math.max(160, Math.ceil((front - back + 90)/10)*10));
+    const start = Math.min(this.roadLength-span, Math.max(0, Math.floor((back-30)/5)*5));
+    if (this.start !== start || this.end !== start+span) this.drawWindow(start, start+span);
+    const ordered = active.filter(r=>!r.isGhost || (r.s>=start && r.s<=start+span))
+      .sort((a,b)=>b.s-a.s || (a.slot ?? 0)-(b.slot ?? 0));
+    const activeIds = new Set<string>();
+    // Spread labels along the track in race order when cars run side by side.
+    const spacing = 16;
+    let previous = PAD_TOP - spacing;
+    for (const [i,r] of ordered.entries()) {
       activeIds.add(r.id);
       let node = this.dotNodes.get(r.id);
       if (!node) {
         const g = svgEl('g', { class: 'minimap-racer' });
+        const line = svgEl('line', { 'stroke-width': 1, opacity: .65 });
+        const pin = svgEl('circle', { r: 2.4 });
+        g.append(line, pin);
         let ring: SVGCircleElement | undefined;
         if (r.isSelf) {
           ring = svgEl('circle', {
@@ -179,32 +215,36 @@ export class RaceMinimap {
         const text = svgEl('text', {
           x: 8,
           y: 3,
-          'font-size': 8.5,
+          'font-size': 11,
           'font-weight': 800,
           'font-family': 'var(--mono, monospace)',
         });
         g.append(circle, text);
         this.markersGroup.append(g);
-        node = { g, circle, ring, text };
+        node = { g, line, pin, circle, ring, text };
         this.dotNodes.set(r.id, node);
       }
 
+      const y = Math.min(VIEW_H - PAD_BOT - spacing*(ordered.length-1-i),
+        Math.max(previous + spacing, this.pointAt(r.s).y));
+      previous = y;
+      // Only move the label. The pin stays at the actual race distance.
       const pt = this.pointAt(r.s);
-      node.g.setAttribute('transform', `translate(${pt.x.toFixed(1)},${pt.y.toFixed(1)})`);
-      const isOut = r.status === 'crashed' || r.status === 'dnf';
+      const dx = (pt.x - LABEL_X).toFixed(1), dy = (pt.y - y).toFixed(1);
+      node.g.setAttribute('transform', `translate(${LABEL_X},${y.toFixed(1)})`);
+      node.line.setAttribute('x2', dx);
+      node.line.setAttribute('y2', dy);
+      node.line.setAttribute('stroke', r.color);
+      node.pin.setAttribute('cx', dx);
+      node.pin.setAttribute('cy', dy);
+      node.pin.setAttribute('fill', r.color);
       node.circle.setAttribute('fill', r.color);
-      node.circle.setAttribute('opacity', isOut ? '0.45' : r.isGhost ? '0.72' : '1');
+      node.circle.setAttribute('opacity', r.isGhost ? '0.72' : '1');
       if (node.ring) {
-        node.ring.setAttribute('opacity', isOut ? '0.2' : '0.75');
+        node.ring.setAttribute('opacity', '0.75');
       }
-      // Flip label to the left side if dot is near right edge of SVG
-      const onRight = pt.x > VIEW_W - 26;
-      node.text.setAttribute('x', onRight ? '-8' : '8');
-      node.text.setAttribute('text-anchor', onRight ? 'end' : 'start');
-      node.text.setAttribute('fill', r.isSelf ? '#ffd144' : isOut ? '#94a3b8' : '#f8fafc');
-      node.text.textContent = r.label;
-      // Ensure self stays on top in DOM order
-      if (r.isSelf) this.markersGroup.append(node.g);
+      node.text.setAttribute('fill', r.isSelf ? '#ffd144' : '#f8fafc');
+      if (node.text.textContent !== r.label) node.text.textContent = r.label;
     }
 
     for (const [id, node] of this.dotNodes) {
@@ -214,10 +254,8 @@ export class RaceMinimap {
       }
     }
 
-    // Update F1-style gap readout when racing against other players/rivals/ghost
-    const self = racers.find(r => r.isSelf);
-    const others = racers.filter(r => !r.isSelf);
-    if (!self || others.length === 0) {
+    // Finished racers keep their place but no longer affect the zoom.
+    if (!self || sorted.length < 2) {
       if (this.lastGapText !== '') {
         this.gapList.replaceChildren();
         this.lastGapText = '';
@@ -225,16 +263,14 @@ export class RaceMinimap {
       return;
     }
 
-    const sorted = racers.slice().sort((a, b) => b.s - a.s);
-    const key = sorted.map(r => `${r.id}:${r.status ?? ''}:${Math.round((r.s - self.s) / 5)}`).join('|');
+    const key = sorted.map(r => `${r.id}:${r.label}:${r.status ?? ''}:${Math.round((r.s - self.s) / 5)}`).join('|');
     if (key === this.lastGapText) return;
     this.lastGapText = key;
 
     this.gapList.replaceChildren();
     sorted.forEach((r, idx) => {
-      const isOut = r.status === 'crashed' || r.status === 'dnf';
       const row = document.createElement('div');
-      row.className = `minimap-gap-row${r.isSelf ? ' is-self' : ''}${isOut ? ' is-out' : ''}`;
+      row.className = `minimap-gap-row${r.isSelf ? ' is-self' : ''}`;
       const dot = document.createElement('span');
       dot.className = 'minimap-gap-dot';
       dot.style.background = r.color;
@@ -243,7 +279,7 @@ export class RaceMinimap {
       name.textContent = `P${idx + 1} ${r.label}`;
       const gap = document.createElement('span');
       gap.className = 'minimap-gap-val';
-      gap.textContent = r.isSelf ? 'YOU' : isOut ? 'OUT' : r.status === 'finished' ? 'FIN' : formatGapMeters(r.s - self.s);
+      gap.textContent = r.isSelf ? 'YOU' : r.status === 'finished' ? 'FIN' : formatGapMeters(r.s - self.s);
       row.append(dot, name, gap);
       this.gapList.append(row);
     });

@@ -69,6 +69,24 @@ try {
   assert.equal(deskInfo.gaps.length, 4, 'Expected 4 gap rows on desktop minimap');
   assert.ok(deskInfo.inBounds, 'Desktop minimap out of bounds');
 
+  // An outlier must expand the map only as long as they are racing.
+  const zoom = await page.evaluate(async () => {
+    const { RaceMinimap } = await import('/src/topdown/RaceMinimap.ts');
+    const root = document.createElement('div');
+    const map = new RaceMinimap(root);
+    const active = [
+      { id:'one', isSelf:true, s:1200, label:'YOU', color:'gold' },
+      { id:'two', s:1210, label:'TWO', color:'cyan' },
+    ];
+    const span = status => {
+      map.update([...active, {id:'out', s:5, status, label:'OUT', color:'red'}]);
+      return [map.end-map.start,root.querySelectorAll('.minimap-racer').length,root.querySelector('.minimap-head').textContent];
+    };
+    return [span('racing'),span('crashed'),span('dnf'),span('finished')];
+  });
+  assert(zoom[0][0] > 1200);
+  assert.deepEqual(zoom.slice(1), [[160,2,'P2 / 2'],[160,2,'P2 / 2'],[160,2,'P2 / 3']]);
+
   // Verify minimap stays visible and clear of touch controls on compact mobile
   const mobile = await browser.newPage({
     viewport: { width: 390, height: 844 },

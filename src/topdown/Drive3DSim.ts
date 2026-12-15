@@ -1,6 +1,6 @@
 import { TopDownSim, type TDInput, type TDAgent } from './TopDownSim';
 import { createRoadProps, stepRoadProps, strikeProp, touchesProp, type RoadProp } from './RoadProps';
-import { TD_METRO_WORK_END, TD_METRO_WORK_START, TD_PERSONALITIES, TD_PLAYER_SPECS, TD_SERVICE_MERGES, TD_ROAD_LENGTH, TD_VEHICLE_MASS, TD_VEHICLE_SPECS } from './TopDownTypes';
+import { TD_DIVIDER_X, TD_SERVICE_OUTER, TD_METRO_WORK_END, TD_METRO_WORK_START, TD_PERSONALITIES, TD_PLAYER_SPECS, TD_SERVICE_MERGES, TD_ROAD_LENGTH, TD_VEHICLE_MASS, TD_VEHICLE_SPECS } from './TopDownTypes';
 
 function approach(value: number, target: number, rate: number, dt: number): number {
   return value + (target - value) * (1 - Math.exp(-rate * dt));
@@ -52,7 +52,7 @@ export class Drive3DSim extends TopDownSim {
     const wheelbase = TD_VEHICLE_SPECS[p.kind].wheelbase;
     const speed = Math.max(1, p.vLong);
     const limit = Math.min(0.38, (p.kind === 'pulsar' ? 6.4 : 5.9) / speed);
-    const error = limit * axis - p.heading;
+    const error = limit * axis - p.heading * (axis ? 1 : this.steeringReturn());
     const maxYaw = Math.min(1.1, (this.wet ? 10.8 : 14) / speed);
     const yaw = Math.max(-maxYaw, Math.min(maxYaw, error * (axis ? 6 : 9)));
     const angle = Math.atan(wheelbase * yaw / speed);
@@ -167,6 +167,19 @@ export class Drive3DSim extends TopDownSim {
     for (let i = 1; i < cars.length; i++) {
       const a = cars[i];
       if (a.wreck) continue;
+      // Wrong-way scooters share the service road with forward queues.
+      // Filter into the closest open gap, or yield if both sides are closed.
+      if (a.wrongSide) {
+        const nearby = cars.filter(b => b.direction === 1 && !b.wreck &&
+          Math.abs(a.s - b.s) < a.halfL + b.halfL + .1);
+        const clear = (x: number) => nearby.every(b => Math.abs(x - b.lateral) >= a.halfW + b.halfW + .05);
+        if (!clear(a.lateral)) {
+          const gaps = nearby.flatMap(b => [b.lateral - a.halfW - b.halfW - .1, b.lateral + a.halfW + b.halfW + .1])
+            .filter(x => x > TD_SERVICE_OUTER + a.halfW && x < TD_DIVIDER_X - a.halfW && clear(x));
+          if (gaps.length) a.lateral = gaps.sort((x,y) => Math.abs(x-a.lateral) - Math.abs(y-a.lateral))[0];
+          else a.s = Math.max(...nearby.map(b => b.s + b.halfL + a.halfL + .2));
+        }
+      }
       for (let j = i - 1; j >= 0; j--) {
         const lead = cars[j];
         if (lead.direction !== a.direction) break;

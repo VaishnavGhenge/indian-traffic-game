@@ -1,3 +1,4 @@
+import { DRIVER_COLORS } from './RaceGrid';
 import { drawMotorcycle } from './Motorcycle';
 import { drawPanels, drawFracture } from './VehiclePanels';
 import { courses, dark, wet } from './Courses';
@@ -242,7 +243,8 @@ export class TopDownRenderer {
       const targetX = focusX - offset - (portrait ? .55 : 1.3) * sweep - 3 * finish + (touchRace ? 0 : 1.4) + bend * .07 + this.pan;
       this.camX += (targetX - this.camX) * (snap ? 1 : 1 - Math.exp(-9 * dt));
 
-      this.slope = bend / 18;
+      // Align with the road under the tyres so the next turn stays visible.
+      this.slope = (this.route.x(focus.s + 3) - this.route.x(focus.s - 3)) / 6;
       this.depth = this.height * (this.anchor - this.horizon) / (this.zoom * this.pitch);
     }
     const shake = motion && focus === p ? p.cameraShake * p.cameraShake * 4 : 0;
@@ -325,11 +327,10 @@ export class TopDownRenderer {
         a.steeringAngle, a.direction, a.braking, blinkLit ? a.blinker : 0, a.wrongSide,
         a.wheelPhase, a.helmetColor, a.jacketColor, -a.lean, -a.headYaw, false)});
     }
-    const peerColors = ['#d8f28a', '#67dbe8', '#fbc26e', '#f472b6'];
     for (const { number, name, pose, ride, status, kind } of peers) {
       if (!pose || pose.s < minVehS || pose.s > viewMaxS) continue;
       queue.push({s:pose.s,draw:()=>{
-        const tint = number === 0 ? '#82eefe' : peerColors[(number - 1) % peerColors.length];
+        const tint = number === 0 ? '#82eefe' : DRIVER_COLORS[(number - 1) % DRIVER_COLORS.length];
         ctx.save();
         ctx.globalAlpha = number === 0 ? .33 : pose === focus || (sim.solidRivals && status === 'racing') ? 1 : .64;
         const type = kind ?? TD_PLAYER_SPECS[ride].kind;
@@ -783,10 +784,9 @@ export class TopDownRenderer {
         a.helmetColor, a.jacketColor, -a.lean, a.wrongSide);
       if (a.direction === 1) behind(a.kind, a.color, a.s, a.lateral, this.night);
     }
-    const peerColors = ['#d8f28a', '#67dbe8', '#fbc26e', '#f472b6'];
     for (const { number, name, pose, ride, status, kind } of peers) {
       if (!pose || pose === focus) continue;
-      const tint = number === 0 ? '#82eefe' : peerColors[(number - 1) % peerColors.length];
+      const tint = number === 0 ? '#82eefe' : DRIVER_COLORS[(number - 1) % DRIVER_COLORS.length];
       const type = kind ?? TD_PLAYER_SPECS[ride].kind;
       vehicle(type, tint, pose.s, pose.lateral, pose.heading, 1, pose.braking,
         blinkLit && Math.abs(pose.heading) > .065 ? pose.heading > 0 ? 1 : -1 : 0, tint, '#1e293b', pose.lean ?? 0, false,

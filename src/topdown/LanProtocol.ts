@@ -1,7 +1,7 @@
 import type { Course, Sky } from './Courses';
 import type { Kick } from './HighwayContact';
 import type { TDPlayer } from './TopDownSim';
-import type { TDDifficulty, TDPlayerRideId, TDVehicleKind } from './TopDownTypes';
+import type { TDDifficulty, TDHandling, TDPlayerRideId, TDVehicleKind } from './TopDownTypes';
 
 /** 'crashed': wrecked out (body 0%). 'dnf': dropped by the server (post-finish time limit or stale connection). */
 export type RaceStatus = 'racing' | 'finished' | 'crashed' | 'dnf';
@@ -37,6 +37,7 @@ export type AgentDyn = [number, number, number, number, number, number, number, 
 
 export type Racer = {
   kind?: TDVehicleKind;
+  gridSlot?: number;
   number: number;
   name: string;
   ride: TDPlayerRideId;
@@ -57,6 +58,8 @@ export type RoomView = {
   host: boolean;
   number: number;
   difficulty: TDDifficulty;
+  /** Driving difficulty, set by the host and the same for every racer. */
+  handling?: TDHandling;
   startsIn: number | null;
   round: number;
   racers: Racer[];
@@ -80,7 +83,7 @@ export type LanServerMsg =
 export type LanClientMsg =
   | { t: 'auth'; token: string }
   | { t: 'pose'; r: number; p: PoseTuple; st: RaceStatus; motion?: [number, number]; signals?: number; ack?: number }
-  | { t: 'cfg'; course?: Course; sky?: Sky; playerContact?: boolean; ride?: TDPlayerRideId; difficulty?: TDDifficulty; ready?: boolean; name?: string }
+  | { t: 'cfg'; course?: Course; sky?: Sky; playerContact?: boolean; ride?: TDPlayerRideId; difficulty?: TDDifficulty; handling?: TDHandling; ready?: boolean; name?: string }
   | { t: 'start' }
   /** Spectating: centre this client's traffic window on racer number n (null = own position). */
   | { t: 'watch'; n: number | null }
