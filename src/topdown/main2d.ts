@@ -1582,10 +1582,65 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
     const { earned, best, messages } = career.finish(eventKey, sim.spec, elapsed, score, sim.player.s - 16,
       finished, place === 1 && finished, integrity >= 90, tour, order, nearMisses);
     if (tour) restartBtn.textContent = finished ? 'Continue career →' : 'Retry round →';
-    summary.textContent = (best ? 'Personal best · ' : '') + '+' + earned + ' CR · ' + career.data.credits + ' CR total'
-      + (place ? '\n' + (finished ? 'At finish' : 'At exit') + ' · ' + order.join(' › ') : '')
-      + (messages.length ? '\n' + messages.join('\n') : '')
-      + (career.persistent ? '' : '\nStorage unavailable. Progress is temporary.');
+    summary.replaceChildren();
+    const payout = document.createElement('div');
+    payout.className = 'summary-payout';
+    if (best) {
+      const pb = document.createElement('span');
+      pb.className = 'summary-pb';
+      pb.textContent = '★ Personal best';
+      payout.append(pb);
+    }
+    const earnedEl = document.createElement('strong');
+    earnedEl.className = 'summary-earned';
+    earnedEl.textContent = `+${earned} CR`;
+    const totalEl = document.createElement('span');
+    totalEl.className = 'summary-total';
+    totalEl.textContent = `${career.data.credits} CR total`;
+    payout.append(earnedEl, totalEl);
+    summary.append(payout);
+
+    if (place) {
+      const orderRow = document.createElement('div');
+      orderRow.className = 'summary-order';
+      orderRow.append(document.createTextNode(`${finished ? 'At finish' : 'At exit'} · `));
+      order.forEach((name, i) => {
+        if (i > 0) orderRow.append(document.createTextNode(' › '));
+        const item = document.createElement(name === 'You' ? 'strong' : 'span');
+        item.textContent = name;
+        orderRow.append(item);
+      });
+      summary.append(orderRow);
+    }
+
+    if (messages.length) {
+      const bonuses = document.createElement('div');
+      bonuses.className = 'summary-bonuses';
+      for (const msg of messages) {
+        const row = document.createElement('div');
+        row.className = 'summary-bonus-row';
+        const parts = msg.split(' · ');
+        if (parts.length === 2) {
+          const title = document.createElement('span');
+          title.textContent = parts[0];
+          const tag = document.createElement('span');
+          tag.className = 'summary-bonus-tag';
+          tag.textContent = parts[1];
+          row.append(title, tag);
+        } else {
+          row.textContent = msg;
+        }
+        bonuses.append(row);
+      }
+      summary.append(bonuses);
+    }
+
+    if (!career.persistent) {
+      const note = document.createElement('p');
+      note.className = 'summary-note';
+      note.textContent = 'Storage unavailable. Progress is temporary.';
+      summary.append(note);
+    }
     summary.classList.remove('hidden');
   }
   statScore.textContent = Math.round(score).toLocaleString();

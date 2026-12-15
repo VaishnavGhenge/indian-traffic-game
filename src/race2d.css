@@ -109,8 +109,51 @@
 .ghost-toggle input { accent-color:var(--yellow);width:19px;height:19px }
 .ghost-toggle:has(:disabled) { opacity:.55 }
 .career-tools button { min-width:0;min-height:44px;padding:6px;font-size:13px }
-#wallet,#solo-summary { color:var(--yellow);font:700 12px/1.5 var(--mono) }
-#solo-summary { white-space:pre-line;margin:8px 0 }
+#wallet { color:var(--yellow);font:700 12px/1.5 var(--mono) }
+.solo-summary {
+  display:grid; gap:8px; margin-top:14px; padding:12px 14px;
+  border-radius:10px; border:1px solid #ffd14440;
+  background:linear-gradient(135deg,#ffd14414,#0b1724d8 65%);
+  color:#e8f0f8; font:600 13px/1.4 var(--body);
+}
+.solo-summary.hidden { display:none }
+.summary-payout {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+}
+.summary-pb {
+  display:inline-flex; align-items:center; gap:4px;
+  padding:3px 8px; border-radius:999px;
+  background:var(--yellow); color:#0c1722;
+  font:800 11px/1.1 var(--mono); letter-spacing:.03em;
+}
+.summary-earned {
+  color:var(--yellow); font:800 15px/1 var(--mono); letter-spacing:.02em;
+}
+.summary-total {
+  margin-left:auto; color:#9eb0c3; font:600 12px/1 var(--mono);
+}
+.summary-order {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px;
+  padding-top:8px; border-top:1px solid #ffffff14;
+  font:600 12px/1.3 var(--body); color:#b7c7d8;
+}
+.summary-order strong { color:var(--yellow) }
+.summary-bonuses {
+  display:grid; gap:5px; padding-top:8px; border-top:1px solid #ffffff14;
+}
+.summary-bonus-row {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  font:600 12.5px/1.35 var(--body); color:#e4edf7;
+}
+.summary-bonus-tag {
+  padding:2px 7px; border-radius:999px;
+  background:#ffd1441f; border:1px solid #ffd14447;
+  color:#ffe07d; font:700 11px/1.2 var(--mono); white-space:nowrap;
+}
+.summary-note {
+  margin:0; padding-top:6px; border-top:1px solid #ffffff14;
+  color:#9aa8bc; font:500 11.5px/1.35 var(--body);
+}
 #start-screen .board-body { overflow:visible }
 #solo-actions { position:sticky;bottom:6px;z-index:2 }
 #start-btn { box-shadow:0 4px 14px #0008 }

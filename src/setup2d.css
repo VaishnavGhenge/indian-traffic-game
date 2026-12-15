@@ -492,4 +492,4 @@
 .race-rules input {accent-color:var(--yellow);width:17px;height:17px}
 #series-board,#cup-results {font:600 13px/1.5 system-ui;overflow-wrap:anywhere;white-space:pre-line}
 #series-board {flex:1 0 100%;color:#b7c4d6}
-#cup-results {padding:12px;border:1px solid #ffc93452;color:#ffe08a;background:#ffc9340a;border-radius:8px}
+#cup-results {margin-top:12px;padding:12px 14px;border:1px solid #ffc93452;color:#ffe08a;background:linear-gradient(135deg,#ffc93414,#0b1724d8 65%);border-radius:10px}
