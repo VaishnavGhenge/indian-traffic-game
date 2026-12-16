@@ -397,56 +397,62 @@ export class TopDownRenderer {
     this.drawHorizon(ctx);
 
     // Shade upright cliffs, tunnel portals, buildings & parapets consistently with night/rain,
-    // and depth-sort cliffs, guardrails, parapets & tunnel structures far-to-near so nearer
-    // rock cliffs naturally occlude distant barricades & guardrails around blind hairpins.
+    // and depth-sort cliffs, guardrails, parapets, tunnel portals, streetlamps & vehicles
+    // far-to-near in one unified queue so tunnel mountains and blind hairpin cliffs cleanly
+    // occlude cars and structures behind them.
     this.shade = this.night ? (this.rainy ? .38 : .45) : this.rainy ? .82 : 1;
     this.drawBuildings25D(ctx, viewMinS, Math.min(viewMaxS, this.camS + this.depth * 4.5));
-    const sceneryQueue: { s: number; clipS?: number; draw: () => void }[] = [];
-    this.drawPassCliffs(ctx, viewMinS, viewMaxS, false, sceneryQueue);
-    this.drawTunnelApproach(ctx, sim, viewMinS, viewMaxS, false, sceneryQueue);
-    this.drawSections(ctx, sim, viewMinS, viewMaxS, false, sceneryQueue);
-    sceneryQueue.sort((a, b) => b.s - a.s);
-    for (const item of sceneryQueue) item.draw();
-    this.shade = 1;
-    // Warm street lamps with a separate reflected pool on wet asphalt (skip inside tunnels).
     const thirdTunnel = sections[sim.course].find(z => z.kind === 'tunnel');
+    const queue: { s: number; clipS?: number; draw: () => void }[] = [];
+    this.drawPassCliffs(ctx, viewMinS, viewMaxS, false, queue);
+    this.drawTunnelApproach(ctx, sim, viewMinS, viewMaxS, false, queue);
+    this.drawSections(ctx, sim, viewMinS, viewMaxS, false, queue);
+
+    // Warm street lamps with a separate reflected pool on wet asphalt (skip inside tunnels).
     for (let s = Math.floor(viewMinS / 34) * 34; s < viewMaxS; s += 34) {
       if (this.onPass(s+12) || this.onPass(s)) continue;
       if (thirdTunnel && s >= thirdTunnel.start - 4 && s <= thirdTunnel.end + 4) continue;
-      const [x,y] = this.toScreen(this.route.x(s), s);
-      const z = this.scaleAt(s);
-      if (this.night) {
-        const r = z * 11;
-        ctx.drawImage(this.lampGlow, x - r, y - r, r * 2, r * 2);
-        if (this.rainy) {
-          ctx.fillStyle = '#ffe09b38';
-          ctx.fillRect(x-z*2.25,y,z*.56,z*10);
+      queue.push({ s, draw: () => {
+        const [x,y] = this.toScreen(this.route.x(s), s);
+        const z = this.scaleAt(s);
+        if (this.night) {
+          const r = z * 11;
+          ctx.drawImage(this.lampGlow, x - r, y - r, r * 2, r * 2);
+          if (this.rainy) {
+            ctx.fillStyle = '#ffe09b38';
+            ctx.fillRect(x-z*2.25,y,z*.56,z*10);
+          }
+        } else {
+          ctx.fillStyle = '#05112140';
+          ctx.fillRect(x-z*6,y+z*.42,z*6,z*.11);
+          ctx.fillRect(x-z*6,y+z*.32,z*.72,z*.3);
         }
-      } else {
-        ctx.fillStyle = '#05112140';
-        ctx.fillRect(x-z*6,y+z*.42,z*6,z*.11);
-        ctx.fillRect(x-z*6,y+z*.32,z*.72,z*.3);
-      }
-      ctx.fillStyle='#263241';
-      ctx.fillRect(x-z*.07,y-4.2*z,z*.14,4.2*z);
-      ctx.fillRect(x-2.7*z,y-4.2*z,5.4*z,z*.11);
-      ctx.fillStyle=this.night?'#fff0b4':'#c4cbd0';
-      for(const side of [-1,1])ctx.fillRect(x+(side*2.65-.4)*z,y-4.24*z,z*.8,z*.23);
+        ctx.fillStyle='#263241';
+        ctx.fillRect(x-z*.07,y-4.2*z,z*.14,4.2*z);
+        ctx.fillRect(x-2.7*z,y-4.2*z,5.4*z,z*.11);
+        ctx.fillStyle=this.night?'#fff0b4':'#c4cbd0';
+        for(const side of [-1,1])ctx.fillRect(x+(side*2.65-.4)*z,y-4.24*z,z*.8,z*.23);
+      }});
     }
-    // 7. Traffic vehicles + Player vehicle (sorted slightly by S so roofs overlap cleanly)
+    // 7. Traffic vehicles + Player vehicle (depth-sorted together with scenery & tunnel portals)
     const blinkLit = Math.floor(nowMs / 220) % 2 === 0;
-    const queue: {s:number;draw:()=>void}[] = [];
     // Ambient riders store lean and head turn opposite to the player convention.
     const minVehS = viewMinS;
     for (const a of sim.agents) {
       if (a.s < minVehS || a.s > viewMaxS || (this.onPass(a.s) && a.lateral > 0)) continue;
-      queue.push({s:a.s,draw:()=>this.drawVehicle(ctx, a.kind, a.color, a.s, a.lateral, a.heading,
+      // While inside a tunnel bore, hide vehicles separated by the solid tunnel walls.
+      if (this.inside && thirdTunnel && a.s <= thirdTunnel.end + 2
+        && (a.lateral <= TD_DIVIDER_X || a.lateral >= -TD_MEDIAN_HALF)) continue;
+      const sortS = a.s - a.halfL * .45;
+      queue.push({s:sortS,draw:()=>this.drawVehicle(ctx, a.kind, a.color, a.s, a.lateral, a.heading,
         a.steeringAngle, a.direction, a.braking, blinkLit ? a.blinker : 0, a.wrongSide,
         a.wheelPhase, a.helmetColor, a.jacketColor, -a.lean, -a.headYaw, false)});
     }
     for (const { number, name, pose, ride, status, kind } of peers) {
       if (!pose || pose.s < minVehS || pose.s > viewMaxS) continue;
-      queue.push({s:pose.s,draw:()=>{
+      if (this.inside && thirdTunnel && pose.s <= thirdTunnel.end + 2
+        && (pose.lateral <= TD_DIVIDER_X || pose.lateral >= -TD_MEDIAN_HALF)) continue;
+      queue.push({s:pose.s - 1,draw:()=>{
         const tint = number === 0 ? '#82eefe' : DRIVER_COLORS[(number - 1) % DRIVER_COLORS.length];
         ctx.save();
         ctx.globalAlpha = number === 0 ? .33 : pose === focus || (sim.solidRivals && status === 'racing') ? 1 : .64;
@@ -469,12 +475,13 @@ export class TopDownRenderer {
         ctx.restore();
       }});
     }
-    if (p.s >= minVehS && p.s <= viewMaxS) queue.push({s:p.s,draw:()=>this.drawVehicle(
+    if (p.s >= minVehS && p.s <= viewMaxS) queue.push({s:p.s - p.halfL * .45,draw:()=>this.drawVehicle(
       ctx,p.kind,p.paint,p.s,p.lateral,p.heading+p.spin,p.steeringAngle,1,p.braking,0,p.dipperOn,
       p.wheelPhase,'#facc15','#1e293b',p.lean,p.headYaw,true,p.bodyRoll,p.bodyPitch
     )});
     queue.sort((a,b)=>b.s-a.s);
     for(const item of queue) item.draw();
+    this.shade = 1;
 
     if (p.draftCharge > .02 || p.boostTimer > 0) {
       const [x,y] = this.toScreen(this.route.x(p.s) + p.lateral,p.s);
@@ -648,6 +655,8 @@ export class TopDownRenderer {
     ctx.fillStyle = coast ? '#d9b882' : this.route === courses.hills ? '#5b6b45' : '#947c64';
     ctx.fillRect(-M, hy, w + 2 * M, h - hy + M);
     this.drawLandscape(ctx, minS, maxS, 'flat');
+    const skyMinS = this.inside && tunnel ? Math.max(minS, tunnel.end) : minS;
+    this.drawLandscape(ctx, skyMinS, maxS, 'upright');
     if (maxS > TD_MULA_START - 40 && minS < TD_MULA_END + 40) this.drawMulaRiver(ctx, nowMs);
 
     // Draw horizon haze BEFORE elevated flyover roads so it never paints a fog bar across an uphill deck.
@@ -737,8 +746,6 @@ export class TopDownRenderer {
       ctx.restore();
     }
 
-    const skyMinS = this.inside && tunnel ? Math.max(minS, tunnel.end) : minS;
-    this.drawLandscape(ctx, skyMinS, maxS, 'upright');
     this.drawBuildings25D(ctx, skyMinS, maxS);
     this.drawStructuresFP(ctx, skyMinS, maxS);
     this.drawPassValley(ctx, minS, maxS, true);
@@ -766,9 +773,11 @@ export class TopDownRenderer {
       queue.push({ s, draw: () => {
         const z = this.scaleAt(s);
         const [x, y] = this.toScreen(this.route.x(s), s);
-        const span = (1.55 + seed % 12 / 30) * z * (far ? 1.5 : 1);
-        ctx.drawImage(tiles[seed % 3], x - span * .5 + ((seed >> 3) % 5 - 2) * .1 * z, y - span * .84, span, span);
-        if (s % 4 === 0 && (!far || s % 8 === 0) && (s < TD_MULA_START - 12 || s > TD_MULA_END + 12)) {
+        // Keep median shrubs strictly inside the planter width and seated above ground level.
+        const span = (1.32 + seed % 10 / 36) * z;
+        ctx.drawImage(tiles[seed % 3], x - span * .5 + ((seed >> 3) % 5 - 2) * .04 * z, y - span * .94, span, span);
+        const inTunnelApproach = !!tunnel && s >= tunnel.start - 54 && s <= tunnel.end + 4;
+        if (!inTunnelApproach && s % 4 === 0 && (!far || s % 8 === 0) && (s < TD_MULA_START - 12 || s > TD_MULA_END + 12)) {
           for (const sign of [-1, 1]) {
             if (coast && sign < 0) continue;
             if (city && sign > 0 && s > 960 && s < 2260) continue;
@@ -779,7 +788,7 @@ export class TopDownRenderer {
             ctx.drawImage(tiles[(seed + sign + 1) % 3], tx - r, y - 3 * z - r * 1.5, 2 * r, 2 * r);
           }
         }
-        if (coast && s % 14 === 0) this.drawPalm(ctx, x - 24 * z, y, z);
+        if (!inTunnelApproach && coast && s % 14 === 0) this.drawPalm(ctx, x - 24 * z, y, z);
       } });
     }
     for (let s = Math.ceil(minS / 34) * 34; s < maxS - 60; s += 34) {
@@ -912,9 +921,11 @@ export class TopDownRenderer {
         if (!onHighway && alongsideTunnel && lateral > TD_DIVIDER_X) return;
       }
       // Vehicles outside the tunnel walls while approaching draw behind the matching tunnel slice.
+      // Otherwise sort near the vehicle's rear bumper so roadside railings, median shrubs, and
+      // trees alongside the vehicle never paint over the vehicle body.
       const outsideAlongTunnel = !this.inside && onHighway && !!tunnel && !inBoreLat
         && s + hl >= tunnel.start - 1 && s - hl <= tunnel.end + 1;
-      const sortS = outsideAlongTunnel ? s + 6 : s;
+      const sortS = outsideAlongTunnel ? s + 6 : s - hl * .85;
       const vehInTunnel = !!tunnel && inBoreLat && s >= tunnel.start && s <= tunnel.end;
       queue.push({ s: sortS, clipS: Math.max(nearS, s - hl), draw: () => {
         const tanH = Math.tan(Math.max(-.5, Math.min(.5, heading)));
@@ -1680,8 +1691,9 @@ export class TopDownRenderer {
                 ctx.fillStyle = T('#3a454d'); ctx.fillRect(x-z*.08,y,z*.16,z*1.3);
                 ctx.fillStyle = T('#202a32'); ctx.fillRect(x - z * .64, y - z * .9, z * 1.28, z * 1.38);
                 ctx.fillStyle = T('#f0b835'); ctx.fillRect(x - z * .58, y - z * .84, z * 1.16, z * 1.26);
-                ctx.fillStyle = '#141d26'; ctx.font = '900 ' + Math.max(1, z * 1.52) + 'px system-ui'; ctx.textAlign = 'center';
-                ctx.fillText(zone.direction === -1 ? '‹' : '›', x, y + z * .24);
+                ctx.fillStyle = '#141d26'; ctx.font = '900 ' + Math.max(1, z * 1.42) + 'px system-ui';
+                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText(zone.direction === -1 ? '‹' : '›', x, y - z * .24);
                 ctx.restore();
               }
             },
@@ -1703,7 +1715,7 @@ export class TopDownRenderer {
             const z = this.scaleAt(ps);
             const pillarW = Math.max(2, z * 1.25);
             const headerH = Math.max(4, z * 1.55);
-            portalTerrain(ctx, this.course, (lx+rx)/2, baseY, z, (rx-lx)/2/z, 5.4, this.treeTiles(), this.night, this.rainy);
+            portalTerrain(ctx, this.course, (lx+rx)/2, baseY, z, (rx-lx)/2/z, 5.4, this.treeTiles(), this.night, this.rainy, true);
             // Left & right concrete portal abutments with sunlit bevel
             ctx.fillStyle = T('#4d555c');
             ctx.fillRect(lx - pillarW, topY - headerH, pillarW + 1, baseY - (topY - headerH));
@@ -1811,13 +1823,14 @@ export class TopDownRenderer {
             ctx.fillStyle=this.T('#3d474e');ctx.fillRect(x-z*.08,y,z*.16,z);
             ctx.fillStyle=this.T('#202a32');ctx.fillRect(x-z*.64,y-z*.9,z*1.28,z*1.38);
             ctx.fillStyle=this.T('#f0b835');ctx.fillRect(x-z*.58,y-z*.84,z*1.16,z*1.26);
-            ctx.fillStyle='#141d26';ctx.font='900 '+Math.max(1,z*1.52)+'px system-ui';ctx.textAlign='center';
-            ctx.fillText(zone.direction === -1 ? '‹' : '›',x,y+z*.24);
+            ctx.fillStyle='#141d26';ctx.font='900 '+Math.max(1,z*1.42)+'px system-ui';
+            ctx.textAlign='center';ctx.textBaseline='middle';
+            ctx.fillText(zone.direction === -1 ? '‹' : '›',x,y-z*.24);
           }
           ctx.restore();
         });
       }
-      if (tunnel && zone.start>near && zone.start<far) {
+      if (tunnel && !this.inside && zone.start > Math.max(near, this.eye) && zone.start < far) {
         const ps = zone.start;
         emit(ps + 0.05, () => {
           ctx.save();
@@ -1831,7 +1844,7 @@ export class TopDownRenderer {
           const shade=ctx.createLinearGradient(0,y,0,baseY);
           shade.addColorStop(0,'#06101be0'); shade.addColorStop(1,'#06101b24');
           ctx.fillStyle=shade;ctx.fillRect(x,y,right-x,baseY-y);
-          portalTerrain(ctx,this.course,(x+right)/2,baseY,z,(right-x)/2/z,portalH*.79,this.treeTiles(),this.night,this.rainy);
+          portalTerrain(ctx,this.course,(x+right)/2,baseY,z,(right-x)/2/z,portalH*.79,this.treeTiles(),this.night,this.rainy,fp);
           ctx.fillStyle=this.T('#4a535a');
           ctx.fillRect(x - pw, y - lintelH, pw + 1, baseY - (y - lintelH));
           ctx.fillRect(right - 1, y - lintelH, pw + 1, baseY - (y - lintelH));
@@ -2664,21 +2677,23 @@ export class TopDownRenderer {
       ctx.closePath();
       ctx.fill();
 
-      if (crownTree && hb > 1.8 * zb) {
-        const size = zb * (3.2 + 1.1 * Math.sin(b * .43));
-        ctx.drawImage(tiles[Math.abs(Math.round(b)) % 3], ux - size * .5, by - hb - size * .56, size, size);
+      if (crownTree && hb > 2.4 * zb) {
+        const size = Math.min(hb * .82, zb * (3.0 + .9 * Math.sin(b * .43)));
+        ctx.drawImage(tiles[Math.abs(Math.round(b)) % 3], ux - size * .5, by - hb - size * .78, size, size);
       }
     };
 
     for (const side of [-1, 1]) {
       // 1. Metallic guardrails along exposed drop-off edges of the ghat pass (capped before horizon mist)
+      // Use finer 2m steps in FPV and sort by far end `s` so railings never paint over adjacent cars.
+      const railStep = fp ? 2 : 4;
       const railHigh = Math.min(passEnd, high, cliffMaxS);
-      for (let s = Math.floor(railHigh / 4) * 4; s > Math.max(passStart, low); s -= 4) {
-        const a = Math.max(passStart, low, s - 4);
+      for (let s = Math.floor(railHigh / railStep) * railStep; s > Math.max(passStart, low); s -= railStep) {
+        const a = Math.max(passStart, low, s - railStep);
         if (s <= a) continue;
-        // Skip guardrail on the inside rock-cut side of a hairpin where a solid cliff stands
+        // Skip guardrail anywhere a hairpin inside rock-cut cliff stands on this side (including full 35m tapers)
         const againstCliff = sections.hills.some(
-          z => z.kind === 'hairpin' && z.direction === side && a > z.start - 20 && s < z.end + 20,
+          z => z.kind === 'hairpin' && z.direction === side && s > z.start - 35 && a < z.end + 35,
         );
         if (againstCliff) continue;
         const fade = Math.max(0, Math.min(1, (cliffMaxS - a) / 36));
@@ -2690,7 +2705,7 @@ export class TopDownRenderer {
           ctx.restore();
         };
         if (queue) {
-          queue.push({ s: a, draw: drawRail });
+          queue.push({ s: fp ? s : a, draw: drawRail });
         } else {
           drawRail();
         }
@@ -2713,15 +2728,17 @@ export class TopDownRenderer {
               const ha = za * haM * (fp ? 1 : .82), hb = zb * hbM * (fp ? 1 : .82);
               const shade = this.night ? .72 : this.rainy ? .38 : .08;
               rockFace(ctx, [ax + za * 16, ay - ha], [bx + zb * 16, by - hb], [ax, ay], [bx, by], 0, .6, shade, 'hills');
-              for (let k = 0; k < 5; k++) {
-                const t = k / 3.8;
-                const tx = ax + (bx - ax) * .5 + zb * (2 + t * 15);
-                const ty = ay + (by - ay) * .5 - hb * (.45 + Math.min(.55, t * .5));
-                const sz = zb * (5.4 + 1.8 * Math.sin(s + k * 2));
-                ctx.drawImage(tiles[Math.abs(Math.round(s + k)) % 3], tx - sz * .5, ty - sz * .62, sz, sz);
+              if (ramp(s) > .22) {
+                for (let k = 0; k < 5; k++) {
+                  const t = k / 3.8;
+                  const tx = ax + (bx - ax) * .5 + zb * (2.5 + t * 15);
+                  const ty = ay + (by - ay) * .5 - hb * (.55 + Math.min(.45, t * .45));
+                  const sz = zb * (3.8 + ramp(s) * 2.4 + 1.2 * Math.sin(s + k * 2));
+                  ctx.drawImage(tiles[Math.abs(Math.round(s + k)) % 3], tx - sz * .5, ty - sz * .88, sz, sz);
+                }
               }
             };
-            if (queue) queue.push({ s: a, draw: drawSpur });
+            if (queue) queue.push({ s: fp ? s : a, draw: drawSpur });
             else drawSpur();
           }
         } else {
@@ -2785,7 +2802,7 @@ export class TopDownRenderer {
             ctx.restore();
           };
           if (queue) {
-            queue.push({ s: a, draw: drawFaded });
+            queue.push({ s: fp ? b : a, draw: drawFaded });
           } else {
             drawFaded();
           }
@@ -2805,10 +2822,10 @@ export class TopDownRenderer {
     queue?: { s: number; clipS?: number; draw: () => void }[],
   ) {
     const tunnel = sections[sim.course].find(z => z.kind === 'tunnel');
-    if (!tunnel) return;
+    if (!tunnel || this.inside) return;
     const aStart = tunnel.start - 54;
     const aEnd = tunnel.start;
-    if (aEnd < near || aStart > far) return;
+    if (aEnd < Math.max(near, this.eye + 1) || aStart > far) return;
 
     const w = this.width;
     const tiles = this.treeTiles();
@@ -2853,8 +2870,10 @@ export class TopDownRenderer {
             ctx.lineTo(ax + side * za * .22, ay - ha + Math.max(1, za * .24));
             ctx.closePath();
             ctx.fill();
-            const sz = zb * (3.2 + ramp(b) * 1.4);
-            ctx.drawImage(tiles[Math.abs(Math.round(b)) % 3], bx + side * zb * 1.8 - sz * .5, by - hb - sz * .62, sz, sz);
+            if (ramp(b) > .34 && hb > zb * 1.6) {
+              const sz = Math.min(hb * .95, zb * (2.6 + ramp(b) * 1.4));
+              ctx.drawImage(tiles[Math.abs(Math.round(b)) % 3], bx + side * zb * 1.8 - sz * .5, by - hb - sz * .78, sz, sz);
+            }
           } else {
             const idx = ((Math.floor(s / 6)) % 5 + 5) % 5;
             const shade = this.night ? .72 : this.rainy ? .36 : .06;
@@ -2862,13 +2881,14 @@ export class TopDownRenderer {
             const flareB = side * (hb * .55 + zb * 2.2);
             rockFace(ctx, [ax + flareA, ay - ha], [bx + flareB, by - hb], [ax, ay], [bx, by],
               idx / 5, (idx + 1) / 5, shade, this.course);
-            if (!isCoast || side > 0) {
-              const sz = zb * (3.6 + ramp(b) * 2.4);
-              ctx.drawImage(tiles[Math.abs(Math.round(b)) % 3], bx + flareB - sz * .5, by - hb - sz * .58, sz, sz);
+            // Seat crest foliage strictly above taller approach slopes so bushes never hang below the parapet.
+            if ((!isCoast || side > 0) && ramp(b) > .34 && hb > zb * 2.6) {
+              const sz = Math.min(hb * .82, zb * (2.6 + ramp(b) * 2.2));
+              ctx.drawImage(tiles[Math.abs(Math.round(b)) % 3], bx + flareB - sz * .5, by - hb - sz * .78, sz, sz);
             }
           }
         };
-        if (queue) queue.push({ s: a, draw: drawSlice });
+        if (queue) queue.push({ s: fp ? b : a, clipS: a, draw: drawSlice });
         else drawSlice();
       }
     }
@@ -2985,14 +3005,16 @@ export class TopDownRenderer {
           this.drawRibbon(ctx,min,max,sign*offset,sign*(offset+6),['#8e865f','#6b6b4d','#3f5439'][j]);
         }
         if(part === 'flat') continue;
+        const hillTunnel = sections.hills.find(z => z.kind === 'tunnel');
         for(let s=Math.floor(max/6)*6;s>=min;s-=6){
           if (this.onPass(s)) continue;
+          if (hillTunnel && s >= hillTunnel.start - 58 && s <= hillTunnel.end + 8) continue;
           this.withCrestClip(ctx, s, () => {
             const z=this.scaleAt(s);
             const [x,y]=this.toScreen(this.route.x(s)+sign*(29+Math.sin(s)*2),s);
             if(x+z*9<0||x-z*9>this.width)return;
             const h=z*(8+Math.sin(s*.44)*2);
-            ctx.drawImage(tiles[Math.abs(s/6)%3],x-h*.62,y-h,h*1.24,h*1.12);
+            ctx.drawImage(tiles[Math.abs(s/6)%3],x-h*.62,y-h*.98,h*1.24,h*1.0);
           });
         }
       }

@@ -311,6 +311,7 @@ export function portalTerrain(
   trees: HTMLCanvasElement[],
   night: boolean,
   rainy = false,
+  fp = false,
 ) {
   ctx.save();
   ctx.translate(x, y);
@@ -342,14 +343,16 @@ export function portalTerrain(
     const parapetTop = deckTop - 1.25;
 
     // Abutment wing walls flanking the outer road edges so the overpass rests solidly on the ground.
-    const abutmentGrad = ctx.createLinearGradient(0, -roof, 0, 1.8);
+    const baseDrop = fp ? 0.08 : 1.2;
+    const abutmentGrad = ctx.createLinearGradient(0, -roof, 0, baseDrop + 0.4);
     abutmentGrad.addColorStop(0, night ? '#1b2430' : '#4a5259');
     abutmentGrad.addColorStop(1, night ? '#131b24' : '#3a4147');
     ctx.fillStyle = abutmentGrad;
-    ctx.fillRect(-78, -roof, 78 + serviceLeft - 0.5, roof + 1.2);
-    ctx.fillRect(oncomingLeft + oncomingW + 0.5, -roof, 78 - (oncomingLeft + oncomingW), roof + 1.2);
+    ctx.fillRect(-78, -roof, 78 + serviceLeft - 0.5, roof + baseDrop);
+    ctx.fillRect(oncomingLeft + oncomingW + 0.5, -roof, 78 - (oncomingLeft + oncomingW), roof + baseDrop);
 
     // Concrete support piers between carriageways & flanking shoulders.
+    const pierDrop = fp ? 0.08 : 0.6;
     const pierColor = night ? '#24303e' : rainy ? '#5a636b' : '#737677';
     const pierShade = night ? '#16202b' : rainy ? '#404951' : '#52575b';
     for (const [px, pw] of [
@@ -359,9 +362,9 @@ export function portalTerrain(
       [oncomingLeft + oncomingW, 2.8],
     ]) {
       ctx.fillStyle = pierColor;
-      ctx.fillRect(px, -roof, pw, roof + 0.6);
+      ctx.fillRect(px, -roof, pw, roof + pierDrop);
       ctx.fillStyle = pierShade;
-      ctx.fillRect(px + pw * 0.68, -roof, pw * 0.32, roof + 0.6);
+      ctx.fillRect(px + pw * 0.68, -roof, pw * 0.32, roof + pierDrop);
     }
 
     // Subtle sunlit top-right highlight on bridge abutment walls + horizontal concrete joints.
@@ -467,7 +470,8 @@ export function portalTerrain(
       [oncomingLeft + oncomingW + 4.5, 0.5, 5.6],
       [oncomingLeft + oncomingW + 9.8, 1.1, 6.4],
     ]) {
-      ctx.drawImage(trees[Math.abs(Math.round(tx)) % 3], tx - sz * 0.5, ty - sz * 0.85, sz, sz);
+      const yBase = fp ? 0 : ty;
+      ctx.drawImage(trees[Math.abs(Math.round(tx)) % 3], tx - sz * 0.5, yBase - sz * 0.94, sz, sz);
     }
   } else {
     // Organic mountain ridge (hills) or Konkan sandstone headland (coast) that
@@ -488,12 +492,14 @@ export function portalTerrain(
         1.1 * Math.cos(i * 0.74)
       );
     };
-    // Lower skirt curves gently downward on the outer flanks (beyond the road verges)
-    // so the hillside sits organically on the ground instead of ending in a ruler-straight line.
+    // Lower skirt curves gently downward on the outer flanks in chase view,
+    // while staying strictly at ground level (y = 0) in first-person pinhole projection
+    // so portal rock and foliage never droop onto the foreground highway surface.
     const footY = (i: number) => {
+      if (fp) return 0.08;
       if (i > serviceLeft - 1.5 && i < oncomingLeft + oncomingW + 1.5) return 0.15;
       const dist = i < serviceLeft ? serviceLeft - 1.5 - i : i - (oncomingLeft + oncomingW + 1.5);
-      return Math.min(3.4, dist * 0.11 + 0.55 * Math.sin(i * 0.42) + 0.45);
+      return Math.min(2.0, dist * 0.08 + 0.35 * Math.sin(i * 0.42) + 0.3);
     };
 
     ctx.save();
@@ -554,13 +560,13 @@ export function portalTerrain(
       ctx.drawImage(trees[Math.abs(Math.round(i)) % 3], i - size * 0.5, cy - size * 0.62, size, size);
     }
 
-    // Grounded hillside scrub/trees hugging the outer base flanks to break up any ground seam.
+    // Grounded hillside scrub/trees hugging the outer base flanks (seated strictly above footY).
     for (let i = -54; i <= 58; i += 4.2) {
       if (i > serviceLeft - 2.6 && i < oncomingLeft + oncomingW + 2.6) continue;
       if (isCoast && i < serviceLeft - 10) continue; // keep sea open on far left of coast
       const fy = footY(i);
       const size = 4.2 + 1.4 * Math.sin(i * 3.1);
-      ctx.drawImage(trees[Math.abs(Math.round(i + 2)) % 3], i - size * 0.5, fy - size * 0.78, size, size);
+      ctx.drawImage(trees[Math.abs(Math.round(i + 2)) % 3], i - size * 0.5, fy - size * 0.94, size, size);
     }
   }
 
