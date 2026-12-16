@@ -3,12 +3,12 @@ import type { PhotoFinish } from '../Highlights';
 import type { Pose, Racer } from '../LanProtocol';
 import { DRIVER_COLORS } from '../RaceGrid';
 import { courses, type Course } from '../Courses';
-import { hairpinCurvature } from '../RoadSections';
+import { hairpinCurvature, sections } from '../RoadSections';
 import { drawBikeCockpit, drawCarCockpit, drawMirror, type CockpitState, type MirrorItem } from '../FirstPersonArt';
 import type { TDAgent, TopDownSim } from '../TopDownSim';
 import { TopDownRenderer } from '../TopDownRenderer';
 import {
-  TD_DIVIDER_X, TD_FORWARD_LANES, TD_PLAYER_SPECS, TD_VEHICLE_SPECS, type TDVehicleKind,
+  TD_DIVIDER_X, TD_FORWARD_LANES, TD_MEDIAN_HALF, TD_PLAYER_SPECS, TD_VEHICLE_SPECS, type TDVehicleKind,
 } from '../TopDownTypes';
 import { Environment } from './Environment';
 import { VehicleLayer, type VehicleDraw } from './Vehicles';
@@ -75,6 +75,7 @@ export class GLRaceRenderer {
   private tmp2 = new THREE.Vector3();
   private p = [0, 0, 0];
   private lastFocusS = 0;
+  private lastStats = { calls: 0, triangles: 0, geometries: 0, textures: 0 };
   private skidM = new THREE.Matrix4();
   private skidQ = new THREE.Quaternion();
   private skidE = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -273,6 +274,8 @@ export class GLRaceRenderer {
     // 3D scene, then the HUD layer on top in the same canvas.
     this.gl.autoClear = true;
     this.gl.render(this.scene, this.camera);
+    this.lastStats = { calls: this.gl.info.render.calls, triangles: this.gl.info.render.triangles,
+      geometries: this.gl.info.memory.geometries, textures: this.gl.info.memory.textures };
     this.drawHud(sim, peers, focus, own, focusKind, bike, fpv, touchRace, nowMs, inside, watched);
   }
 
@@ -283,6 +286,21 @@ export class GLRaceRenderer {
     d.lift = 0; d.roll = 0; d.pitch = 0; d.highBeam = false; d.beamRange = 10; d.shade = 1;
     return d;
   }
+
+  /** 0 in the open, 1 when the chase camera must fit inside a tunnel bore. */
+  private boreFactor(frame: World['frame'], s: number, lateral: number) {
+    if (lateral <= TD_DIVIDER_X || lateral >= -TD_DIVIDER_X) return 0;
+    const smooth = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+    let k = 0;
+    for (const z of sections[frame.course]) {
+      if (z.kind !== 'tunnel') continue;
+      k = Math.max(k, smooth((s - (z.start - 34)) / 26) * (1 - smooth((s - (z.end + 8)) / 24)));
+    }
+    return k;
+  }
+
+  /** Draw statistics of the last 3D pass, for tests and tuning. */
+  stats() { return { ...this.lastStats, dpr: this.dpr }; }
 
   private shadeAt(frame: World['frame'], s: number, lateral: number) {
     return frame.tunnelAt(s) && lateral > TD_DIVIDER_X && lateral < -TD_DIVIDER_X ? .5 : 1;
@@ -310,29 +328,40 @@ export class GLRaceRenderer {
     const finish = motion && !this.replaying && nowMs >= this.finishAt
       ? Math.sin(Math.PI * Math.min(1, (nowMs - this.finishAt) / 2400)) : 0;
     const sweep = motion ? this.opening ** 2 : 0;
-    // A high chase camera: far enough up to read traffic two lanes over and well ahead.
-    const back = (portrait ? 13 : 10.5) + speed * 2.2 + (boost ? 1.2 : 0) + sweep * 6 - finish * 3;
-    const up = (portrait ? 9.5 : 7.2) + speed * 1.2 + sweep * 4;
-    const ahead = (portrait ? 26 : 22) + speed * 10;
+    // A high chase camera: the car sits about three quarters down the screen and
+    // the road is visible to the horizon, so traffic two lanes over reads early.
+    let back = (portrait ? 13 : 11) + speed * 2 + (boost ? 1.2 : 0) + sweep * 6 - finish * 3;
+    let up = (portrait ? 10 : 8) + speed * 1.2 + sweep * 4;
+    let ahead = (portrait ? 10.5 : 9.7) + speed * 4;
     const fs = focus.s;
+    // Tunnels: drop under the ceiling and close in before the portal, so the
+    // lintel never hides the car, and stay low until the camera is out again.
+    const bore = this.boreFactor(frame, fs, focus.lateral);
+    if (bore > 0) {
+      back += (7.2 - back) * bore;
+      up += (3.3 - up) * bore;
+      ahead += (16 - ahead) * bore;
+    }
     const yawRoad = frame.heading(fs);
     const vehYaw = (player ? player.heading + player.spin * .4 : focus.heading) * .35;
     const turn = motion ? hairpinCurvature(frame.course, fs + 12) * Math.min(10, focus.speed * .5) : 0;
     const yaw = yawRoad + vehYaw + turn;
-    const base = frame.point(fs, focus.lateral, 0, this.p);
-    const lateralBias = touchRace ? 0 : 1.2;
-    const bx = base[0] + Math.cos(yawRoad) * lateralBias, bz = base[2] + Math.sin(yawRoad) * lateralBias;
-    // Behind = -forward. forward = (sin yaw, -cos yaw).
+    let camLat = focus.lateral + (touchRace ? 0 : 1.2) * (1 - bore);
+    if (bore > 0 && focus.lateral < -TD_MEDIAN_HALF) camLat = Math.max(frame.mainLeft(fs) + 1.2, Math.min(-2.4, camLat));
+    const base = frame.point(fs, camLat, 0, this.p);
+    const bx = base[0], bz = base[2];
+    // Behind = -forward, forward = (sin yaw, -cos yaw).
     this.tmp.set(bx - Math.sin(yaw) * back, base[1] + up, bz + Math.cos(yaw) * back);
-    const la = frame.point(fs + ahead, focus.lateral * .6 + (touchRace ? 0 : 1), 0, this.p);
-    this.tmp2.set(la[0], Math.min(la[1], base[1] + 3) - 1, la[2]);
+    const la = frame.point(fs + ahead, focus.lateral * .6 + (touchRace ? 0 : 1) * (1 - bore), 0, this.p);
+    this.tmp2.set(la[0], la[1] - .5 + bore * 1.3, la[2]);
     const k = snap ? 1 : 1 - Math.exp(-(motion ? 7 : 12) * dt);
     this.camPos.lerp(this.tmp, k);
     this.camLook.lerp(this.tmp2, snap ? 1 : 1 - Math.exp(-9 * dt));
     if (snap) { this.camPos.copy(this.tmp); this.camLook.copy(this.tmp2); }
-    // Keep the camera above the road surface it is over (ramps, hills).
-    const surf = frame.surface(fs - back * .9, focus.lateral) + 2;
-    if (this.camPos.y < surf) this.camPos.y = surf;
+    // Never under the road or the hillside.
+    const surf = frame.surface(fs - back * .9, focus.lateral) + 1.6;
+    const ground = (this.world!.terrainSampler(this.camPos.x, this.camPos.z) ?? -Infinity) + 1.5;
+    this.camPos.y = Math.max(this.camPos.y, surf, ground);
     this.camera.position.copy(this.camPos);
     const shake = motion && player ? player.cameraShake * player.cameraShake * .06 : 0;
     if (shake > .002) this.camera.position.add(this.tmp.set((Math.random() - .5) * shake, (Math.random() - .5) * shake, 0));
