@@ -35,6 +35,7 @@ try {
     window.cancelAnimationFrame = clearTimeout;
   });
   const ticks = new Set();
+  const arrivals = new Map(pages.map(page => [page, []]));
   const impacts = new Map();
   const errors = [];
   for (const page of pages) {
@@ -80,6 +81,7 @@ try {
       if (!live) assert.equal(socket.url(), race.replace('http:', 'ws:') + '/__lan_ws');
       socket.on('framereceived', ({ payload }) => {
         const msg = JSON.parse(String(payload));
+        if (msg.t === 'tick' && (!local2d || msg.r === 2) && Number.isFinite(msg.p[0]?.[11])) arrivals.get(page).push(performance.now());
         if (msg.t === 'contact' && msg.rival && Math.abs(msg.kick.dvs) > 1) impacts.set(page, msg.kick);
         if (msg.t === 'tick' && (!local2d || msg.r === 2) && msg.a.length && msg.p.some(peer => peer[3] > 1)) ticks.add(page);
       });
@@ -135,6 +137,9 @@ try {
     await host.click('#lan-start');
     await Promise.all(pages.map(page => page.waitForFunction(() => window.raceTest.started())));
     await guest.evaluate(() => window.raceTest.lineUp(27, 0));
+    // Wait for the lead car to reach its test position on the following screen.
+    // Teleporting both at once can cause a collision with the old grid pose.
+    await host.waitForFunction(() => window.raceTest.camera()[2] > 26);
     await host.evaluate(() => window.raceTest.lineUp(16, 16));
     await host.waitForFunction(() => window.__GAME2D_PERF__().s > 33);
     assert.equal(impacts.size, 0);
@@ -167,7 +172,13 @@ try {
   assert.equal(ticks.size, 2, 'Both drivers should receive moving rivals and shared traffic');
   console.log('Invite, ready, start, peer movement and traffic passed', origin);
   if (!process.env.RACE_PATH) {
+    if (live) await wait(2500);
     for (const page of pages) {
+      const times = arrivals.get(page);
+      assert(times.length >= 2, 'Expected repeated peer poses with server sample age');
+      const gaps = times.slice(1).map((t,i)=>t-times[i]).sort((a,b)=>a-b);
+      console.log('Peer update gaps in ms', {samples:gaps.length, median:Math.round(gaps[Math.floor(gaps.length/2)]),
+        p95:Math.round(gaps[Math.floor(gaps.length*.95)]), max:Math.round(gaps.at(-1))});
       await page.waitForFunction(() => /^\d+ ms$/.test(document.querySelector('#race-ping')?.textContent), null, {timeout:5000});
       assert(await page.isVisible('#race-ping'));
       console.log('Race server ping', await page.innerText('#race-ping'));
@@ -180,10 +191,14 @@ try {
       ['NEAR MISS ×2 · +300 pts', 'CLEAN SPEED PASS · +500 pts', 800, 0]);
     await Promise.all(pages.map(page => page.keyboard.up('w')));
     await guest.evaluate(() => window.raceTest.lineUp(27, 0));
+    // Wait for the lead car to reach its test position on the following screen.
+    // Teleporting both at once can cause a collision with the old grid pose.
+    await host.waitForFunction(() => window.raceTest.camera()[2] > 26);
     await host.evaluate(() => window.raceTest.lineUp(16, 16));
     await Promise.all(pages.map(page => page.waitForFunction(() => window.raceTest.damage() > 0, null, { timeout: 5000 })));
     assert.equal(impacts.size, 2);
-    assert.ok(impacts.get(host).dvs < -5 && impacts.get(guest).dvs > 5);
+    const kicks = pages.map(p=>impacts.get(p).dvs);
+    assert.ok(kicks[0] < -5 && kicks[1] > 5, 'longitudinal impulses: ' + kicks);
     assert.ok(Math.abs(impacts.get(host).dvs + impacts.get(guest).dvs) < .01);
     console.log('Server sent opposite impulses and both drivers took damage');
     await guest.evaluate(() => window.raceTest.crash());

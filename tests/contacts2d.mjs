@@ -115,6 +115,29 @@ try {
   assert.ok(a.wreck && a.wreck.vs > 14 && sim.player.vLong < 30);
   console.log('Solo traffic impact, approach, horn, shared traffic and merge safety passed');
 
+  // A server-first hit can arrive while the last traffic snapshot still overlaps.
+  // The contact must apply once and only cool down the identified car.
+  for (const sameCar of [true,false]) {
+    const vehicle = setup();
+    sim.serverContacts = true;
+    Object.assign(sim.player,{s:146.4,speed:36,vLong:36});
+    let predictions = 0;
+    sim.onPreContact = () => predictions++;
+    const kick = {ds:0,dl:0,dvs:-4,dvl:0,armS:0,armL:0,yaw:0};
+    sim.queueContact(kick,undefined,sameCar ? vehicle.id : vehicle.id+1);
+    const hit = sim.step(1/60,off,true,true);
+    assert.equal(hit.impact,'crash');
+    assert.equal(predictions,sameCar ? 0 : 1);
+    if (!sameCar) {
+      // An unrelated car's confirmation cannot consume this prediction.
+      sim.queueContact({...kick,dvs:-10},undefined,vehicle.id+2);
+      assert.equal(sim.step(1/60,off,true,true).impact,'crash');
+    }
+  }
+  sim.serverContacts = false;
+  sim.onPreContact = undefined;
+  console.log('Server-first traffic impact and separate vehicle confirmations passed');
+
   // A long vehicle overlapping the entry gap must move before the auto can merge.
   const bus = setup();
   Object.assign(bus, { kind: 'shivneri_bus', halfL: 5.55, halfW: 1.16, lane: 0, targetLane: 0,

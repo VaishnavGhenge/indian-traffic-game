@@ -14,8 +14,11 @@ export type Pose = Pick<
 /** Compact wire pose: [s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean] */
 export type PoseTuple = [number, number, number, number, number, number, 0 | 1, number];
 
-/** Compact peer tick: [number, s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean, vs?, vl?] */
-export type PeerTick = [number, number, number, number, number, number, number, 0 | 1, number, number?, number?];
+/** Beyond this horizon coasting is visual only. No damage against a stale driver. */
+export const CONTACT_HORIZON_MS = 180;
+
+/** Compact peer tick: [number, s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean, vs?, vl?, poseAgeMs?] */
+export type PeerTick = [number, number, number, number, number, number, number, 0 | 1, number, number?, number?, number?];
 
 /** Static traffic metadata sent once per agent per round:
  * [id, kind, color, helmetColor, jacketColor, direction, wrongSide(0|1), halfW, halfL] */
@@ -81,7 +84,7 @@ export type Session = { token: string; urls: string[]; room: RoomView };
 export type LanServerMsg =
   | { t: 'pong'; id: number }
   | { t: 'room'; room: RoomView }
-  | { t: 'contact'; r: number; id: number; kick: Kick; rival?: number }
+  | { t: 'contact'; r: number; id: number; kick: Kick; rival?: number; agent?: number }
   | { t: 'tick'; r: number; p: PeerTick[]; m?: AgentMeta[]; a: AgentDyn[] }
   | { t: 'err'; error: string }
   | { t: 'left'; reason?: string };

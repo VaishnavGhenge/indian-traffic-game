@@ -16,13 +16,12 @@ export interface NetworkPeerBody {
 
 interface QueuedContact {
   kick: Kick;
+  agent?: number;
   rival?: number;
 }
 
-interface PredictedContact {
+interface PredictedContact extends QueuedContact {
   at: number;
-  rival?: number;
-  kick: Kick;
 }
 
 /** Highway driving assistance for the overhead racer. Keep traffic, collisions,
@@ -43,8 +42,11 @@ export class Drive2DSim extends TopDownSim {
    * so the caller can flush the overlapping pose to the authoritative server immediately. */
   onPreContact?: () => void;
 
-  queueContact(kick: Kick, rival?: number): void {
-    this.pending.push({ kick, rival });
+  /** Keep the struck vehicle moving while pre-impact snapshots are in flight. */
+  onPredictedShove?: (key: string, vs: number, vl: number) => void;
+
+  queueContact(kick: Kick, rival?: number, agent?: number): void {
+    this.pending.push({ kick, rival, agent });
   }
 
   roadBody(): Body {
@@ -79,7 +81,7 @@ export class Drive2DSim extends TopDownSim {
     result.damagePct = Math.round(Math.min(32, 1 + dv * 1.65));
   }
 
-  private consumePrediction(rival?: number): PredictedContact | undefined {
+  private consumePrediction(rival?: number, agent?: number): PredictedContact | undefined {
     const now = this.simClockMs;
     for (let i = this.predicted.length - 1; i >= 0; i--) {
       const pred = this.predicted[i];
@@ -87,7 +89,7 @@ export class Drive2DSim extends TopDownSim {
         this.predicted.splice(i, 1);
         continue;
       }
-      if (pred.rival === rival) {
+      if (pred.rival === rival && (agent === undefined || pred.agent === agent)) {
         this.predicted.splice(i, 1);
         return pred;
       }
@@ -95,9 +97,9 @@ export class Drive2DSim extends TopDownSim {
     return undefined;
   }
 
-  private recordPrediction(kick: Kick, rival?: number): void {
+  private recordPrediction(kick: Kick, rival?: number, agent?: number): void {
     const now = this.simClockMs;
-    this.predicted.push({ at: now, rival, kick });
+    this.predicted.push({ at: now, rival, agent, kick });
     if (this.predicted.length > 8) this.predicted.shift();
   }
 
@@ -199,7 +201,10 @@ export class Drive2DSim extends TopDownSim {
       const nowMs = this.simClockMs;
       // 1. Apply authoritative server contacts (reconcile gently if already predicted locally).
       for (const item of this.pending) {
-        const pred = this.consumePrediction(item.rival);
+        const pred = this.consumePrediction(item.rival, item.agent);
+        // A server-first impact must not also trigger the local overlap solver.
+        if (!pred && item.rival !== undefined) this.localHitCooldown.set('r'+item.rival, nowMs + 180);
+        if (!pred && item.agent !== undefined) this.localHitCooldown.set('a'+item.agent, nowMs + 150);
         if (pred) {
           const k = item.kick;
           const pk = pred.kick;
@@ -233,7 +238,9 @@ export class Drive2DSim extends TopDownSim {
           if (predictMp) {
             this.onPreContact?.();
             this.localHitCooldown.set(key, nowMs + 160);
-            this.recordPrediction(kick, undefined);
+            this.recordPrediction(kick, undefined, a.id);
+            this.onPredictedShove?.(key, a.wreck?.vs ?? a.direction * a.speed * Math.cos(a.heading),
+              a.wreck?.vlat ?? a.direction * a.speed * Math.sin(a.heading));
           }
           this.applyKick(kick, result);
           if (predictMp) break;
@@ -271,6 +278,7 @@ export class Drive2DSim extends TopDownSim {
           // Visually separate the opponent right away until the server's post-crash tick arrives.
           peer.pose.s += shove.ds;
           peer.pose.lateral += shove.dl;
+          this.onPredictedShove?.(key, pvs + shove.dvs, pvl + shove.dvl);
           break;
         }
       }

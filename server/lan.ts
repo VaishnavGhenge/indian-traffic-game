@@ -1,3 +1,4 @@
+import { CONTACT_HORIZON_MS } from '../src/topdown/LanProtocol';
 import { crossingTime, orderFinishers, Series } from './RaceTiming';
 import { drawGrid, gridPosition, ROOM_CAPACITY } from '../src/topdown/RaceGrid';
 import { Rankings } from './Rankings';
@@ -246,11 +247,11 @@ export function raceServer(gameOrigin?: string) {
     for (const member of room.members) {
       const { pose, motion, poseAt } = member;
       if (!member.overhead || member.status !== 'racing' || !pose || !motion || !poseAt ||
-          member.ws?.readyState !== WebSocket.OPEN || now - poseAt > 450) continue;
+          member.ws?.readyState !== WebSocket.OPEN || now - poseAt > CONTACT_HORIZON_MS) continue;
       if (member.awaitingSince !== undefined && now - member.awaitingSince >= 220) {
         member.awaitingSince = undefined;
       }
-      const age = Math.min(0.14, Math.max(0, now - poseAt) / 1000);
+      const age = Math.max(0, now - poseAt) / 1000;
       const [vs, vl] = motion;
       drivers.push({ member, body: { ...rideHalfExtents(member.ride), mass: TD_PLAYER_SPECS[member.ride].massKg,
         s: pose.s + age * vs, lateral: pose.lateral + age * vl, heading: pose.heading, vs, vl } });
@@ -265,7 +266,7 @@ export function raceServer(gameOrigin?: string) {
       }
       return true;
     }
-    function deliver(m: Member, body: Body, kick: Kick, targetKey: string, rival?: number) {
+    function deliver(m: Member, body: Body, kick: Kick, targetKey: string, rival?: number, agent?: number) {
       contacted = true;
       m.awaitingSince = now;
       m.hitCooldown.set(targetKey, now + (rival !== undefined ? 180 : 150));
@@ -285,7 +286,7 @@ export function raceServer(gameOrigin?: string) {
         body.vs = nvs;
         body.vl = nvl;
       }
-      sendJson(m.ws, { t: 'contact', r: room.round, id: ++m.contactId, kick, rival });
+      sendJson(m.ws, { t: 'contact', r: room.round, id: ++m.contactId, kick, rival, agent });
     }
     const solid = room.solidRound;
     for (let i = 0; i < drivers.length; i++) {
@@ -305,7 +306,7 @@ export function raceServer(gameOrigin?: string) {
         if (cooling(a.member, key)) continue;
         const hit = room.sim.trafficContact(a.body, vehicle);
         if (!hit) continue;
-        deliver(a.member, a.body, hit, key);
+        deliver(a.member, a.body, hit, key, undefined, vehicle.id);
         break;
       }
     }
@@ -382,11 +383,14 @@ export function raceServer(gameOrigin?: string) {
     const roadLen = room.sim.roadLength;
     for (const m of room.members) {
       if (!m.pose) continue;
-      const age = m.poseAt !== undefined ? Math.min(0.14, Math.max(0, (now - m.poseAt) / 1000)) : 0;
+      // A new broadcast can still contain an old driver sample. Preserve its age
+      // so receivers can coast visually without extending the server collision horizon.
+      const poseAgeMs = Math.max(0, now - (m.poseAt ?? now));
+      const age = Math.min(CONTACT_HORIZON_MS, poseAgeMs) / 1000;
       const vs = m.motion ? m.motion[0] : m.pose.speed * Math.cos(m.pose.heading);
       const vl = m.motion ? m.motion[1] : m.pose.speed * Math.sin(m.pose.heading);
       const predS = Math.max(0, Math.min(roadLen + 5, m.pose.s + vs * age));
-      const predLat = Math.max(-25, Math.min(15, m.pose.lateral + vl * age * 0.7));
+      const predLat = Math.max(-25, Math.min(15, m.pose.lateral + vl * age));
       allPeers.push([
         m.number,
         r2(predS),
@@ -399,6 +403,7 @@ export function raceServer(gameOrigin?: string) {
         r3(m.pose.lean ?? 0),
         r2(vs),
         r2(vl),
+        poseAgeMs,
       ]);
     }
 
@@ -447,7 +452,7 @@ export function raceServer(gameOrigin?: string) {
         if (!shouldSend && prev) {
           const elapsed = now - prev.at;
           if (a.parked || a.speed === 0) {
-            shouldSend = elapsed >= 450 || flags !== prev.flags || prev.wreck ||
+            shouldSend = prev.speed !== a.speed || elapsed >= 450 || flags !== prev.flags || prev.wreck ||
               Math.abs(a.lateral - prev.lat) > 0.05 || Math.abs(a.heading - prev.heading) > 0.02;
           } else {
             const near = ds >= -55 && ds <= 135;

@@ -13,6 +13,7 @@ import { Rivals } from './Rivals';
 import '../style.css';
 import '../race2d.css';
 import '../setup2d.css';
+import { CONTACT_HORIZON_MS } from './LanProtocol';
 import { LanSocket, lanRequest, raceEndpoint } from './LanClient';
 import type {
   AgentDyn,
@@ -353,9 +354,27 @@ interface LanAgentTrack {
 const lanAgents = new Map<number, LanAgentTrack>();
 /** A track with no tick for this long is hidden and excluded from collision, but kept for when it re-enters range. */
 const LAN_AGENT_STALE_MS = 1200;
-const peerTargets = new Map<number, { pose: Pose; vs: number; vl: number; rxAt: number }>();
+const contactHorizon = CONTACT_HORIZON_MS / 1000;
+let deliverySec = 0;
+const peerTargets = new Map<number, { pose: Pose; vs: number; vl: number; rxAt: number; poseAge: number }>();
 const activeLanAgents: TDAgent[] = [];
 const networkPeerBodies: NetworkPeerBody[] = [];
+
+// Only bridge the round trip. A matched server contact ends the prediction
+// immediately, and an unconfirmed collision must never own the car indefinitely.
+const shoves = new Map<string, { vs: number; vl: number; at: number }>();
+sim.onPredictedShove = (key, vs, vl) => shoves.set(key, {vs, vl, at: performance.now()});
+function advanceShove(key: string, vehicle: Pick<Pose,'s'|'lateral'>, now: number, dt: number) {
+  const shove = shoves.get(key);
+  if (!shove) return false;
+  if (now - shove.at > 120) {
+    shoves.delete(key);
+    return false;
+  }
+  vehicle.s += shove.vs * dt;
+  vehicle.lateral += shove.vl * dt;
+  return true;
+}
 
 /** Smoothly damped extrapolation time: full speed up to 0.18s, then gently decays across jitter gaps instead of freezing. */
 function dampedAge(rawSec: number, fullSec = 0.18, decaySec = 0.35): number {
@@ -394,11 +413,11 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
 
   // 1. Update peer targets for 60fps dead-reckoning
   for (let i = 0; i < peerTicks.length; i++) {
-    const [num, s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean, vs, vl] = peerTicks[i];
+    const [num, s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean, vs, vl, ageMs = 0] = peerTicks[i];
     const pose: Pose = { s, lateral, speed, heading, steeringAngle, wheelPhase, braking: braking === 1, lean };
     const pvs = vs ?? speed * Math.cos(heading);
     const pvl = vl ?? speed * Math.sin(heading);
-    peerTargets.set(num, { pose, vs: pvs, vl: pvl, rxAt: now });
+    peerTargets.set(num, { pose, vs: pvs, vl: pvl, rxAt: now, poseAge: ageMs / 1000 });
     const r = session.room.racers.find(x => x.number === num);
     if (r) r.pose = pose;
   }
@@ -475,6 +494,13 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
     track.targetVs = vs ?? track.agent.direction * speed * Math.cos(heading);
     track.targetVl = vl ?? track.agent.direction * speed * Math.sin(heading);
     track.rxAt = now;
+    // The local traffic solver can create a wreck. Retire its old velocity
+    // when the authoritative simulation reports normal driving again.
+    if (!track.hasVel) track.agent.wreck = undefined;
+    else if (track.agent.wreck) {
+      track.agent.wreck.vs = track.targetVs;
+      track.agent.wreck.vlat = track.targetVl;
+    }
     track.agent.speed = speed;
     track.agent.braking = (flags & 1) === 1;
     track.agent.incident = (flags >> 4) & 3;
@@ -501,7 +527,11 @@ function stepLanInterpolation(dt: number, now: number): void {
   for (const track of lanAgents.values()) {
     if (now - track.rxAt > LAN_AGENT_STALE_MS || !track.initialized) continue;
     const a = track.agent;
-    const rawAge = Math.max(0, (now - track.rxAt) / 1000);
+    if (shoves.size && advanceShove('a'+a.id, a, now, dt)) {
+      activeLanAgents.push(a);
+      continue;
+    }
+    const rawAge = deliverySec + Math.max(0, (now - track.rxAt) / 1000);
     const age = dampedAge(rawAge, 0.22, 0.45);
     const vs = track.hasVel ? track.targetVs : a.direction * track.targetSpeed;
     const predS = track.targetS + vs * age;
@@ -513,6 +543,7 @@ function stepLanInterpolation(dt: number, now: number): void {
     }
     const latAge = track.hasVel ? Math.min(0.16, rawAge) : 0;
     const predLat = Math.max(-24, Math.min(14, track.targetLat + track.targetVl * latAge));
+    if (track.hasVel) a.lateral += track.targetVl * Math.min(dt, Math.max(0, .16 - rawAge + dt));
     a.lateral += (predLat - a.lateral) * pullAttr;
     const yawDelta = track.targetHeading - a.heading;
     a.heading += Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) * pullAttr;
@@ -529,21 +560,27 @@ function stepLanInterpolation(dt: number, now: number): void {
   for (const peer of peers) {
     const t = peerTargets.get(peer.number);
     if (!t) continue;
+    const rawAge = deliverySec + Math.max(0, (now - t.rxAt) / 1000);
+    const sampleAge = t.poseAge + rawAge;
+    // The server already projected up to the contact horizon. Continue from there
+    // through short sender stalls, then coast to a stop on a lost connection.
+    const age = dampedAge(sampleAge, .28, .23);
+    const lead = age - Math.min(contactHorizon, t.poseAge);
+    const predS = Math.max(0, Math.min(sim.roadLength + 5, t.pose.s + t.vs * lead));
     if (!peer.pose) {
-      peer.pose = { ...t.pose };
+      peer.pose = { ...t.pose, s: predS };
+    } else if (shoves.size && advanceShove('r'+peer.number, peer.pose, now, dt)) {
+      continue;
     } else {
-      const rawAge = Math.max(0, (now - t.rxAt) / 1000);
-      const age = dampedAge(rawAge, 0.18, 0.38);
-      const predS = t.pose.s + t.vs * age;
-      if (Math.abs(predS - peer.pose.s) > 25) {
-        peer.pose.s = predS;
-      } else {
-        peer.pose.s += t.vs * dt;
-        peer.pose.s += (predS - peer.pose.s) * pullS;
-      }
-      const latAge = Math.min(0.12, rawAge);
-      const predLat = Math.max(-24, Math.min(14, t.pose.lateral + t.vl * latAge * 0.75));
+      const advance = age - dampedAge(sampleAge - dt, .28, .23);
+      peer.pose.s += t.vs * (sampleAge < dt ? dt : advance);
+      const error = predS - peer.pose.s;
+      if (Math.abs(error) > 25) peer.pose.s = predS;
+      else peer.pose.s += error * pullS;
+      const latAge = Math.min(Math.max(0, contactHorizon - t.poseAge), rawAge);
+      const predLat = Math.max(-24, Math.min(14, t.pose.lateral + t.vl * latAge));
       peer.pose.speed = t.pose.speed;
+      peer.pose.lateral += t.vl * Math.min(dt, Math.max(0, contactHorizon - sampleAge + dt));
       peer.pose.lateral += (predLat - peer.pose.lateral) * pullAttr;
       const yawDelta = t.pose.heading - peer.pose.heading;
       peer.pose.heading += Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) * pullAttr;
@@ -552,6 +589,8 @@ function stepLanInterpolation(dt: number, now: number): void {
       peer.pose.wheelPhase += (t.pose.speed * dt) / 0.34;
       peer.pose.braking = t.pose.braking;
     }
+    // Extra coasting is visual only. Never predict damage against a stale driver.
+    if (sampleAge > contactHorizon) continue;
     networkPeerBodies.push({
       number: peer.number,
       ride: peer.ride,
@@ -1241,6 +1280,7 @@ function showPing(ms?: number) {
 function resetPing() {
   pingSentAt = undefined;
   nextPingAt = 0;
+  deliverySec = 0;
   showPing();
 }
 
@@ -1257,7 +1297,12 @@ function handleLanMessage(msg: LanServerMsg): void {
   switch (msg.t) {
     case 'pong':
       if (msg.id === pingId && pingSentAt !== undefined) {
-        showPing(Math.round(performance.now() - pingSentAt));
+        const rtt = performance.now() - pingSentAt;
+        // Approximate the inbound half of the trip. Bound and smooth it so a
+        // slow frame or a ping spike cannot fling a car forward.
+        const halfTrip = Math.min(.06, rtt / 2000);
+        deliverySec = deliverySec ? deliverySec * .8 + halfTrip * .2 : halfTrip;
+        showPing(Math.round(rtt));
         pingSentAt = undefined;
       }
       break;
@@ -1267,7 +1312,9 @@ function handleLanMessage(msg: LanServerMsg): void {
     case 'contact':
       if (state === 'playing' && msg.r === raceRound && msg.id > lastContact) {
         lastContact = msg.id;
-        sim.queueContact(msg.kick, msg.rival);
+        if (msg.rival !== undefined) shoves.delete('r'+msg.rival);
+        if (msg.agent !== undefined) shoves.delete('a'+msg.agent);
+        sim.queueContact(msg.kick, msg.rival, msg.agent);
         pendingAckFlush = true;
       }
       break;
@@ -1680,6 +1727,7 @@ function startRun(): void {
   sound.setRide(activeRide);
   sound.setVehicleProfile(TD_PLAYER_SPECS[activeRide].soundProfile);
   sim.reset(session?.room.difficulty ?? selectedDiff, !session);
+  shoves.clear();
   lastContact = 0;
   pendingAckFlush = false;
   sim.serverContacts = !!session?.room.serverContacts;
@@ -2352,7 +2400,7 @@ function loop(now: number): void {
     fpsFrames = 0;
     return;
   }
-  if (session && state === 'playing' && display.prefs.ping) probePing(now);
+  if (session && state === 'playing') probePing(now);
   // Bound catch-up after a long stall. Never simulate time spent in the countdown.
   const from = session && state === 'playing' && now >= countdownAt ? Math.max(lastTime, countdownAt) : lastTime;
   const dt = Math.min(0.5, Math.max(0, (now - from) / 1000));
