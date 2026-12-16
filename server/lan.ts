@@ -106,6 +106,7 @@ export function raceServer(gameOrigin?: string) {
   };
   type Member = Omit<Racer, 'host'> & {
     token: string;
+    ip: string;
     seen: number;
     /** Server time of the last accepted pose this round. */
     poseAt?: number;
@@ -126,6 +127,7 @@ export function raceServer(gameOrigin?: string) {
   };
   type Room = {
     code: string;
+    creatorIp: string;
     sim: TopDownSim;
     members: Member[];
     host: Member;
@@ -149,6 +151,34 @@ export function raceServer(gameOrigin?: string) {
   const available = (r: Room) => r.publicRace && !isRacing(r) && r.members.length < ROOM_CAPACITY;
   const board = (r: Room) => [r.sim.course,r.sim.sky,r.sim.difficulty].join('/');
   const sessions = new Map<string, { room: Room; member: Member }>();
+  const httpRates = new Map<string, { start: number; count: number }>();
+  const wsCounts = new Map<string, { total: number; unauth: number }>();
+
+  function clientIp(req: IncomingMessage): string {
+    if (gameOrigin) {
+      const xff = req.headers['x-forwarded-for'];
+      const raw = Array.isArray(xff) ? xff[xff.length - 1] : xff;
+      if (typeof raw === 'string') {
+        const parts = raw.split(',');
+        for (let i = parts.length - 1; i >= 0; i--) {
+          const entry = parts[i].trim();
+          if (entry) return entry;
+        }
+      }
+    }
+    return req.socket.remoteAddress || 'unknown';
+  }
+
+  function allowHttp(ip: string, now: number): boolean {
+    const entry = httpRates.get(ip);
+    if (!entry || now - entry.start >= 10_000) {
+      httpRates.set(ip, { start: now, count: 1 });
+      return true;
+    }
+    if (entry.count >= 40) return false;
+    entry.count++;
+    return true;
+  }
 
   function isRacing(room: Room): boolean {
     return room.startsAt !== null && room.members.some(member => member.status === 'racing');
@@ -522,7 +552,7 @@ export function raceServer(gameOrigin?: string) {
     }, 16);
     simLoop.unref();
 
-    // Idle session reaper
+    // Idle session reaper & rate-limit map cleanup
     const timeout = setInterval(() => {
       const now = Date.now();
       for (const room of rooms.values()) {
@@ -530,6 +560,9 @@ export function raceServer(gameOrigin?: string) {
           const ttl = member.ws && member.ws.readyState === WebSocket.OPEN ? 35_000 : 12_000;
           if (now - member.seen > ttl) leave(room, member);
         }
+      }
+      for (const [ip, entry] of httpRates) {
+        if (now - entry.start >= 10_000) httpRates.delete(ip);
       }
     }, 4000);
     timeout.unref();
@@ -541,7 +574,7 @@ export function raceServer(gameOrigin?: string) {
             socket.destroy();
             return;
           }
-        } else if (!req.url || !req.url.startsWith('/__lan_ws')) return; // Vite HMR
+        } else if (req.url !== '/__lan_ws') return; // Vite HMR
         if (!gameOrigin && req.headers.origin && req.headers.host) {
           try {
             if (new URL(req.headers.origin).host !== req.headers.host) {
@@ -553,6 +586,12 @@ export function raceServer(gameOrigin?: string) {
             return;
           }
         }
+        const ip = clientIp(req);
+        const counts = wsCounts.get(ip);
+        if (counts && (counts.total >= 16 || counts.unauth >= 10)) {
+          socket.destroy();
+          return;
+        }
         // Disable Nagle algorithm for minimum LAN latency!
         if ('setNoDelay' in socket && typeof (socket as Socket).setNoDelay === 'function') {
           (socket as Socket).setNoDelay(true);
@@ -563,12 +602,41 @@ export function raceServer(gameOrigin?: string) {
       });
     }
 
-    wss.on('connection', ws => {
+    wss.on('connection', (ws, req: IncomingMessage) => {
       let bound: { room: Room; member: Member } | undefined;
+      const ip = clientIp(req);
+      let ipEntry = wsCounts.get(ip);
+      if (!ipEntry) {
+        ipEntry = { total: 0, unauth: 0 };
+        wsCounts.set(ip, ipEntry);
+      }
+      ipEntry.total++;
+      ipEntry.unauth++;
+      let countedUnauth = true;
+      let cleanedUp = false;
+      const releaseUnauth = () => {
+        if (!countedUnauth) return;
+        countedUnauth = false;
+        const entry = wsCounts.get(ip);
+        if (entry) entry.unauth = Math.max(0, entry.unauth - 1);
+      };
+      const releaseSocket = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        releaseUnauth();
+        const entry = wsCounts.get(ip);
+        if (entry) {
+          entry.total = Math.max(0, entry.total - 1);
+          if (entry.total === 0 && entry.unauth === 0) wsCounts.delete(ip);
+        }
+      };
 
-      const authDeadline = setTimeout(() => ws.terminate(), 8000);
+      const authDeadline = setTimeout(() => ws.terminate(), 4000);
       ws.on('error', () => ws.terminate());
-      ws.once('close', () => clearTimeout(authDeadline));
+      ws.once('close', () => {
+        clearTimeout(authDeadline);
+        releaseSocket();
+      });
       let windowStart = Date.now();
       let messages = 0;
       ws.on('message', raw => {
@@ -598,6 +666,7 @@ export function raceServer(gameOrigin?: string) {
           if (entry.member.ws && entry.member.ws !== ws && entry.member.ws.readyState === WebSocket.OPEN) {
             entry.member.ws.close(1000, 'replaced');
           }
+          releaseUnauth();
           bound = entry;
           entry.member.ws = ws;
           entry.member.seen = now;
@@ -620,11 +689,19 @@ export function raceServer(gameOrigin?: string) {
             let finishAt = now;
             const pose = parsePoseTuple(msg.p, room.sim.roadLength);
             if (pose) {
-              // Cap forward progress at a plausible rate since the last accepted pose (or the start line).
-              const prevS = member.pose?.s ?? gridPosition(member.gridSlot ?? 0).s;
+              // Cap forward & lateral progress at plausible rates since the last accepted pose.
+              const prevPose = member.pose;
+              const prevS = prevPose?.s ?? gridPosition(member.gridSlot ?? 0).s;
               const prevAt = member.poseAt ?? room.startsAt;
+              const dtSec = Math.max(0.02, (now - prevAt) / 1000);
+              const rideMax = (TD_PLAYER_SPECS[member.ride].maxSpeedKmh + 34) / 3.6;
+              pose.speed = Math.min(pose.speed, rideMax);
               const maxS = prevS + (MAX_PLAUSIBLE_SPEED * Math.max(0, now - prevAt)) / 1000 + 20;
               if (pose.s > maxS) pose.s = maxS;
+              if (prevPose) {
+                const maxLatJump = 16 * dtSec + 5;
+                pose.lateral = Math.max(prevPose.lateral - maxLatJump, Math.min(prevPose.lateral + maxLatJump, pose.lateral));
+              }
               let stalePreAck = false;
               if (member.overhead) {
                 if (msg.ack === member.contactId && member.awaitingSince !== undefined) {
@@ -636,7 +713,13 @@ export function raceServer(gameOrigin?: string) {
                 if (!stalePreAck) {
                   const motion = msg.motion;
                   if (Array.isArray(motion) && motion.length === 2 && motion.every(Number.isFinite)) {
-                    member.motion = [Math.max(-12, Math.min(72, motion[0])), Math.max(-15, Math.min(15, motion[1]))];
+                    const vs = Math.max(-12, Math.min(Math.min(72, rideMax), motion[0]));
+                    let vl = Math.max(-12, Math.min(12, motion[1]));
+                    if (prevPose && dtSec <= 0.35) {
+                      const obsVl = (pose.lateral - prevPose.lateral) / dtSec;
+                      vl = Math.max(obsVl - 8, Math.min(obsVl + 8, vl));
+                    }
+                    member.motion = [vs, vl];
                   }
                 }
               }
@@ -691,36 +774,69 @@ export function raceServer(gameOrigin?: string) {
               }
               return;
             }
-            if (isRide(msg.ride)) {
+            let changed = false;
+            if (isRide(msg.ride) && member.ride !== msg.ride) {
               member.ride = msg.ride;
+              changed = true;
             }
             if (typeof msg.name === 'string') {
-              member.name = sanitizeName(msg.name, member.number);
+              const nextName = sanitizeName(msg.name, member.number);
+              if (member.name !== nextName) {
+                member.name = nextName;
+                changed = true;
+              }
             }
-            if (typeof msg.ready === 'boolean' && room.host !== member) {
+            if (typeof msg.ready === 'boolean' && room.host !== member && member.ready !== msg.ready) {
               member.ready = msg.ready;
+              changed = true;
             }
             if (!room.publicRace && room.host === member && room.members.every(m => m.overhead)) {
-              if (typeof msg.sprint === 'boolean') room.sim.sprint = msg.sprint;
-              if (typeof msg.catchUp === 'boolean') room.catchUp = msg.catchUp;
-              if (typeof msg.championship === 'boolean' && (!room.series?.heat || room.series.completed)) {
-                if (msg.championship) room.series ??= new Series();
-                else room.series = undefined;
+              if (typeof msg.sprint === 'boolean' && room.sim.sprint !== msg.sprint) {
+                room.sim.sprint = msg.sprint;
+                changed = true;
               }
-              if (isCourse(msg.course)) room.sim.course = msg.course;
-              if (isSky(msg.sky)) room.sim.sky = msg.sky;
+              if (typeof msg.catchUp === 'boolean' && room.catchUp !== msg.catchUp) {
+                room.catchUp = msg.catchUp;
+                changed = true;
+              }
+              if (typeof msg.championship === 'boolean' && (!room.series?.heat || room.series.completed)) {
+                if (msg.championship && !room.series) {
+                  room.series = new Series();
+                  changed = true;
+                } else if (!msg.championship && room.series) {
+                  room.series = undefined;
+                  changed = true;
+                }
+              }
+              if (isCourse(msg.course) && room.sim.course !== msg.course) {
+                room.sim.course = msg.course;
+                changed = true;
+              }
+              if (isSky(msg.sky) && room.sim.sky !== msg.sky) {
+                room.sim.sky = msg.sky;
+                changed = true;
+              }
             }
-            if (!room.publicRace && room.host === member && typeof msg.playerContact === 'boolean') {
+            if (!room.publicRace && room.host === member && typeof msg.playerContact === 'boolean' && room.playerContact !== msg.playerContact) {
               room.playerContact = msg.playerContact;
+              changed = true;
             }
             // Active rounds returned above. Guests can only configure their own driver.
             if (!room.publicRace && room.host === member) {
-              if (isDifficulty(msg.difficulty)) room.sim.difficulty = msg.difficulty;
-              if (isHandling(msg.handling)) room.sim.handling = msg.handling;
+              if (isDifficulty(msg.difficulty) && room.sim.difficulty !== msg.difficulty) {
+                room.sim.difficulty = msg.difficulty;
+                changed = true;
+              }
+              if (isHandling(msg.handling) && room.sim.handling !== msg.handling) {
+                room.sim.handling = msg.handling;
+                changed = true;
+              }
             }
-            broadcastRoom(room, now);
+            if (changed) broadcastRoom(room, now);
             break;
           }
+          case 'ping':
+            break;
           case 'start': {
             if (room.host !== member || room.members.length < 2 || isRacing(room)) {
               sendJson(ws, { t: 'err', error: 'Host can start once at least 2 players are in the room.' });
@@ -785,7 +901,11 @@ export function raceServer(gameOrigin?: string) {
     // HTTP endpoints for create / join / pagehide-leave beacon
     server.middlewares.use('/__lan', async (req, res) => {
       const reply = (status: number, body: unknown) => {
-        res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.writeHead(status, {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
         res.end(JSON.stringify(body));
       };
       try {
@@ -800,14 +920,23 @@ export function raceServer(gameOrigin?: string) {
           return reply(403, { error: 'Open the game from the LAN host address.' });
         }
         if (req.method !== 'POST') return reply(405, { error: 'Expected POST.' });
+        const now = Date.now();
+        const ip = clientIp(req);
+        if (!allowHttp(ip, now)) {
+          return reply(429, { error: 'Too many requests. Try again in a few seconds.' });
+        }
         let raw = '';
-        for await (const chunk of req) {
-          raw += chunk.toString();
-          if (raw.length > 4096) return reply(413, { error: 'Request is too large.' });
+        const bodyTimer = setTimeout(() => req.destroy(), 5000);
+        try {
+          for await (const chunk of req) {
+            raw += chunk.toString();
+            if (raw.length > 4096) return reply(413, { error: 'Request is too large.' });
+          }
+        } finally {
+          clearTimeout(bodyTimer);
         }
         const data = JSON.parse(raw);
         if (!data || typeof data !== 'object' || Array.isArray(data)) return reply(400, { error: 'Invalid request.' });
-        const now = Date.now();
 
         if (data.action === 'rooms') {
           const open = [...rooms.values()].filter(available).map(r => ({
@@ -838,6 +967,16 @@ export function raceServer(gameOrigin?: string) {
           let room = typeof data.code === 'string' ? rooms.get(data.code.trim().toUpperCase()) : undefined;
           if (data.action === 'join' && !room) return reply(404, { error: 'Room code not found. Check the 5-character code.' });
           if (data.action === 'create' && rooms.size >= 24) return reply(409, { error: 'Too many open rooms on this server.' });
+          if (data.action === 'create') {
+            const perIpCap = gameOrigin ? 4 : 6;
+            let ipRooms = 0;
+            for (const r of rooms.values()) {
+              if (r.creatorIp === ip) ipRooms++;
+            }
+            if (ipRooms >= perIpCap) {
+              return reply(429, { error: 'Too many open rooms from your network. Try again shortly.' });
+            }
+          }
           const existing = data.action === 'join' ? room : undefined;
           if (data.publicRace && data.overhead !== true) return reply(400, { error: 'Use the 2.5D game for public races.' });
           if (existing) {
@@ -853,6 +992,7 @@ export function raceServer(gameOrigin?: string) {
           const number = Array.from({length: ROOM_CAPACITY}, (_,i) => i+1).find(n => !existing?.members.some(player => player.number === n))!;
           const member: Member = {
             token: randomBytes(24).toString('hex'),
+            ip,
             number,
             name: sanitizeName(data.name, number),
             ride: data.ride,
@@ -880,6 +1020,7 @@ export function raceServer(gameOrigin?: string) {
             sim.handling = !data.publicRace && isHandling(data.handling) ? data.handling : 'easy';
             room = {
               code,
+              creatorIp: ip,
               sim,
               host: member,
               members: [],

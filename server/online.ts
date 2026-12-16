@@ -5,11 +5,20 @@ import { raceServer } from './lan';
 const origin = new URL(process.env.GAME_ORIGIN!).origin;
 const routes = new Map<string, RequestListener>();
 const httpServer = createServer((req, res) => {
-  if (req.url === '/health') return res.end('ok');
+  if (req.url === '/health') {
+    res.writeHead(200, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+    });
+    return res.end('ok');
+  }
   const handle = routes.get(req.url ?? '');
   if (handle) return handle(req, res);
-  res.writeHead(404).end();
+  res.writeHead(404, { 'X-Content-Type-Options': 'nosniff' }).end();
 });
+httpServer.headersTimeout = 10_000;
+httpServer.keepAliveTimeout = 65_000;
 raceServer(origin)({
   httpServer,
   middlewares: { use: (path, handle) => routes.set(path, handle) },

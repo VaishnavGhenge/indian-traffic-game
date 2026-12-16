@@ -92,4 +92,5 @@ export type LanClientMsg =
   | { t: 'start' }
   /** Spectating: centre this client's traffic window on racer number n (null = own position). */
   | { t: 'watch'; n: number | null }
+  | { t: 'ping' }
   | { t: 'leave' };

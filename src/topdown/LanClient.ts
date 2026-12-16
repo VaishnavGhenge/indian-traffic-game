@@ -37,8 +37,8 @@ export class LanSocket {
     this.connect();
     this.keepaliveTimer = window.setInterval(() => {
       if (this.ws?.readyState === WebSocket.OPEN) {
-        // Lightweight lobby keepalive so idle players stay connected
-        this.ws.send('{"t":"cfg"}');
+        // Lightweight keepalive so idle players stay connected without broadcasting lobby state
+        this.ws.send('{"t":"ping"}');
       }
     }, 10_000);
   }

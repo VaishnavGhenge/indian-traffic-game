@@ -27,7 +27,46 @@ export class Career {
       const raw = localStorage.getItem(storageKey);
       if (raw) {
         const saved = JSON.parse(raw);
-        if (Number.isSafeInteger(saved.credits) && Array.isArray(saved.owned) && saved.levels && saved.boards) this.data = { ...this.data, ...saved };
+        if (saved && typeof saved === 'object' && !Array.isArray(saved) &&
+            Number.isSafeInteger(saved.credits) && saved.credits >= 0 &&
+            Array.isArray(saved.owned) && saved.levels && typeof saved.levels === 'object' && !Array.isArray(saved.levels) &&
+            saved.boards && typeof saved.boards === 'object' && !Array.isArray(saved.boards)) {
+          const cleanLevels: Record<string, number> = {};
+          for (const [k, v] of Object.entries(saved.levels as Record<string, unknown>)) {
+            if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype' &&
+                typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 3) {
+              cleanLevels[k] = v;
+            }
+          }
+          const cleanBoards: Record<string, Board> = {};
+          for (const [k, v] of Object.entries(saved.boards as Record<string, unknown>)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype' || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+            const b = v as Partial<Board>;
+            if (Array.isArray(b.rows) && b.rows.length > 0 && Array.isArray(b.trace) &&
+                typeof b.ride === 'string' && Object.hasOwn(TD_PLAYER_SPECS, b.ride) &&
+                typeof b.kind === 'string') {
+              const rows = b.rows.filter(r => r && typeof r.time === 'number' && Number.isFinite(r.time) &&
+                typeof r.score === 'number' && Number.isFinite(r.score) && typeof r.car === 'string');
+              if (rows.length) {
+                cleanBoards[k] = {
+                  rows,
+                  trace: b.trace.filter(n => typeof n === 'number' && Number.isFinite(n)).slice(0, 18000),
+                  ride: b.ride as TDPlayerRideId,
+                  kind: b.kind as TDPlayerSpec['kind'],
+                };
+              }
+            }
+          }
+          this.data = {
+            progress: saved.progress && typeof saved.progress === 'object' && !Array.isArray(saved.progress)
+              ? { ...this.data.progress, ...saved.progress }
+              : this.data.progress,
+            credits: saved.credits,
+            owned: saved.owned.filter((id: unknown): id is string => typeof id === 'string' && Object.hasOwn(specials, id)),
+            levels: cleanLevels,
+            boards: cleanBoards,
+          };
+        }
       }
     } catch { this.persistent = false; }
   }
@@ -67,8 +106,8 @@ export class Career {
     this.samples.push(Math.round(p.s * 100), Math.round(p.lateral * 100), Math.round((p.heading + p.spin) * 100));
   }
   ghost(key: string, time: number): Racer | undefined {
-    const board = this.data.boards[key];
-    if (!board || time >= board.rows[0].time) return;
+    const board = Object.hasOwn(this.data.boards, key) ? this.data.boards[key] : undefined;
+    if (!board || !board.rows.length || time >= board.rows[0].time) return;
     const t = time * 10, i = Math.floor(t) * 3, a = board.trace;
     if (i >= a.length) return;
     const mix = (k: number) => (a[i+k] + ((a[i+k+3] ?? a[i+k]) - a[i+k]) * (t % 1)) / 100;

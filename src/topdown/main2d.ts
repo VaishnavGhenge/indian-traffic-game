@@ -224,8 +224,11 @@ exitReplay.onclick = stopReplay;
 const sound = new SoundEngine();
 
 if (viewSwitchLink && location.search) {
+  const srcParams = new URLSearchParams(location.search);
   const targetUrl = new URL(viewSwitchLink.getAttribute('href') || '/', location.origin);
-  targetUrl.search = location.search;
+  const room = srcParams.get('room');
+  if (room) targetUrl.searchParams.set('room', room.trim().toUpperCase().slice(0, 5));
+  if (srcParams.get('public') === '1') targetUrl.searchParams.set('public', '1');
   viewSwitchLink.href = targetUrl.pathname + targetUrl.search;
 }
 
