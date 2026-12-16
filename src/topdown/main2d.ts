@@ -31,6 +31,7 @@ import type {
 } from './LanProtocol';
 import { SoundEngine } from '../audio/SoundEngine';
 import type { TDAgent, TDInput } from './TopDownSim';
+import { ClipRecorder, downloadClip, photoFinish, photoTime, type PhotoFinish } from './Highlights';
 import { RaceReplay } from './RaceReplay';
 import { Drive2DSim, type NetworkPeerBody } from './Drive2DSim';
 import { TopDownRenderer } from './TopDownRenderer';
@@ -234,24 +235,102 @@ let replay = new RaceReplay();
 const replayBtn = document.getElementById('replay-btn')!;
 const exitReplay = document.getElementById('exit-replay')!;
 const shot = document.getElementById('race-shot')!;
-function stopReplay() {
+const clipTools = document.getElementById('clip-tools')!;
+const photoBtn = document.querySelector<HTMLButtonElement>('#photo-btn')!;
+const highlightBtn = document.querySelector<HTMLButtonElement>('#highlight-btn')!;
+const downloadBtn = document.getElementById('download-btn')!;
+const clipStatus = document.getElementById('clip-status')!;
+const recorder = new ClipRecorder();
+let photo: PhotoFinish | undefined;
+let playingPhoto: PhotoFinish | undefined;
+let photoStart = 0;
+let clipFile: File | undefined;
+let replayTrigger: HTMLElement = replayBtn;
+
+function setPhoto(value?: PhotoFinish) {
+  photo = value;
+  photoBtn.classList.toggle('hidden', !photo);
+  if (photo) photoBtn.textContent = `Photo finish · ${photo.gap} ms`;
+  clipTools.classList.toggle('hidden', !photo && (!replay.available || !recorder.mime));
+  highlightBtn.classList.toggle('hidden', !recorder.mime);
+  if (!clipFile && !highlightBtn.disabled) {
+    highlightBtn.textContent = photo ? 'Create finish clip' : 'Create highlight';
+    clipStatus.textContent = photo ? '' : replay.highlight;
+  }
+}
+
+function resetReplay() {
+  stopReplay();
+  recorder.cancel();
+  replay = new RaceReplay();
+  clipFile = undefined;
+  highlightBtn.disabled = false;
+  downloadBtn.classList.add('hidden');
+  setPhoto();
+}
+
+function stopReplay(complete = false) {
   if (!overhead.replaying) return;
+  if (complete) recorder.finish();
+  else if (highlightBtn.disabled) {
+    recorder.cancel();
+    highlightBtn.disabled = false;
+    clipStatus.textContent = 'Recording cancelled';
+  }
+  playingPhoto = undefined;
   overhead.replaying = false;
   exitReplay.classList.add('hidden');
   endScreen.classList.remove('hidden');
-  document.body.classList.remove('watching-replay');
-  replayBtn.focus();
+  document.body.classList.remove('watching-replay', 'photo-replay');
+  replayTrigger.focus();
 }
-replayBtn.onclick = () => {
-  replay.play(performance.now(),finishReplay);
+
+function playReplay(trigger: HTMLElement, timing?: PhotoFinish) {
+  replayTrigger = trigger;
+  playingPhoto = timing;
+  photoStart = performance.now();
+  if (!timing) replay.play(photoStart, finishReplay, trigger === highlightBtn);
   overhead.replaying = true;
   shot.className = '';
   document.body.classList.add('watching-replay');
+  document.body.classList.toggle('photo-replay', !!timing);
   endScreen.classList.add('hidden');
+  exitReplay.textContent = trigger === highlightBtn ? 'Recording · Cancel' : timing ? 'Exit photo finish' : 'Replay · ½ speed　✕ Exit';
   exitReplay.classList.remove('hidden');
   exitReplay.focus();
+}
+
+replayBtn.onclick = () => playReplay(replayBtn);
+photoBtn.onclick = () => playReplay(photoBtn, photo);
+exitReplay.onclick = () => stopReplay();
+downloadBtn.onclick = () => { if (clipFile) downloadClip(clipFile); };
+highlightBtn.onclick = async () => {
+  if (clipFile) {
+    const files = [clipFile];
+    if (!navigator.canShare?.({ files })) return downloadClip(clipFile);
+    try { await navigator.share({ files, title: 'Traffic Rush India' }); }
+    catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) clipStatus.textContent = 'Sharing unavailable. Use Download.';
+    }
+    return;
+  }
+  highlightBtn.disabled = true;
+  clipStatus.textContent = 'Preparing clip…';
+  recorder.start(canvas, file => {
+    highlightBtn.disabled = false;
+    if (!file) {
+      clipStatus.textContent = 'Could not record this clip. Try again.';
+      return;
+    }
+    clipFile = file;
+    const share = navigator.canShare?.({ files: [file] });
+    highlightBtn.textContent = share ? 'Share clip' : 'Download clip';
+    downloadBtn.classList.toggle('hidden', !share);
+    clipStatus.textContent = 'Clip ready · ' + (file.size / 1048576).toFixed(1) + ' MB';
+    highlightBtn.focus();
+  });
+  if (highlightBtn.disabled) playReplay(highlightBtn, photo);
 };
-exitReplay.onclick = stopReplay;
 const sound = new SoundEngine();
 
 let state: TDGameState = 'menu';
@@ -1017,6 +1096,7 @@ function renderLanResults(room: RoomView): void {
     lanWinner.textContent = over ? 'Nobody finished this race.' : 'No finisher yet.';
   }
   lanWinner.textContent += finishMargin(order);
+  setPhoto(photoFinish(order));
   lanWinner.classList.remove('hidden');
   const series = room.series;
   cupResults.replaceChildren();
@@ -1496,9 +1576,8 @@ async function connectLan(action: 'create' | 'join' | 'match', publicCode?: stri
 function backToMenu(): void {
   closeSetupDialogs();
   updateSettingsSummary();
-  stopReplay();
+  resetReplay();
   shot.className = '';
-  replay = new RaceReplay();
   overhead.finishAt = -Infinity;
   tour = false;
   resetSpectate();
@@ -1745,8 +1824,7 @@ function startRun(): void {
   // Leave the poster before the start screen hides, so the canvas never measures 0×0.
   placeCanvas(false);
   closeSetupDialogs();
-  stopReplay();
-  replay = new RaceReplay();
+  resetReplay();
   overhead.finishAt = -Infinity;
   shot.textContent = courses[sim.course].name + ' · ' + skies[sim.sky];
   shot.className = 'grid-shot';
@@ -1833,7 +1911,7 @@ function showKeyHints(): void {
   hud.classList.add('keys-fresh');
 }
 
-function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
+function endRun(outcome: 'finished' | 'crashed' | 'timeout', crossing = elapsed): void {
   closeDisplay();
   if (session) {
     raceStatus = outcome === 'finished' ? 'finished' : 'crashed';
@@ -1860,6 +1938,7 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
   shot.textContent = 'Finish · ' + formatTime(elapsed);
   replayBtn.classList.toggle('hidden', !replay.available);
   finishReplay = outcome==='finished';
+  setPhoto();
   replayBtn.textContent = finishReplay ? 'Finish replay' : replay.hasCrash ? 'Crash replay' : 'Watch replay';
   sound.setHorn(false);
   sound.stopEngine();
@@ -1892,7 +1971,9 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
 
   if (!session) {
     const finished = outcome === 'finished';
-    const place = rivals?.place(sim.player.s);
+    const results = finished ? rivals?.finishOrder(sim, elapsed, crossing) : undefined;
+    const place = results?.find(r => r.name === 'You')?.place ?? rivals?.place(sim.player.s);
+    if (results) setPhoto(photoFinish(results));
 
     if (rivals && finished) {
       endTitle.textContent = ordinal(place!) + ' of 4 · ' + formatTime(elapsed);
@@ -2658,12 +2739,21 @@ function loop(now: number): void {
   overhead.showMirror = state === 'playing' && display.prefs.mirror;
   overhead.opening = state !== 'playing' ? 0 : session ? Math.min(1,countdown/3000) : Math.max(0,1-elapsed/1.5);
   if (overhead.replaying) {
-    const frame = replay.sample(sim,now);
+    if (playingPhoto) {
+      const ms = photoTime(now - photoStart, playingPhoto.gap);
+      if (ms !== undefined) {
+        overhead.renderPhoto(playingPhoto, ms);
+        recorder.frame(canvas);
+        return;
+      }
+    }
+    const frame = !playingPhoto && replay.sample(sim,now);
     if (frame) {
       overhead.render(frame.scene,dt,frame.time*1000,frame.racers,false);
+      recorder.frame(canvas);
       return;
     }
-    stopReplay();
+    stopReplay(true);
   }
   overhead.render(sim, dt, now, visible, touchUI && state === 'playing');
 }
@@ -2672,6 +2762,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
   rivals?.step(sim, dt, elapsed + dt);
   if (session) sim.updateRecovery(session.room.catchUp===false ? [] : peers);
   else if (rivals) sim.updateRecovery(rivals.cars.map(car => car.racer));
+  const before = sim.player.s;
   const res = sim.step(dt, frameInput, true, !!session);
   if (!session) career.record(elapsed + dt, sim.player);
   elapsed = session ? (now - countdownAt) / 1000 : elapsed + dt;
@@ -2766,6 +2857,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
   const wasBoosting = sim.player.boostTimer > 0;
   const cleanPass = director.reward(sim.player,sim.agents,elapsed,res.impact!=='none',res.nearMiss);
   if (!wasBoosting && sim.player.boostTimer > 0) sound.playBoost();
+  if (cleanPass) replay.mark('Clean pass', 1, elapsed);
   if (cleanPass && !res.nearMiss) showToast('CLEAN PASS · +0.8s BOOST');
   const alert = director.alert(sim.player,elapsed,sim.roadLength,rivals ? rivals.cars.map(c=>c.racer) : peers,session?.room);
   if (alert && toastTimer<=0 && !res.nearMiss) showToast(alert);
@@ -2773,6 +2865,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
   if (res.nearMiss) {
     nearMisses++;
     const dbl = elapsed - lastNearMissAt < 1.3;
+    replay.mark(dbl ? 'Double squeeze' : 'Near miss', dbl ? 4 : 2, elapsed);
     lastNearMissAt = elapsed;
     combo = Math.min(8, combo + 1);
     comboTimer = 4.6;
@@ -2809,6 +2902,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
     const dmg = Math.round((res.damagePct || (res.impact === 'crash' ? 20 : 8)) * TD_HANDLING[sim.handling].damage);
     integrity = Math.max(0, integrity - dmg);
     sim.damage = 1 - integrity / 100;
+    if (res.impact === 'crash' || integrity <= 0) replay.mark('Impact', 3, elapsed);
     replay.capture(sim,replayCars,elapsed,res.impact === 'crash' || integrity <= 0);
     updateIntegrity();
     flash('scrape-flash');
@@ -2823,10 +2917,11 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
       showToast(`${label} -${dmg}% · BODY ${Math.round(integrity)}%`);
     }
   } else {
-    if (isLastStep) replay.capture(sim,replayCars,elapsed);
+    if (isLastStep || sim.player.s >= sim.roadLength) replay.capture(sim,replayCars,elapsed);
     if (sim.player.s >= sim.roadLength) {
       sound.playChime(1.4);
-      endRun('finished');
+      const overshoot = Math.max(0, sim.player.s - sim.roadLength);
+      endRun('finished', elapsed - dt * Math.min(1, overshoot / Math.max(.001, sim.player.s - before)));
     } else if (!session && !rivals && timeLeft <= 0) {
       endRun('timeout');
     }

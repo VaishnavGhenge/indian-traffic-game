@@ -570,3 +570,27 @@ body:not(.touch-active) #hud .speedo-cluster {
   #spectate-stats { left: max(8px, env(safe-area-inset-left)); transform: none; width: min(318px, 96vw); }
   #spectate-stats dd { font-size: 15px; }
 }
+
+#clip-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #11171d;
+}
+#clip-tools button {
+  flex: 1 0 auto;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid #68717b;
+  border-radius: 2px;
+  background: #202831;
+  color: white;
+  font: 700 14px var(--display);
+}
+#clip-tools button:hover { border-color: var(--yellow); }
+#clip-tools #photo-btn { color: var(--yellow); border-color: currentColor; }
+#clip-status:not(:empty) { width: 100%; text-align: center; color: #c5cad3; font-size: 13px; }
+.watching-replay #exit-replay { top: max(4px, env(safe-area-inset-top)); padding: 10px 14px; }
+.watching-replay.photo-replay #exit-replay { top: max(8%, env(safe-area-inset-top)); }

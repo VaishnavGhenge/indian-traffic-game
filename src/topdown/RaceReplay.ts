@@ -17,6 +17,19 @@ export class RaceReplay {
   private frames: Frame[] = [];
   private impact: Frame[] = [];
   private clip: Frame[] = [];
+  private best: Frame[] = [];
+  private priority = 0;
+  private until = 0;
+  highlight = '';
+
+  mark(label: string, priority: number, time: number) {
+    if (priority < this.priority || (priority === this.priority && time < this.until)) return;
+    this.priority = priority;
+    this.highlight = label;
+    this.until = time + .85;
+    this.best = this.frames.filter(f => f.time >= time - 3);
+  }
+
   private start = 0;
   private index = 0;
 
@@ -43,6 +56,7 @@ export class RaceReplay {
       agents: nearbyAgents, sparks, skids, racers: racing,
     };
     this.frames.push(frame);
+    if (this.highlight && time <= this.until) this.best.push(frame);
     let drop = 0;
     while (drop < this.frames.length && (time - this.frames[drop].time > 4 || this.frames.length - drop > 96)) drop++;
     if (drop > 0) this.frames.splice(0, drop);
@@ -51,8 +65,8 @@ export class RaceReplay {
 
   get hasCrash() { return this.impact.length > 1; }
   get available() { return this.frames.length > 1; }
-  play(now: number, finish = false) {
-    this.clip = !finish && this.hasCrash ? this.impact : this.frames;
+  play(now: number, finish = false, highlight = false) {
+    this.clip = highlight && this.best.length > 1 ? this.best : !finish && this.hasCrash ? this.impact : this.frames;
     this.start = now;
     this.index = 0;
   }

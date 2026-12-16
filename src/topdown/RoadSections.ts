@@ -1,6 +1,11 @@
 import type { Course } from './Courses';
 
-export type Section = { kind: 'tunnel' | 'flyover' | 'hairpin'; start: number; end: number; inset: number };
+export type Section = { kind: 'tunnel' | 'flyover' | 'hairpin'; start: number; end: number; inset: number; direction?: 1 | -1 };
+const switchbacks = [
+  { kind: 'hairpin', start: 1680, end: 1880, inset: 1.05, direction: 1 },
+  { kind: 'hairpin', start: 1950, end: 2150, inset: 1.05, direction: -1 },
+  { kind: 'hairpin', start: 2220, end: 2420, inset: 1.05, direction: 1 },
+] as const;
 export const sections: Record<Course, Section[]> = {
   city: [
     { kind: 'flyover', start: 1550, end: 1920, inset: 1.2 },
@@ -8,7 +13,7 @@ export const sections: Record<Course, Section[]> = {
   ],
   hills: [
     { kind: 'tunnel', start: 810, end: 1010, inset: 1.5 },
-    { kind: 'hairpin', start: 1680, end: 1880, inset: 1.05 },
+    ...switchbacks,
   ],
   coast: [
     { kind: 'flyover', start: 825, end: 1030, inset: .9 },
@@ -24,11 +29,12 @@ function ease(t: number) {
 
 // The median stays fixed. The three lanes narrow together before each portal.
 export function insetAt(course: Course, s: number) {
+  let inset = 0;
   for (const z of sections[course]) {
     const edge = Math.min(s - z.start, z.end - s);
-    if (edge > -55) return z.inset * ease((edge + 55) / 55);
+    if (edge > -55) inset = Math.max(inset, z.inset * ease((edge + 55) / 55));
   }
-  return 0;
+  return inset;
 }
 
 export function deckHeight(course: Course, s: number) {
@@ -42,29 +48,48 @@ export function deckHeight(course: Course, s: number) {
 // A hairpin cannot be expressed as x(distance) on a straight axis. Integrate
 // the road heading in the moving camera frame instead. 20 m entry/exit
 // transitions and 160 m at constant curvature turn through 162 degrees.
-const hairpin = sections.hills[1];
+export const firstHairpin = switchbacks[0].start;
+export const lastHairpin = switchbacks[switchbacks.length - 1].end;
 const k = .9 * Math.PI / 180;
 export function hairpinCurvature(course: Course, s: number) {
   if (course !== 'hills') return 0;
-  return k * Math.max(0, Math.min(1, (s - hairpin.start) / 20, (hairpin.end - s) / 20));
+  for (const z of switchbacks) {
+    if (s >= z.start && s <= z.end)
+      return z.direction * k * Math.min(1, (s - z.start) / 20, (z.end - s) / 20);
+  }
+  return 0;
+}
+
+export function cornerSpeed(course: Course, s: number, wet: boolean) {
+  return course === 'hills' && switchbacks.some(z => s > z.start - 80 && s < z.end)
+    ? (wet ? 16 : 20) : Infinity;
 }
 
 export function turnProfile(s: number) {
-  const d = s - hairpin.start;
-  if (d <= 0) return { heading: 0, offset: 0 };
-  if (d >= 200) return { heading: 180*k, offset: 180*k*(d-100) };
-  const t = Math.min(d, 200-d);
-  const h = t < 20 ? t*t/40 : t-10;
-  const x = t < 20 ? t*t*t/120 : (t-10)**2/2 + 100/6;
-  return d <= 100 ? { heading:k*h, offset:k*x } :
-    { heading:k*(180-h), offset:k*(x+180*(d-100)) };
+  let heading = 0, offset = 0;
+  for (const z of switchbacks) {
+    const d = s - z.start;
+    if (d <= 0) break;
+    const rate = k * z.direction;
+    if (d >= 200) {
+      heading += 180 * rate;
+      offset += 180 * rate * (d - 100);
+      continue;
+    }
+    const t = Math.min(d, 200-d);
+    const h = t < 20 ? t*t/40 : t-10;
+    const x = t < 20 ? t*t*t/120 : (t-10)**2/2 + 100/6;
+    heading += rate * (d <= 100 ? h : 180-h);
+    offset += rate * (d <= 100 ? x : x+180*(d-100));
+  }
+  return { heading, offset };
 }
 
-// The vertical axis of the strip map is distance, so trace the horizontal
-// excursion of the switchback while preserving each driver's race progress.
 export function mapOffset(s: number) {
-  const d = s - hairpin.start;
-  return d <= 0 || d >= 200 ? 0 : -64 * Math.sin(Math.PI*d/200);
+  for (const z of switchbacks) {
+    if (s > z.start && s < z.end) return -z.direction * 64 * Math.sin(Math.PI*(s-z.start)/200);
+  }
+  return 0;
 }
 
 export const incidents = ['','BREAKDOWN','CRASH','ROADWORKS'] as const;

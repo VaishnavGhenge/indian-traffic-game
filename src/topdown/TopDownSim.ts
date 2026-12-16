@@ -1,4 +1,4 @@
-import { deckHeight, hairpinCurvature, incidents, insetAt, sections } from './RoadSections';
+import { cornerSpeed, deckHeight, hairpinCurvature, incidents, insetAt, sections } from './RoadSections';
 import { courses, wet, type Course, type Sky } from './Courses';
 import { contact, type Body, type Kick } from './HighwayContact';
 import {
@@ -296,7 +296,7 @@ export class TopDownSim {
     const { settle } = TD_HANDLING[this.handling];
     if (!settle) return 0;
     const { x } = courses[this.course], { s } = this.player;
-    const bend = 64 * hairpinCurvature(this.course, s) + Math.abs(x(s + 8) - 2 * x(s) + x(s - 8));
+    const bend = 64 * Math.abs(hairpinCurvature(this.course, s)) + Math.abs(x(s + 8) - 2 * x(s) + x(s - 8));
     return 1 - (1 - settle) * smoothstep(bend, 0, .095);
   }
 
@@ -312,7 +312,11 @@ export class TopDownSim {
       if (next) return incidents[next.incident!] + (next.lateral < -7 ? ' · MOVE RIGHT ›' : ' · ‹ MOVE LEFT');
       for (const z of sections[this.course]) {
         if (s < z.start - 95 || s >= z.end) continue;
-        if (z.kind === 'hairpin') return (vLong > 22 ? 'BRAKE · ' : '') + 'HAIRPIN › 70 km/h';
+        if (z.kind === 'hairpin') {
+          const speed = wet(this.sky) ? 55 : 70;
+          return (vLong * 3.6 > speed + 5 ? 'BRAKE · ' : '') +
+            (z.direction === -1 ? '‹ LEFT HAIRPIN' : 'RIGHT HAIRPIN ›') + ' · ' + speed + ' km/h';
+        }
         if (s < z.start + 22) return z.kind === 'tunnel' ? 'TUNNEL · NARROW' : 'FLYOVER · NARROW';
       }
     }
@@ -2113,7 +2117,7 @@ export class TopDownSim {
     const spec = TD_VEHICLE_SPECS[a.kind];
     const pers = TD_PERSONALITIES[a.kind];
     const jamCap = this.congestionCapMs(a.s, a.targetLane, spec.isTwoWheeler);
-    const curveCap = this.course === 'hills' && a.s > 1600 && a.s < 1880 ? (wet(this.sky) ? 16 : 20) : Infinity;
+    const curveCap = cornerSpeed(this.course, a.s, wet(this.sky));
     const desired = Math.min(a.baseSpeed, jamCap, curbCapMs, curveCap);
     let targetSpeed = Math.min(desired, Math.sqrt(6 * Math.max(0, stopS - a.s)));
     let limit = stopS;

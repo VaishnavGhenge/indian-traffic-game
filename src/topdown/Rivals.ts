@@ -1,3 +1,5 @@
+import { PHOTO_LIMIT_MS } from './Highlights';
+import { cornerSpeed } from './RoadSections';
 import { wet } from './Courses';
 import type { Drive2DSim } from './Drive2DSim';
 import { contact, type Body, type Kick } from './HighwayContact';
@@ -23,7 +25,22 @@ export class Rivals {
   get positionOrder() { return [...this.cars].sort((a,b) => (a.racer.timeMs ?? Infinity) - (b.racer.timeMs ?? Infinity) || b.body.s - a.body.s); }
   place(s: number) { return 1 + this.cars.filter(c => c.racer.timeMs !== undefined || c.body.s > s).length; }
 
-  step(sim: Drive2DSim, dt: number, elapsed: number) {
+  finishOrder(sim: Drive2DSim, elapsed: number, crossing: number): Racer[] {
+    // Let a close second cross after the player leaves the road. No extra
+    // racing time, rewards or inputs are applied to the player's run.
+    for (let i = 1; i <= Math.ceil(PHOTO_LIMIT_MS * .06); i++) {
+      if (this.cars.some(c => c.racer.timeMs !== undefined)) break;
+      if (!this.cars.some(c => sim.roadLength - c.body.s < 15)) break;
+      this.step(sim, 1/60, elapsed + i/60, true);
+    }
+    const you: Racer = { number: 4, name: 'You', ride: sim.spec.id, kind: sim.player.kind,
+      host: false, ready: true, status: 'finished', timeMs: Math.round(crossing * 1000), pose: { ...sim.player } };
+    return [...this.positionOrder.map(c => c.racer), you]
+      .sort((a,b) => (a.timeMs ?? Infinity) - (b.timeMs ?? Infinity))
+      .map((r, i) => ({ ...r, place: i + 1 }));
+  }
+
+  step(sim: Drive2DSim, dt: number, elapsed: number, playerDone = false) {
     const player = sim.roadBody();
     const active = this.cars.filter(c => c.racer.status === 'racing');
     const grip = wet(sim.sky) ? .75 : 1;
@@ -42,7 +59,7 @@ export class Rivals {
         }
       };
       for (const a of sim.agents) if (a.direction === 1) scan(a.s, a.lateral, a.halfL, a.halfW, a.speed);
-      for (const o of [player, ...active.map(c => c.body)]) if (o !== b) scan(o.s, o.lateral, o.halfL, o.halfW, o.vs);
+      for (const o of [player, ...active.map(c => c.body)]) if (o !== b && !(playerDone && o === player)) scan(o.s, o.lateral, o.halfL, o.halfW, o.vs);
       if (b.s > TD_METRO_WORK_START - 145 && b.s < TD_METRO_WORK_END + 8) {
         safe[2] = false;
         ahead[2] = Math.min(ahead[2], Math.max(0, TD_METRO_WORK_START - b.s - 6));
@@ -59,7 +76,7 @@ export class Rivals {
         car.delay = driver.patience / pace;
       }
       const limit = (i: number) => Math.max(0, speed[i] + (ahead[i] - 2 - b.vs * driver.gap / grip) * .9);
-      const target = Math.min(driver.pace * pace * Math.sqrt(grip), limit(current), limit(car.target));
+      const target = Math.min(cornerSpeed(sim.course, b.s, wet(sim.sky)), driver.pace * pace * Math.sqrt(grip), limit(current), limit(car.target));
       pose.braking = target < b.vs - 1;
       b.vs = Math.max(0, b.vs + clamp(target - b.vs, -13 * grip * dt, car.stun ? 0 : 5.5 * dt));
       const steering = clamp((lanes[car.target] - b.lateral) * 3, -5, 5);
@@ -69,14 +86,16 @@ export class Rivals {
       b.heading = clamp(Math.atan2(b.vl, Math.max(4,b.vs)), -.44, .44);
       if (b.s >= sim.roadLength) {
         car.racer.status = 'finished';
-        car.racer.timeMs = elapsed * 1000;
+        const over = (b.s - sim.roadLength) / Math.max(.01, b.vs);
+        car.racer.timeMs = Math.round(1000 * (elapsed - Math.min(dt, over)));
+        Object.assign(pose, { s: sim.roadLength, lateral: b.lateral, speed: b.vs });
         continue;
       }
       for (const a of sim.agents) {
         const hit = sim.trafficContact(b, a);
         if (hit) this.shove(car, hit);
       }
-      const hit = contact(player, b);
+      const hit = !playerDone && contact(player, b);
       if (hit) { sim.queueContact(hit[0]); this.shove(car, hit[1]); }
       for (const other of active) {
         if (other.racer.number >= car.racer.number || other.racer.status !== 'racing') continue;

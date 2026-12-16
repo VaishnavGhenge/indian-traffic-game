@@ -2,10 +2,10 @@ import { roadBends, tdRoadCenterX, TD_ROAD_LENGTH } from './TopDownTypes';
 
 export const courses = {
   city: { code: 'TR 01', work: 'Metro Line 3 Works', landmark: 'Market Junction', name: 'City Gate', length: TD_ROAD_LENGTH, detail: 'River bridge · Flyover · City tunnel', x: (s: number) => tdRoadCenterX(s, TD_ROAD_LENGTH) },
-  hills: { code: 'TR 02', work: 'Slope repairs', landmark: 'Summit Bend', name: 'Hill Pass', length: 2600, detail: 'Mountain tunnel · Summit hairpin',
+  hills: { code: 'TR 02', work: 'Slope repairs', landmark: 'Summit Bend', name: 'Hill Pass', length: 2600, detail: 'Mountain tunnel · 3 hairpins',
     x: roadBends([
       [100,0],[255,-42],[405,6],[565,-44],[735,14],[950,99],[1090,54],[1240,98],
-      [1430,38],[1630,82],[1920,82],[2070,33],[2200,71],[2350,25],[2520,80],
+      [1430,38],[1630,82],[2440,82],[2580,48],
     ]) },
   coast: { code: 'TR 03', work: 'Seawall repairs', landmark: 'Ferry Junction', name: 'Harbour Road', length: 4200, detail: 'Twin flyovers · Harbour tunnel',
     x: roadBends([

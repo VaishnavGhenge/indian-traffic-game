@@ -1,3 +1,4 @@
+import { PHOTO_LIMIT_MS } from './Highlights';
 import type { Racer, RoomView } from './LanProtocol';
 import type { TDPlayer, TDAgent } from './TopDownSim';
 
@@ -9,7 +10,7 @@ export function finishMargin(racers: Racer[]) {
   const first = racers.find(r=>r.place===1), second = racers.find(r=>r.place===2);
   if (first?.timeMs === undefined || second?.timeMs === undefined) return '';
   const ms = second.timeMs - first.timeMs;
-  return (ms <= 250 ? ' · Photo finish ' : ' · Margin ') + (ms/1000).toFixed(3) + 's';
+  return (ms <= PHOTO_LIMIT_MS ? ' · Photo finish ' : ' · Margin ') + (ms/1000).toFixed(3) + 's';
 }
 
 export class RaceDirector {
