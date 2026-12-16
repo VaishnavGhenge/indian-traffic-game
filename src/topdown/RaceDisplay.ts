@@ -9,6 +9,7 @@ const choices = {
   tower: 'Standings',
   names: 'Driver names',
   score: 'Score',
+  ping: 'Online ping',
   messages: 'Race messages',
   signals: 'Horn & dipper',
 };

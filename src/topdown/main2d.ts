@@ -1228,9 +1228,39 @@ function acceptRoom(room: RoomView): void {
   }
 }
 
+const pingLabel = document.getElementById('race-ping')!;
+let pingId = 0;
+let pingSentAt: number | undefined;
+let nextPingAt = 0;
+
+function showPing(ms?: number) {
+  pingLabel.textContent = ms === undefined ? '— ms' : ms + ' ms';
+  pingLabel.dataset.quality = ms === undefined ? 'unknown' : ms < 100 ? 'good' : ms < 200 ? 'fair' : 'slow';
+}
+
+function resetPing() {
+  pingSentAt = undefined;
+  nextPingAt = 0;
+  showPing();
+}
+
+function probePing(now: number) {
+  if (now < nextPingAt) return;
+  nextPingAt = now + 2000;
+  if (pingSentAt !== undefined) showPing();
+  const sentAt = performance.now();
+  pingSentAt = lanSocket?.send({ t: 'ping', id: ++pingId }) ? sentAt : undefined;
+}
+
 function handleLanMessage(msg: LanServerMsg): void {
   if (!session) return;
   switch (msg.t) {
+    case 'pong':
+      if (msg.id === pingId && pingSentAt !== undefined) {
+        showPing(Math.round(performance.now() - pingSentAt));
+        pingSentAt = undefined;
+      }
+      break;
     case 'room':
       acceptRoom(msg.room);
       break;
@@ -1360,6 +1390,7 @@ async function connectLan(action: 'create' | 'join' | 'match', publicCode?: stri
       handleLanMessage,
       wsState => {
         if (!session) return;
+        resetPing();
         const reconnecting = wsState === 'reconnecting';
         lanStandings.textContent = reconnecting ? 'Reconnecting…' : '';
         if (!reconnecting) {
@@ -1585,6 +1616,8 @@ document.getElementById('open-display')!.onclick = () => {
   document.querySelector('.nav-dest')!.textContent = '3RD / 4';
   document.querySelector('#clock-chip .metric-label')!.textContent = 'RACE TIME';
   clockChip.classList.remove('clock-warn', 'clock-crit');
+  pingLabel.hidden = false;
+  showPing(42);
   hudClock.textContent = formatTime(2.5);
   hudDist.textContent = (sample.roadLength / 1000).toFixed(2);
   routeFill.style.width = '0%';
@@ -1633,6 +1666,8 @@ function startRun(): void {
   shot.textContent = courses[sim.course].name + ' · ' + skies[sim.sky];
   shot.className = 'grid-shot';
   pauseRace.hidden = !!session;
+  pingLabel.hidden = !session;
+  resetPing();
   resetSpectate();
   resetTouchControls();
   sound.init();
@@ -2317,6 +2352,7 @@ function loop(now: number): void {
     fpsFrames = 0;
     return;
   }
+  if (session && state === 'playing' && display.prefs.ping) probePing(now);
   // Bound catch-up after a long stall. Never simulate time spent in the countdown.
   const from = session && state === 'playing' && now >= countdownAt ? Math.max(lastTime, countdownAt) : lastTime;
   const dt = Math.min(0.5, Math.max(0, (now - from) / 1000));

@@ -162,6 +162,13 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(ticks.size, 2, 'Both drivers should receive moving rivals and shared traffic');
   console.log('Invite, ready, start, peer movement and traffic passed', origin);
+  if (!process.env.RACE_PATH) {
+    for (const page of pages) {
+      await page.waitForFunction(() => /^\d+ ms$/.test(document.querySelector('#race-ping')?.textContent), null, {timeout:5000});
+      assert(await page.isVisible('#race-ping'));
+      console.log('Race server ping', await page.innerText('#race-ping'));
+    }
+  }
   if (local2d) {
     assert.equal(await guest.locator('[data-solo-only]:visible').count(), 0);
     assert.ok(await guest.isVisible('.camera-hint'));

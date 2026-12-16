@@ -836,6 +836,10 @@ export function raceServer(gameOrigin?: string) {
             break;
           }
           case 'ping':
+            // Legacy idle keepalives need no reply. Echo only a numbered probe to its sender.
+            if (typeof msg.id === 'number' && Number.isSafeInteger(msg.id)) {
+              sendJson(ws, { t: 'pong', id: msg.id });
+            }
             break;
           case 'start': {
             if (room.host !== member || room.members.length < 2 || isRacing(room)) {

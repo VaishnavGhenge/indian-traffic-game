@@ -21,6 +21,10 @@ try {
   await p.tap('#open-display');
   await p.waitForSelector('#preview-frame .minimap-gap-row');
   await shot('prefs');
+  assert.equal(await p.innerText('#race-ping'), '42 ms');
+  await toggle('ping');
+  assert(await p.isHidden('#race-ping'));
+  await toggle('ping');
   assert(await p.isVisible('#preview-frame #toast-banner'));
   await toggle('messages');
   assert(await p.isHidden('#preview-frame #toast-banner'));
@@ -35,6 +39,7 @@ try {
   await p.tap('#start-btn');
   await p.waitForTimeout(1800);
   await shot('portrait');
+  assert(await p.isHidden('#race-ping'));
   await p.tap('#display-gear');
   const time = await p.innerText('#hud-clock');
   assert(!await p.isChecked('[data-display=score]'));

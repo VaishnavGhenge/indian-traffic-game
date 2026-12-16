@@ -393,3 +393,15 @@ body:not(.display-signals) #touch-tilt-btn {max-width:58px}
 }
 
 .touch-active:not(.display-compact) #hud .race-minimap {top:calc(var(--touch-top-inset) + 110px)}
+
+/* Share the clock's existing row so ping never covers the road or adds HUD height. */
+#race-ping {
+  white-space:nowrap;font:700 13px/1 var(--mono);color:#ced5e0;align-self:center;
+  border-left:1px solid #ffffff45;padding-left:6px;font-variant-numeric:tabular-nums;
+}
+#race-ping[data-quality=good] {color:#76f7a7}
+#race-ping[data-quality=fair] {color:#ffdb16}
+#race-ping[data-quality=slow] {color:#ff8b79}
+body:not(.display-ping) #race-ping {display:none}
+.touch-active #race-ping {font-size:11px;padding-left:4px}
+.touch-active.display-ping #clock-chip:has(#race-ping:not([hidden])) .metric-label {display:none}

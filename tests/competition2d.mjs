@@ -142,7 +142,9 @@ try {
   browser = await chromium.launch({ channel: 'chrome' });
   const errors = [];
   const openPlayer = async (name) => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 740 } });
+    const ctx = await browser.newContext(name === 'Meera'
+      ? { viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true }
+      : { viewport: { width: 1280, height: 740 } });
     const page = await ctx.newPage();
     page.setDefaultTimeout(8000);
     page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
@@ -199,9 +201,25 @@ try {
   assert.equal(await host.page.evaluate(() => window.compTest.roadLength()), 2000);
   assert.equal(await host.page.evaluate(() => window.compTest.mirrorOn()), true);
 
+  for (const page of [host.page, guest.page]) {
+    await page.waitForFunction(() => document.querySelector('#race-ping').dataset.quality === 'good');
+    const ping = await page.locator('#race-ping').boundingBox();
+    const clock = await page.locator('#hud-clock').boundingBox();
+    const score = await page.locator('.score-chip').boundingBox();
+    assert(ping.x >= clock.x + clock.width && ping.x + ping.width <= score.x);
+    assert(ping.y < clock.y + clock.height && ping.y + ping.height > clock.y);
+    if (process.env.CAPTURE_UI) await page.screenshot({path:'/tmp/ping-' + page.viewportSize().width + '.png'});
+  }
+  await guest.page.setViewportSize({width:568,height:320});
+  await guest.page.waitForTimeout(250);
+  if (process.env.CAPTURE_UI) await guest.page.screenshot({path:'/tmp/ping-568.png'});
   await guest.page.click('#display-gear');
   assert.match(await guest.page.innerText('#display-status'), /online race continues/i);
   assert(await guest.page.isVisible('#preview-frame #game-canvas'));
+  await guest.page.uncheck('[data-display=ping]');
+  assert(await guest.page.isHidden('#race-ping'));
+  await guest.page.check('[data-display=ping]');
+  assert(await guest.page.isVisible('#race-ping'));
   const clock = await guest.page.innerText('#hud-clock');
   await guest.page.waitForFunction(t => document.querySelector('#hud-clock').innerText !== t, clock);
   await guest.page.click('#display-settings form button');

@@ -79,6 +79,7 @@ export type RoomView = RaceOptions & {
 export type Session = { token: string; urls: string[]; room: RoomView };
 
 export type LanServerMsg =
+  | { t: 'pong'; id: number }
   | { t: 'room'; room: RoomView }
   | { t: 'contact'; r: number; id: number; kick: Kick; rival?: number }
   | { t: 'tick'; r: number; p: PeerTick[]; m?: AgentMeta[]; a: AgentDyn[] }
@@ -92,5 +93,5 @@ export type LanClientMsg =
   | { t: 'start' }
   /** Spectating: centre this client's traffic window on racer number n (null = own position). */
   | { t: 'watch'; n: number | null }
-  | { t: 'ping' }
+  | { t: 'ping'; id?: number }
   | { t: 'leave' };
