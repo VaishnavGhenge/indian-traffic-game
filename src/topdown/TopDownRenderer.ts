@@ -123,6 +123,17 @@ export class TopDownRenderer {
     this.resize();
   }
 
+  /** Size an offscreen canvas explicitly; it has no layout box to measure. */
+  resizeTo(width: number, height: number, dpr: number): void {
+    this.dpr = dpr;
+    this.width = width;
+    this.height = height;
+    const pw = Math.round(width * dpr), ph = Math.round(height * dpr);
+    if (this.canvas.width !== pw) this.canvas.width = pw;
+    if (this.canvas.height !== ph) this.canvas.height = ph;
+    this.resized = true;
+  }
+
   resize(): void {
     // A hidden canvas reports 0×0. Keep the last size rather than dividing by zero.
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;

@@ -1,4 +1,5 @@
 import { TopDownRenderer } from './TopDownRenderer';
+import type { RaceRenderer } from './RaceRenderer';
 import type { Drive2DSim } from './Drive2DSim';
 import type { Racer } from './LanProtocol';
 
@@ -18,7 +19,7 @@ const keys = Object.keys(choices) as Key[];
 const storageKey = 'rush-display-2d-v1';
 type Scene = { sim: Drive2DSim; peers: Racer[] } | { live: HTMLCanvasElement };
 
-export function setupRaceDisplay(hud: HTMLElement, renderer: TopDownRenderer) {
+export function setupRaceDisplay(hud: HTMLElement, renderer: RaceRenderer) {
   const dialog = document.querySelector<HTMLDialogElement>('#display-settings')!;
   const toggles = document.getElementById('display-toggles')!;
   const frame = document.getElementById('preview-frame')!;

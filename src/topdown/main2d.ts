@@ -34,7 +34,7 @@ import type { TDAgent, TDInput } from './TopDownSim';
 import { ClipRecorder, downloadClip, photoFinish, photoTime, type PhotoFinish } from './Highlights';
 import { RaceReplay } from './RaceReplay';
 import { Drive2DSim, type NetworkPeerBody } from './Drive2DSim';
-import { TopDownRenderer } from './TopDownRenderer';
+import { createRaceRenderer } from './RaceRenderer';
 import {
   TD_DIFFICULTIES,
   TD_LANDMARKS,
@@ -142,7 +142,7 @@ const handlingBtns = document.querySelectorAll<HTMLButtonElement>('#handling-but
 /** The player's own solo choice. Multiplayer rooms override it without saving. */
 let soloHandling: TDHandling = savedChoices.handling ?? 'easy';
 const sim = new Drive2DSim(selectedRide);
-const overhead = new TopDownRenderer(canvas);
+const overhead = createRaceRenderer(canvas);
 /** The self-driving race behind the setup screen. Created on the first menu frame. */
 let attract: AttractRun | undefined;
 let attractAt = 0;
