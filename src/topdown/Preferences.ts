@@ -8,9 +8,7 @@ import {
   type TDPlayerRideId,
 } from './TopDownTypes';
 
-export type Weather3D = 'day' | 'sunset' | 'rain';
 export type Camera2D = 'chase' | 'fpv';
-export type Camera3D = 'chase' | 'hood' | 'cockpit';
 
 export interface SavedChoices {
   course?: Course;
@@ -22,9 +20,7 @@ export interface SavedChoices {
   soloCar?: string;
   ghost?: boolean;
   autoGas?: boolean;
-  weather3d?: Weather3D;
   camera2d?: Camera2D;
-  camera3d?: Camera3D;
 }
 
 const STORAGE_KEY = 'rush-last-choices-v1';
@@ -49,13 +45,7 @@ export function loadChoices(): SavedChoices {
     if (typeof parsed.soloCar === 'string' && parsed.soloCar.length > 0) out.soloCar = parsed.soloCar;
     if (typeof parsed.ghost === 'boolean') out.ghost = parsed.ghost;
     if (typeof parsed.autoGas === 'boolean') out.autoGas = parsed.autoGas;
-    if (parsed.weather3d === 'day' || parsed.weather3d === 'sunset' || parsed.weather3d === 'rain') {
-      out.weather3d = parsed.weather3d;
-    }
     if (parsed.camera2d === 'chase' || parsed.camera2d === 'fpv') out.camera2d = parsed.camera2d;
-    if (parsed.camera3d === 'chase' || parsed.camera3d === 'hood' || parsed.camera3d === 'cockpit') {
-      out.camera3d = parsed.camera3d;
-    }
     return out;
   } catch {
     return {};

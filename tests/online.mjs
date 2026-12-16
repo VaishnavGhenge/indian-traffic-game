@@ -28,7 +28,7 @@ try {
   browser = await chromium.launch({ channel: 'chrome' });
   const pages = await Promise.all([browser.newPage(), browser.newPage()]);
   const [host, guest] = pages;
-  const local2d = !live && !process.env.RACE_PATH;
+  const local2d = !live;
   if (local2d) await host.addInitScript(() => {
     // Throttle only the host's animation loop. The race server runs at normal speed.
     window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 100);
@@ -49,7 +49,7 @@ try {
           damage: () => 100 - integrity,
           started: () => state === 'playing' && elapsed > 0.2,
           done: () => raceOver(session.room),
-          camera: () => [renderer.camS, sim.player.s, peers[0]?.pose?.s],
+          camera: () => [overhead.camS, sim.player.s, peers[0]?.pose?.s],
           crash: () => endRun('crashed'),
           rewards: () => {
             const original = sim.step;
@@ -87,7 +87,7 @@ try {
       });
     });
   }
-  await host.goto(origin + (process.env.RACE_PATH || '/'), { waitUntil: 'domcontentloaded' });
+  await host.goto(origin + '/', { waitUntil: 'domcontentloaded' });
   await host.click('#tab-lan');
   await host.click('#lan-host');
   await host.waitForSelector('#lan-address');
@@ -163,7 +163,7 @@ try {
   await host.click('#lan-start');
   if (local2d) await Promise.all(pages.map(page => page.waitForFunction(() => window.raceTest.started())));
   // The live server acknowledges Start asynchronously. Lobby key presses are ignored.
-  if (live && !process.env.RACE_PATH) await Promise.all(pages.map(page =>
+  if (live) await Promise.all(pages.map(page =>
     page.waitForFunction(() => document.querySelector('#race-ping')?.offsetWidth &&
       document.querySelector('#hud-clock').textContent !== '00:00.0')));
   await Promise.all(pages.map(page => page.keyboard.down('w')));
@@ -171,18 +171,16 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(ticks.size, 2, 'Both drivers should receive moving rivals and shared traffic');
   console.log('Invite, ready, start, peer movement and traffic passed', origin);
-  if (!process.env.RACE_PATH) {
-    if (live) await wait(2500);
-    for (const page of pages) {
-      const times = arrivals.get(page);
-      assert(times.length >= 2, 'Expected repeated peer poses with server sample age');
-      const gaps = times.slice(1).map((t,i)=>t-times[i]).sort((a,b)=>a-b);
-      console.log('Peer update gaps in ms', {samples:gaps.length, median:Math.round(gaps[Math.floor(gaps.length/2)]),
-        p95:Math.round(gaps[Math.floor(gaps.length*.95)]), max:Math.round(gaps.at(-1))});
-      await page.waitForFunction(() => /^\d+ ms$/.test(document.querySelector('#race-ping')?.textContent), null, {timeout:5000});
-      assert(await page.isVisible('#race-ping'));
-      console.log('Race server ping', await page.innerText('#race-ping'));
-    }
+  if (live) await wait(2500);
+  for (const page of pages) {
+    const times = arrivals.get(page);
+    assert(times.length >= 2, 'Expected repeated peer poses with server sample age');
+    const gaps = times.slice(1).map((t,i)=>t-times[i]).sort((a,b)=>a-b);
+    console.log('Peer update gaps in ms', {samples:gaps.length, median:Math.round(gaps[Math.floor(gaps.length/2)]),
+      p95:Math.round(gaps[Math.floor(gaps.length*.95)]), max:Math.round(gaps.at(-1))});
+    await page.waitForFunction(() => /^\d+ ms$/.test(document.querySelector('#race-ping')?.textContent), null, {timeout:5000});
+    assert(await page.isVisible('#race-ping'));
+    console.log('Race server ping', await page.innerText('#race-ping'));
   }
   if (local2d) {
     assert.equal(await guest.locator('[data-solo-only]:visible').count(), 0);

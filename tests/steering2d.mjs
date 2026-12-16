@@ -8,7 +8,6 @@ const vite = await createServer({
 });
 try {
   const { Drive2DSim } = await vite.ssrLoadModule('/src/topdown/Drive2DSim.ts');
-  const { Drive3DSim } = await vite.ssrLoadModule('/src/topdown/Drive3DSim.ts');
   const { TD_PLAYER_SPECS, TD_LANE_WIDTH } = await vite.ssrLoadModule('/src/topdown/TopDownTypes.ts');
   const gas = { throttle: true, brake: false, horn: false, dipper: false, left: false, right: false };
   function run(Sim, ride, hz, speed, hold, side, analog = false) {
@@ -97,10 +96,9 @@ try {
           checkCorrection(ride, hz, speed, side, true);
           checkCorrection(ride, hz, speed, side, false);
           const change = run(Drive2DSim, ride, hz, speed, 0.8, side);
-          const reference = run(Drive3DSim, ride, hz, speed, 0.8, side);
-          // Overhead assists should engage sooner than the longer-sightline 3D rack.
+          // A 0.72 s hold should already carry the car about one lane across.
           const quick = run(Drive2DSim, ride, hz, speed, 0.72, side);
-          assert.ok(Math.abs(quick - reference) < .45, ride + ' slow steering response ' + quick);
+          assert.ok(Math.abs(quick - TD_LANE_WIDTH) < .45, ride + ' slow steering response ' + quick);
           assert.ok(Math.abs(change - TD_LANE_WIDTH) < 0.75, ride + ' lane change ' + change);
           const tap = run(Drive2DSim, ride, hz, speed, 0.15, side);
           assert.ok(tap > 0.20 && tap < 0.55, ride + ' correction ' + tap);

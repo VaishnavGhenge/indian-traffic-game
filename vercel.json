@@ -1,11 +1,14 @@
 {
+  "redirects": [
+    { "source": "/3d.html", "destination": "/", "permanent": true }
+  ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' blob: data: https://indian-traffic-race-433656086033.asia-south1.run.app wss://indian-traffic-race-433656086033.asia-south1.run.app https://indian-traffic-race-iuy6bwk7tq-el.a.run.app wss://indian-traffic-race-iuy6bwk7tq-el.a.run.app; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://indian-traffic-race-433656086033.asia-south1.run.app wss://indian-traffic-race-433656086033.asia-south1.run.app https://indian-traffic-race-iuy6bwk7tq-el.a.run.app wss://indian-traffic-race-iuy6bwk7tq-el.a.run.app; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
         },
         {
           "key": "X-Frame-Options",

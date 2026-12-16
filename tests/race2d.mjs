@@ -20,12 +20,12 @@ try {
           sim.player.speed = sim.player.vLong = speed;
           sim.player.slipRatio = .85;
           sim.player.boostTimer = speed ? 1 : 0;
-          renderer.resize();
+          overhead.resize();
           // Advance beyond the smoke emitter interval even when the previous
           // viewport was sampled in the same browser frame.
-          const now = Math.max(renderer.lastSmoke, performance.now()) + 50;
-          renderer.render(sim, 1 / 60, now, [], true);
-          return [renderer.zoom, renderer.smoke.length, renderer.lookAhead];
+          const now = Math.max(overhead.lastSmoke, performance.now()) + 50;
+          overhead.render(sim, 1 / 60, now, [], true);
+          return [overhead.zoom, overhead.smoke.length, overhead.lookAhead];
         };
         window.soloRewards = () => {
           const original = sim.step;

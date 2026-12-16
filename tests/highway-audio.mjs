@@ -7,7 +7,7 @@ try {
   await server.listen();
   browser = await chromium.launch({channel:'chrome'});
   const p = await browser.newPage();
-  await p.goto(server.resolvedUrls.local[0]+'credits.html');
+  await p.goto(server.resolvedUrls.local[0]);
   const rms = await p.evaluate(async()=>{
     const {SoundEngine}=await import('/src/audio/SoundEngine.ts');
     const sr=24000, ctx=new OfflineAudioContext(2,sr*8,sr);

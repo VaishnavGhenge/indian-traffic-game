@@ -34,7 +34,6 @@ import type { TDAgent, TDInput } from './TopDownSim';
 import { RaceReplay } from './RaceReplay';
 import { Drive2DSim, type NetworkPeerBody } from './Drive2DSim';
 import { TopDownRenderer } from './TopDownRenderer';
-import type { GameRenderer } from './TopDown3DRenderer';
 import {
   TD_DIFFICULTIES,
   TD_LANDMARKS,
@@ -119,7 +118,6 @@ const integrityPips = document.querySelectorAll<HTMLSpanElement>('#hud-integrity
 const hudBodyPct = document.getElementById('hud-body-pct');
 const hudDraftTag = document.getElementById('hud-draft-tag')!;
 
-const viewSwitchLink = document.querySelector<HTMLAnchorElement>('.view-switch-link');
 
 const endBadge = document.getElementById('end-badge')!;
 const endTitle = document.getElementById('end-title')!;
@@ -144,7 +142,6 @@ const handlingBtns = document.querySelectorAll<HTMLButtonElement>('#handling-but
 let soloHandling: TDHandling = savedChoices.handling ?? 'easy';
 const sim = new Drive2DSim(selectedRide);
 const overhead = new TopDownRenderer(canvas);
-const renderer: GameRenderer = overhead;
 /** The self-driving race behind the setup screen. Created on the first menu frame. */
 let attract: AttractRun | undefined;
 let attractAt = 0;
@@ -256,15 +253,6 @@ replayBtn.onclick = () => {
 };
 exitReplay.onclick = stopReplay;
 const sound = new SoundEngine();
-
-if (viewSwitchLink && location.search) {
-  const srcParams = new URLSearchParams(location.search);
-  const targetUrl = new URL(viewSwitchLink.getAttribute('href') || '/', location.origin);
-  const room = srcParams.get('room');
-  if (room) targetUrl.searchParams.set('room', room.trim().toUpperCase().slice(0, 5));
-  if (srcParams.get('public') === '1') targetUrl.searchParams.set('public', '1');
-  viewSwitchLink.href = targetUrl.pathname + targetUrl.search;
-}
 
 let state: TDGameState = 'menu';
 let elapsed = 0;
@@ -1079,8 +1067,7 @@ function setSpectateTarget(target: number | null, manual: boolean): void {
   spectateManual = manual;
   if (target === spectateTarget) return;
   spectateTarget = target;
-  if (!renderer.setSpectateTarget) return;
-  renderer.setSpectateTarget(target);
+  overhead.setSpectateTarget(target);
   lanSocket?.send({ t: 'watch', n: target });
 }
 
@@ -1100,9 +1087,8 @@ function resetSpectate(): void {
   lastResultsKey = '';
 }
 
-/** Racers the camera can follow: remote peers with a known pose (only renderers with a spectate camera). */
+/** Racers the camera can follow: remote peers with a known pose. */
 function spectateCandidates(): Racer[] {
-  if (!renderer.setSpectateTarget) return [];
   return peers.filter(p => p.pose).sort((a, b) => a.number - b.number);
 }
 
@@ -2158,8 +2144,8 @@ function clearControls(): void {
   resetTouchControls();
 }
 window.addEventListener('blur', () => { clearControls(); pauseSolo(); });
-window.addEventListener('resize', () => renderer.resize());
-new ResizeObserver(() => renderer.resize()).observe(canvas);
+window.addEventListener('resize', () => overhead.resize());
+new ResizeObserver(() => overhead.resize()).observe(canvas);
 
 const touchControls = document.getElementById('touch-controls')!;
 const touchAuto = document.getElementById('touch-auto') as HTMLButtonElement;
@@ -2473,7 +2459,7 @@ function runAttract(now: number): void {
   overhead.showNames = false;
   overhead.opening = 0;
   canvas.style.opacity = String(1 - attract.dim);
-  renderer.render(attract.sim, systemMotion.matches ? 0 : dt, now, attract.racers, false);
+  overhead.render(attract.sim, systemMotion.matches ? 0 : dt, now, attract.racers, false);
   overhead.setCamera(mode);
 }
 
@@ -2647,12 +2633,12 @@ function loop(now: number): void {
   if (overhead.replaying) {
     const frame = replay.sample(sim,now);
     if (frame) {
-      renderer.render(frame.scene,dt,frame.time*1000,frame.racers,false);
+      overhead.render(frame.scene,dt,frame.time*1000,frame.racers,false);
       return;
     }
     stopReplay();
   }
-  renderer.render(sim, dt, now, visible, touchUI && state === 'playing');
+  overhead.render(sim, dt, now, visible, touchUI && state === 'playing');
 }
 
 function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = true): void {

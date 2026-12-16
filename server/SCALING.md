@@ -9,8 +9,7 @@ Measured baseline and scaling roadmap for **Traffic Rush India** (Vercel static 
 ### Solo Mode (Vercel Static CDN)
 - **Concurrency:** Thousands to tens of thousands of simultaneous players (physics, rendering, audio, and career storage run 100% client-side).
 - **Bandwidth ceiling (Vercel Hobby: 100 GB/mo; Pro: 1 TB/mo):**
-  - **2.5D (`/`):** ~1.3 MB uncached initial load (~120 KB gz JS/CSS + 328 KB poster + ~716 KB audio) → **~75,000+ fresh loads/mo** on Hobby.
-  - **3D (`/3d.html`):** up to ~49 MB uncached (`public/models` 42 MB + textures/env/draco ~7.2 MB) → **~2,000 fresh loads/mo** on Hobby (~20,000 on Pro).
+  - **Game (`/`):** ~1 MB uncached initial load (~125 KB gz JS/CSS + ~716 KB audio + fonts) → **~100,000 fresh loads/mo** on Hobby.
 
 ### Multiplayer Mode (Cloud Run `indian-traffic-race`)
 - **Current config:** `1 vCPU`, `512 MiB` RAM, `max-instances=1`, `min-instances=0`, `concurrency=160`, `timeout=3600s`, `asia-south1`.
@@ -28,8 +27,7 @@ Measured baseline and scaling roadmap for **Traffic Rush India** (Vercel static 
 ## Scaling Roadmap
 
 ### Stage 1: Up to ~300–500 Peak CCU (~10K DAU) · ~$20–$120/mo
-1. **3D Asset Bandwidth:** Move `public/models` (42 MB) and large textures/audio to **Cloudflare R2** (zero egress fees) behind a custom CDN domain.
-2. **Vertical Cloud Run Bump:** Increase Cloud Run to `2–4 vCPU`, `1–2 GiB` RAM, `concurrency=400–500`, and raise `wss.clients.size` / `rooms.size` caps → **~250–350 concurrent multiplayer racers** on one instance with zero architecture changes.
+1. **Vertical Cloud Run Bump:** Increase Cloud Run to `2–4 vCPU`, `1–2 GiB` RAM, `concurrency=400–500`, and raise `wss.clients.size` / `rooms.size` caps → **~250–350 concurrent multiplayer racers** on one instance with zero architecture changes.
 
 ### Stage 2: ~500 to 2,000+ Peak CCU
 1. **Stateless Matchmaker + Sharded Game Nodes:**
@@ -51,7 +49,7 @@ Measured baseline and scaling roadmap for **Traffic Rush India** (Vercel static 
 | **C++** (`uWebSockets`) | `~0.04–0.07 ms` | 1–2 × 16–32 core boxes | ~$150–$350/mo | Yes (Emscripten, heavier tooling) | High (5–8 weeks) |
 
 #### Key Architectural Notes for 10K CCU
-- **Why Rust + WASM fits this codebase best:** Today `server/lan.ts` directly imports `TopDownSim.ts`, `HighwayContact.ts`, `Courses.ts`, `RoadSections.ts`, and `TopDownTypes.ts`. Rewriting the shared simulation core in **Rust** compiles to both a **native server binary** (10×–15× higher room density, zero GC pauses, ~1–2 GB RAM for 10K sockets) and **client WebAssembly** (`.wasm`, already permitted by `'wasm-unsafe-eval'` in `vercel.json`), avoiding dual-codebase physics drift.
+- **Why Rust + WASM fits this codebase best:** Today `server/lan.ts` directly imports `TopDownSim.ts`, `HighwayContact.ts`, `Courses.ts`, `RoadSections.ts`, and `TopDownTypes.ts`. Rewriting the shared simulation core in **Rust** compiles to both a **native server binary** (10×–15× higher room density, zero GC pauses, ~1–2 GB RAM for 10K sockets) and **client WebAssembly** (`.wasm`, which needs `'wasm-unsafe-eval'` added back to the CSP in `vercel.json`), avoiding dual-codebase physics drift.
 - **Egress cost trap:** At 10K CCU, even binary `~5 KB/s` per player is **~400 Mbps** (~130 GB/hr; ~1.2 Gbps in JSON). Avoid high-egress cloud pricing (GCP/AWS `$0.08–$0.12/GB`); host game nodes on included-bandwidth bare-metal/VPS providers (e.g., Hetzner, OVH) and static assets on R2.
 - **Regional latency:** Deploy 2–3 regional shards (e.g., India, EU, US) behind the matchmaker once player distribution goes global.
 - **When to rewrite:** Stay in TypeScript through Stages 1–2; port the simulation + race server to Rust only once multiplayer traffic actually crosses ~300–500+ CCU and server compute costs justify the rewrite effort.

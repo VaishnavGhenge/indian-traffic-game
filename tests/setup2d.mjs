@@ -20,7 +20,7 @@ try {
     await p.setViewportSize({width,height});
     const layout = await p.evaluate(() => {
       const panels = ['#start-screen','.setup-scroll'].map(s=>document.querySelector(s));
-      const obscured = ['#start-btn','#tab-solo','#tab-lan','.view-switch-link','#course','#sky',
+      const obscured = ['#start-btn','#tab-solo','#tab-lan','#course','#sky',
         '#event-mode','#choose-vehicle','#open-settings'].filter(s=>{
         const el = document.querySelector(s), r = el.getBoundingClientRect();
         return !el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));

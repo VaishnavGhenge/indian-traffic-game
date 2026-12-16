@@ -14,13 +14,13 @@ function makeSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
 }
 
 /**
- * Web Audio sound effects & (for 2D mode) procedural engine synth:
+ * Web Audio sound effects and procedural engine synth:
  * - Authentic Indian dual-tone brassy horns (vehicle-specific pitch & formant)
  * - Multi-layered crashes (sub thud + sheet-metal crunch + glass/debris scatter)
  * - Gritty metallic scrapes & stereo Doppler traffic pass bow-waves
  * - Hollow rubber cone bounce & water-filled barrier thud + splash
  * - Slipstream turbo-surge boost, musical combo chimes, DSLR speed-cam shutter, & takedown accent
- * - Optional shared AudioContext & cabin-muffling bus for 3D cockpit acoustics
+ * - Optional shared AudioContext, so tests can render offline
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -70,14 +70,7 @@ export class SoundEngine {
     }
   }
 
-  /** Muffle exterior SFX (horns, scrapes, crashes, whooshes) when inside a closed cabin. */
-  setCabinMuffle(closed: boolean): void {
-    if (!this.ctx || !this.worldBus) return;
-    const now = this.ctx.currentTime;
-    this.worldBus.frequency.setTargetAtTime(closed ? 1650 : 18500, now, 0.09);
-  }
-
-  init(sharedCtx?: AudioContext | null, useExternalEngine = false): void {
+  init(sharedCtx?: AudioContext | null): void {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
@@ -106,13 +99,13 @@ export class SoundEngine {
     limiter.release.value = 0.09;
     limiter.connect(ctx.destination);
 
-    // Exterior world SFX bus (responds to cabin window muffle)
+    // Exterior world SFX bus
     const worldBus = this.worldBus = ctx.createBiquadFilter();
     worldBus.type = 'lowpass';
     worldBus.frequency.value = 18500;
     worldBus.connect(limiter);
 
-    // Crisp UI/feedback bus (bypasses cabin muffle)
+    // Crisp UI/feedback bus, kept apart from world SFX
     const uiBus = this.uiBus = ctx.createGain();
     uiBus.gain.value = 1;
     uiBus.connect(limiter);
@@ -141,41 +134,39 @@ export class SoundEngine {
       wData[i] = Math.random() * 2 - 1;
     }
 
-    // Only allocate the 2D procedural engine/wind/scrub beds when not using 3D RoadAudio/DriveMix
-    if (!useExternalEngine) {
-      this.highway = new HighwayAudio(ctx, worldBus, this.whiteNoiseBuffer, this.noiseBuffer);
-      this.engine = new EngineVoice(ctx, this.noiseBuffer, limiter);
+    // Procedural engine, wind and tyre-scrub beds
+    this.highway = new HighwayAudio(ctx, worldBus, this.whiteNoiseBuffer, this.noiseBuffer);
+    this.engine = new EngineVoice(ctx, this.noiseBuffer, limiter);
 
-      const windSrc = ctx.createBufferSource();
-      windSrc.buffer = this.noiseBuffer;
-      windSrc.loop = true;
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = this.noiseBuffer;
+    windSrc.loop = true;
 
-      this.windFilter = ctx.createBiquadFilter();
-      this.windFilter.type = 'bandpass';
-      this.windFilter.frequency.value = 220;
-      this.windFilter.Q.value = 0.65;
+    this.windFilter = ctx.createBiquadFilter();
+    this.windFilter.type = 'bandpass';
+    this.windFilter.frequency.value = 220;
+    this.windFilter.Q.value = 0.65;
 
-      this.windGain = ctx.createGain();
-      this.windGain.gain.value = 0;
+    this.windGain = ctx.createGain();
+    this.windGain.gain.value = 0;
 
-      windSrc.connect(this.windFilter).connect(this.windGain).connect(worldBus);
-      windSrc.start();
+    windSrc.connect(this.windFilter).connect(this.windGain).connect(worldBus);
+    windSrc.start();
 
-      const scrubSrc = ctx.createBufferSource();
-      scrubSrc.buffer = this.noiseBuffer;
-      scrubSrc.loop = true;
+    const scrubSrc = ctx.createBufferSource();
+    scrubSrc.buffer = this.noiseBuffer;
+    scrubSrc.loop = true;
 
-      this.scrubFilter = ctx.createBiquadFilter();
-      this.scrubFilter.type = 'bandpass';
-      this.scrubFilter.frequency.value = 1450;
-      this.scrubFilter.Q.value = 6.5;
+    this.scrubFilter = ctx.createBiquadFilter();
+    this.scrubFilter.type = 'bandpass';
+    this.scrubFilter.frequency.value = 1450;
+    this.scrubFilter.Q.value = 6.5;
 
-      this.scrubGain = ctx.createGain();
-      this.scrubGain.gain.value = 0;
+    this.scrubGain = ctx.createGain();
+    this.scrubGain.gain.value = 0;
 
-      scrubSrc.connect(this.scrubFilter).connect(this.scrubGain).connect(worldBus);
-      scrubSrc.start();
-    }
+    scrubSrc.connect(this.scrubFilter).connect(this.scrubGain).connect(worldBus);
+    scrubSrc.start();
 
     // Authentic Indian dual-tone brassy horn (Roots/Minda disc & windtone)
     this.hornGain = ctx.createGain();
