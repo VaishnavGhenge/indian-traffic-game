@@ -24,7 +24,7 @@ The tests start separate web and race servers on loopback ports 5287 and 5288. T
 4. Run `VITE_RACE_ORIGIN=https://YOUR-SERVICE.run.app npm run build` with the actual service URL. Publish dist to the configured game origin.
 5. Set GAME_URL to the public game origin when running either browser test to check the deployment. This creates a temporary room and starts a race.
 
-The server supports up to 24 rooms of four drivers each. Invite links contain the room code. Anyone with the code may join an open room. Drivers share traffic. In 2.5D, private hosts can turn player contact off. Mixed-mode races use ghosts. Keep the race server and client builds in sync when changing the protocol.
+The server supports up to 24 rooms of up to eight drivers each, and 110 open connections. Invite links contain the room code. Anyone with the code may join an open room. Drivers share traffic. In 2.5D, private hosts can turn player contact off. Mixed-mode races use ghosts. Keep the race server and client builds in sync when changing the protocol.
 
 
 ## Public races and times
@@ -34,3 +34,7 @@ In 2.5D, Quick match joins the fullest open public lobby with the same route, we
 Each event keeps the fastest 20 public finishes on this server, including the submitted display name, stock ride and elapsed milliseconds. The server measures elapsed time and checks progress, speed and reporting gaps. Client positions and driver names are self-reported, so use these boards for casual competition.
 
 Set `RACE_DATA_DIR` to a writable persistent directory for the single race server. It defaults to `~/.traffic-rush`. The server replaces `rankings.json` on each qualifying result. An ephemeral container loses the file on replacement. Mount durable storage before relying on rankings across deployments. On a storage error, new results stay in memory and the leaderboard shows a warning.
+
+## Scaling
+
+See [SCALING.md](./SCALING.md) for current Vercel and Cloud Run capacity limits and the staged scaling plan (up to 10K CCU, including binary frames, sharding, R2 asset hosting, and Rust+WASM trade-offs).
