@@ -26,6 +26,7 @@ export function standings(p: Progress) {
 }
 export function completeEvent(p: Progress, tour: boolean, order: string[], clean: boolean, storm: boolean, misses: number) {
   const messages: string[] = [];
+  let result;
   let bonus = 0;
   const won = order[0] === 'You';
   p.finishes++;
@@ -33,7 +34,9 @@ export function completeEvent(p: Progress, tour: boolean, order: string[], clean
   if (tour) {
     const cup = cups[p.cup];
     order.forEach((name,i)=>p.points[name] += [10,7,5,3][i]);
-    messages.push(cup.name + ' · ' + standings(p));
+    // Capture the final table before advancing the cup resets the points.
+    result = { title: cup.name + ' · Round ' + (p.leg + 1) + '/' + cup.legs.length,
+      final: p.leg + 1 === cup.legs.length, points: { ...p.points } };
     if (++p.leg === cup.legs.length) {
       const champion = p.points.You === Math.max(...Object.values(p.points));
       if (champion) {
@@ -54,5 +57,5 @@ export function completeEvent(p: Progress, tour: boolean, order: string[], clean
     p.xp += 50;
     messages.push(awards[i][0] + ' · +75 CR');
   });
-  return {bonus, messages};
+  return {bonus, messages, result};
 }

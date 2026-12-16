@@ -205,6 +205,8 @@ export class TopDownRenderer {
   private hasCrest = false;
   private crestTopY = 0;
   showMirror = false;
+  showNames = true;
+  compactHud = false;
   private scaleAt(s:number) {
     return this.zoom / Math.max(.26, 1 + (s - this.camS) / this.depth);
   }
@@ -426,7 +428,7 @@ export class TopDownRenderer {
         this.drawVehicle(ctx,type,tint,pose.s,pose.lateral,pose.heading,pose.steeringAngle,1,pose.braking,
           blinkLit && Math.abs(pose.heading) > .065 ? pose.heading > 0 ? 1 : -1 : 0,
           false,pose.wheelPhase,tint,'#1e293b',pose.lean ?? 0,0,false);
-        if (pose.s - this.camS < 50) {
+        if (this.showNames && pose.s - this.camS < 50) {
           const [x,y] = this.toScreen(this.route.x(pose.s)+pose.lateral,pose.s,TD_VEHICLE_SPECS[type].height);
           const tag = number === 0 ? 'PB' : name || 'P'+number;
           ctx.font = '700 11px system-ui';
@@ -896,7 +898,7 @@ export class TopDownRenderer {
         ctx.globalAlpha = alpha;
         drawTraffic(ctx, P, px, { kind, spec, color, facing, braking, blinker: facing ? -blinker : blinker,
           night: this.night || vehInTunnel, wet: this.rainy && !vehInTunnel, beam, shade: lit, helmet, jacket, lean: facing ? -tilt : tilt });
-        if (tag && s - eyeS < 70) {
+        if (this.showNames && tag && s - eyeS < 70) {
           const [tx, ty] = P(0, 0, spec.height + .4);
           ctx.font = '700 12px system-ui';
           ctx.textAlign = 'center';
@@ -1012,7 +1014,7 @@ export class TopDownRenderer {
       add(r.kind??TD_PLAYER_SPECS[r.ride].kind,DRIVER_COLORS[(r.number-1)%DRIVER_COLORS.length],r.pose.s,r.pose.lateral,true);
     ctx.save();
     ctx.setTransform(this.dpr,0,0,this.dpr,0,0);
-    drawMirror(ctx,this.width,this.height,items,this.night||this.inside,this.rainy);
+    drawMirror(ctx,this.width,this.height,items,this.night||this.inside,this.rainy,this.compactHud);
     ctx.restore();
   }
 

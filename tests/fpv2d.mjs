@@ -13,6 +13,7 @@ try {
   await page.goto(vite.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' });
 
   // 1. Pre-race selection + reload persistence
+  await page.click('#open-settings');
   await page.click('#camera-buttons [data-camera=fpv]');
   assert.equal(await page.getAttribute('#camera-buttons [data-camera=fpv]', 'aria-pressed'), 'true');
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -22,6 +23,7 @@ try {
   await page.selectOption('#course', 'city');
   await page.selectOption('#sky', 'rain');
   await page.selectOption('#event-mode', 'race');
+  await page.click('#choose-vehicle');
   await page.click('[data-car=i20]');
   await page.click('#start-btn');
   await page.waitForSelector('#hud:not(.hidden)');
@@ -49,6 +51,7 @@ try {
   await page.waitForSelector('#start-screen:not(.hidden)');
   await page.selectOption('#course', 'coast');
   await page.selectOption('#sky', 'clear');
+  await page.click('#choose-vehicle');
   await page.click('[data-car=pulsar]');
   await page.click('#start-btn');
   await page.waitForSelector('#hud:not(.hidden)');
@@ -68,7 +71,9 @@ try {
   });
   mobile.on('pageerror', e => errors.push(e.message));
   await mobile.goto(vite.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' });
+  await mobile.click('#open-settings');
   await mobile.tap('#camera-buttons [data-camera=fpv]');
+  await mobile.click('#drive-settings form button');
   await mobile.tap('#start-btn');
   await mobile.waitForSelector('#hud:not(.hidden)');
   await mobile.waitForTimeout(300);

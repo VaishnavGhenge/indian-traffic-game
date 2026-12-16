@@ -4,6 +4,7 @@ import type { RaceStatus } from './LanProtocol';
 export interface MinimapRacer {
   id: string;
   label: string;
+  name?: string;
   s: number;
   color: string;
   isSelf?: boolean;
@@ -52,7 +53,7 @@ export class RaceMinimap {
   private end = 0;
   private header = document.createElement('div');
 
-  constructor(private root: HTMLElement) {
+  constructor(private root: HTMLElement, private tower?: (list: HTMLElement, field: MinimapRacer[]) => void) {
     this.root.replaceChildren();
     const header = this.header;
     header.className = 'minimap-head';
@@ -252,6 +253,13 @@ export class RaceMinimap {
         node.g.remove();
         this.dotNodes.delete(id);
       }
+    }
+
+    if (this.tower) {
+      const key = sorted.map(r => `${r.id}:${r.name}:${r.status}:${Math.round(sorted[0].s - r.s)}`).join('|');
+      if (key !== this.lastGapText) this.tower(this.gapList, sorted);
+      this.lastGapText = key;
+      return;
     }
 
     // Finished racers keep their place but no longer affect the zoom.

@@ -21,7 +21,7 @@ try {
     const layout = await p.evaluate(() => {
       const panels = ['#start-screen','.setup-scroll'].map(s=>document.querySelector(s));
       const obscured = ['#start-btn','#tab-solo','#tab-lan','.view-switch-link','#course','#sky',
-        '#event-mode','[data-handling=hard]','[data-camera=fpv]','.steady-toggle','summary'].filter(s=>{
+        '#event-mode','#choose-vehicle','#open-settings'].filter(s=>{
         const el = document.querySelector(s), r = el.getBoundingClientRect();
         return !el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
       });
@@ -93,9 +93,15 @@ try {
       })), 'Dialog controls at '+width+'x'+height);
     await p.click('#career-dialog form button');
     await p.click('#tab-solo');
+    await p.click('#choose-vehicle');
     await p.click('[data-car=pulsar]');
+    assert(await p.isHidden('#vehicle-picker'));
+    assert.match(await p.innerText('#ride-choice'),/Pulsar/i);
     assert.match(await p.innerText('#spec-name'),/Pulsar/i);
+    await p.click('#open-settings');
     await p.click('[data-difficulty=heavy]');
+    await p.click('#drive-settings form button');
+    assert.match(await p.innerText('#view-choice'),/Rush hour/);
     await p.click('#start-btn',{trial:true});
     assert.ok(await p.evaluate(()=>document.getElementById('start-screen').scrollWidth<=innerWidth));
     console.log(width,height,'selectors, vehicle, density and launch passed');

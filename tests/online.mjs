@@ -105,6 +105,7 @@ try {
     await guest.waitForFunction(() => document.querySelector('#sky').value === 'storm');
     assert.equal(await guest.innerText('.board-km strong'), '2.6');
     console.log('Host route and night rain synced to guest');
+    for (const page of pages) await page.click('#open-settings');
     for (const id of ['handling', 'difficulty']) {
       assert(await guest.isHidden('#' + id + '-buttons'));
       assert(await guest.locator('#' + id + '-buttons button').evaluateAll(nodes => nodes.every(n => n.disabled)));
@@ -129,6 +130,7 @@ try {
     await host.uncheck('#player-contact');
     await guest.waitForSelector('#player-contact:not(:checked)');
     assert.equal(await guest.innerText('#contact-state'), 'Ghosts');
+    for (const page of pages) await page.click('#drive-settings form button');
     await guest.click('#lan-ready');
     await host.click('#lan-start');
     await Promise.all(pages.map(page => page.waitForFunction(() => window.raceTest.started())));
@@ -145,8 +147,10 @@ try {
       if (!await page.isVisible('#lobby-btn')) await page.click('#spectate-results');
       await page.click('#lobby-btn');
     }
+    for (const page of pages) await page.click('#open-settings');
     await host.check('#player-contact');
     await guest.waitForSelector('#player-contact:checked');
+    for (const page of pages) await page.click('#drive-settings form button');
     console.log('Ghost round, host control and lobby reset passed');
   } else {
     await guest.click('#lan-ready');

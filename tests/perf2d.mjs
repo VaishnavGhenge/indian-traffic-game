@@ -36,7 +36,9 @@ try {
   await p.selectOption('#course','coast');
   await p.selectOption('#sky','storm');
   await p.selectOption('#event-mode','race');
+  await p.click('#open-settings');
   await p.click('[data-difficulty=heavy]');
+  await p.click('#drive-settings form button');
   await p.click('#start-btn');
   await p.waitForTimeout(1200);
   const metrics=await p.evaluate(async()=>{

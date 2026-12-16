@@ -148,6 +148,7 @@ try {
   assert.deepEqual(steady[0].slice(1),[0,0]);
   await p.reload({waitUntil:'domcontentloaded'});
   assert.ok(await p.isChecked('.board-footer [data-steady-camera]'));
+  await p.click('#open-settings');
   await p.tap('.board-footer .steady-toggle');
   assert.ok(!await p.isChecked('#race-pause [data-steady-camera]'));
   console.log('Steady camera framing, compact pause layout and saved preference passed');

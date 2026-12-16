@@ -170,9 +170,11 @@ try {
   await host.page.waitForSelector('#lan-room:not(.hidden)');
   const code = (await host.page.innerText('#lan-room-code')).trim();
 
+  await host.page.click('#open-settings');
   await host.page.check('#room-sprint');
   await host.page.uncheck('#room-recovery');
   await host.page.check('#room-series');
+  await host.page.click('#drive-settings form button');
 
   await guest.page.fill('#lan-code', code);
   await guest.page.click('#lan-join button[type=submit]');
@@ -196,6 +198,15 @@ try {
   ]);
   assert.equal(await host.page.evaluate(() => window.compTest.roadLength()), 2000);
   assert.equal(await host.page.evaluate(() => window.compTest.mirrorOn()), true);
+
+  await guest.page.click('#display-gear');
+  assert.match(await guest.page.innerText('#display-status'), /online race continues/i);
+  assert(await guest.page.isVisible('#preview-frame #game-canvas'));
+  const clock = await guest.page.innerText('#hud-clock');
+  await guest.page.waitForFunction(t => document.querySelector('#hud-clock').innerText !== t, clock);
+  await guest.page.click('#display-settings form button');
+  assert(await guest.page.isVisible('#display-gear'));
+  assert(await guest.page.isVisible('#game-canvas'));
 
   if (process.env.CAPTURE_COMP) {
     await host.page.evaluate(() => window.compTest.lineUp(140, -7.15));

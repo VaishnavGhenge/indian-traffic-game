@@ -1171,12 +1171,12 @@ export function drawBikeCockpit(ctx: Ctx, w: number, h: number, s: CockpitState)
   chargeMeter(ctx, cx, h * .665 + drop, Math.min(150, w * .3), s);
 }
 
-export function drawMirror(ctx: CanvasRenderingContext2D, w:number, h:number, items:MirrorItem[], night:boolean, wet:boolean) {
+export function drawMirror(ctx: CanvasRenderingContext2D, w:number, h:number, items:MirrorItem[], night:boolean, wet:boolean, compact=false) {
   const portrait = w<h;
-  const mw = Math.min(204, Math.max(106, w * (portrait ? .34 : .16)));
+  const mw = compact ? Math.min(124, Math.max(76, w * (portrait ? .24 : .14))) : Math.min(204, Math.max(106, w * (portrait ? .34 : .16)));
   const mh = mw * .28;
   const mx = (w - mw) / 2;
-  const my = portrait ? 98 : h < 480 ? 68 : 112;
+  const my = compact ? (portrait || w < 520 ? 76 : 14) : portrait ? 98 : h < 480 ? 68 : 112;
   const closeThreat = items.some(it => it.d < 15);
   ctx.save();
   ctx.fillStyle='#0a121a';

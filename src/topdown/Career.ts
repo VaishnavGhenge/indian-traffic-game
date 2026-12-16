@@ -120,7 +120,7 @@ export class Career {
     const [, sky, density] = key.split('/');
     const challenge = (density === 'heavy' ? 75 : density === 'moderate' ? 30 : 0)
       + (sky === 'storm' ? 50 : sky === 'rain' ? 30 : sky === 'night' ? 15 : 0);
-    const { bonus, messages } = complete
+    const { bonus, messages, result } = complete
       ? completeEvent(this.data.progress, tour, order, clean, sky === 'storm', misses)
       : { bonus: 0, messages: [] };
     const earned = bonus + Math.floor(Math.max(0, distance) / 100) * 4
@@ -140,6 +140,6 @@ export class Career {
       board.rows.length = Math.min(5, board.rows.length);
     }
     this.save();
-    return { earned, best, messages };
+    return { earned, best, messages, result };
   }
 }

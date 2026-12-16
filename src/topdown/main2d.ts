@@ -1,3 +1,5 @@
+import { setupRaceDisplay } from './RaceDisplay';
+import { pointsTable, setupJoinForm, updateTower } from './RaceUI2D';
 import { RaceDirector, preciseTime, finishMargin } from './RaceDirector';
 import { mapOffset } from './RoadSections';
 import { canEditRoom, showRoomSetting } from './RoomSettings';
@@ -62,6 +64,24 @@ const lanPanel = document.getElementById('lan-panel')!;
 const lanSetup = document.getElementById('lan-setup')!;
 const lanRoom = document.getElementById('lan-room')!;
 
+const shortcuts = document.querySelector('.setup-shortcuts')!;
+const picker = document.querySelector<HTMLDialogElement>('#vehicle-picker')!;
+const settings = document.querySelector<HTMLDialogElement>('#drive-settings')!;
+const chooseVehicle = document.querySelector<HTMLButtonElement>('#choose-vehicle')!;
+chooseVehicle.onclick = () => {
+  picker.showModal();
+  picker.querySelector<HTMLButtonElement>('.vehicle-btn.active')?.focus();
+};
+document.getElementById('open-settings')!.onclick = () => {
+  settings.showModal();
+  settings.querySelector('.picker-body')!.scrollTop = 0;
+};
+function closeSetupDialogs() {
+  closeDisplay();
+  picker.close();
+  settings.close();
+}
+const eventGrid = document.querySelector('.event-grid')!;
 const vehicleBtns = document.querySelectorAll<HTMLButtonElement>('#vehicle-buttons .vehicle-btn');
 const diffBtns = document.querySelectorAll<HTMLButtonElement>('#difficulty-buttons .seg-btn');
 const specName = document.getElementById('spec-name')!;
@@ -82,7 +102,7 @@ const menuBtn = document.getElementById('menu-btn') as HTMLButtonElement;
 
 const hudDist = document.getElementById('hud-dist')!;
 const routeFill = document.getElementById('route-fill') as HTMLDivElement;
-const minimap = new RaceMinimap(document.getElementById('race-minimap')!);
+const minimap = new RaceMinimap(document.getElementById('race-minimap')!, updateTower);
 const landmarkNotice = document.getElementById('landmark-notice')!;
 const hudClock = document.getElementById('hud-clock')!;
 const clockChip = document.getElementById('clock-chip')!;
@@ -164,6 +184,7 @@ function setCameraView(mode: Camera2D, persist = true, notify = false): void {
 setCameraView(savedChoices.camera2d ?? 'chase', false);
 cameraBtns.forEach(btn => btn.addEventListener('click', () => {
   setCameraView((btn.dataset.camera as Camera2D) || 'chase');
+  updateSettingsSummary();
 }));
 camToggleBtn.addEventListener('click', () => {
   setCameraView(overhead.cameraMode === 'fpv' ? 'chase' : 'fpv', true, true);
@@ -191,13 +212,21 @@ function syncRules(room: RoomView) {
   sprint.checked=!!room.sprint;
   recovery.checked=room.catchUp!==false;
   championship.checked=!!room.championship;
-  const series=room.series;
+  const series = room.series;
   sprint.disabled=recovery.disabled=!canEditRoom(room);
   championship.disabled=!canEditRoom(room) || !!(series?.heat && !series.completed);
-  const status=series ? (series.completed?'Final standings': 'Next race '+Math.min(3,series.heat+1)+'/3') +
-    ' · '+(series.standings.map(r=>r.name+' '+r.points).join(' · ') || '25 / 18 / 15 / 12 / 10 / 8 / 6 / 4 pts') : '';
-  board.textContent=(room.host?'':'Set by host · ')+(room.sprint?'2 km sprint':'Full route')+
-    (status?'\n'+status:'');
+  board.textContent = (room.publicRace ? 'Public race · ' : room.host ? '' : 'Set by host · ') +
+    (room.sprint ? '2 km sprint' : 'Full route') + (room.playerContact ? ' · Contact' : ' · Ghosts') +
+    (room.catchUp === false ? ' · No catch-up' : '') + (series ? ' · Championship' : '');
+  if (series?.standings.length) {
+    board.append(seriesTable(room, series.completed ? 'Final standings' : 'Next race ' + (series.heat + 1) + '/3'));
+  }
+}
+
+function seriesTable(room: RoomView, title: string) {
+  const me = room.racers.find(r => r.number === room.number);
+  const series = room.series!;
+  return pointsTable(title, series.standings.map(r => ({ ...r, self: r.entrant === me?.entrant })), series.completed);
 }
 let replay = new RaceReplay();
 const replayBtn = document.getElementById('replay-btn')!;
@@ -801,9 +830,17 @@ function setLanError(msg: string | null): void {
   }
 }
 
+function updateSettingsSummary() {
+  const handling = activeTab === 'lan' && !session ? '' : TD_HANDLING[sim.handling].label + ' · ';
+  document.querySelector('#open-settings small')!.textContent = session?.room.host ? 'Race settings' : 'Settings';
+  document.getElementById('view-choice')!.textContent = handling + DIFF_LABEL[selectedDiff] +
+    (overhead.cameraMode === 'fpv' ? ' · FPV' : '');
+}
+
 function syncDiffUI(diff: TDDifficulty, disabled: boolean): void {
   showRoomSetting('difficulty', DIFF_LABEL[diff], session?.room);
   selectedDiff = diff;
+  updateSettingsSummary();
   const noTraffic = diff === 'none';
   if (trafficNote) {
     trafficNote.textContent = noTraffic ? 'Empty highway · Service roads closed · Solo vehicle or multiplayer only' : '';
@@ -824,37 +861,30 @@ function syncDiffUI(diff: TDDifficulty, disabled: boolean): void {
 function renderRoster(room: RoomView): void {
   lanCount.textContent = `${room.racers.length} / ${ROOM_CAPACITY}`;
   lanRoster.replaceChildren();
-  for (let seat = 1; seat <= ROOM_CAPACITY; seat++) {
-    const racer = room.racers.find(r => r.number === seat);
+  for (const racer of room.racers) {
     const li = document.createElement('li');
-    li.dataset.p = String(seat);
-    if (!racer) {
-      li.className = 'roster-slot empty';
-      li.innerHTML = `<span class="roster-driver"><span class="roster-seat">D${seat}</span><span>Open seat — waiting for driver…</span></span>`;
-    } else {
-      const isSelf = racer.number === room.number;
-      li.className = `roster-slot${isSelf ? ' is-self' : ''}`;
-      const left = document.createElement('span');
-      left.className = 'roster-driver';
-      const badge = document.createElement('span');
-      badge.className = `roster-seat p${racer.number}`;
-      badge.textContent = `D${racer.number}`;
-      const nameEl = document.createElement('span');
-      nameEl.className = 'roster-name';
-      nameEl.textContent = isSelf ? `${racer.name} (you)` : racer.name;
-      left.append(badge, nameEl);
-
-      const right = document.createElement('span');
-      right.className = 'roster-meta';
-      const rideEl = document.createElement('span');
-      rideEl.className = 'roster-ride';
-      rideEl.textContent = TD_PLAYER_SPECS[racer.ride].name;
-      const pill = document.createElement('span');
-      pill.className = `roster-pill ${racer.host ? 'host' : racer.ready ? 'ready' : ''}`;
-      pill.textContent = racer.host ? 'HOST' : racer.ready ? 'READY' : 'JOINED';
-      right.append(rideEl, pill);
-      li.append(left, right);
-    }
+    li.dataset.p = String(racer.number);
+    const isSelf = racer.number === room.number;
+    li.className = `roster-slot${isSelf ? ' is-self' : ''}`;
+    const left = document.createElement('span');
+    left.className = 'roster-driver';
+    const badge = document.createElement('span');
+    badge.className = `roster-seat p${racer.number}`;
+    badge.textContent = `D${racer.number}`;
+    const nameEl = document.createElement('span');
+    nameEl.className = 'roster-name';
+    nameEl.textContent = isSelf ? `${racer.name} (you)` : racer.name;
+    left.append(badge, nameEl);
+    const right = document.createElement('span');
+    right.className = 'roster-meta';
+    const rideEl = document.createElement('span');
+    rideEl.className = 'roster-ride';
+    rideEl.textContent = TD_PLAYER_SPECS[racer.ride].name;
+    const pill = document.createElement('span');
+    pill.className = `roster-pill ${racer.host ? 'host' : racer.ready ? 'ready' : ''}`;
+    pill.textContent = racer.host ? 'HOST' : racer.ready ? 'READY' : 'JOINED';
+    right.append(rideEl, pill);
+    li.append(left, right);
     lanRoster.appendChild(li);
   }
 }
@@ -916,7 +946,7 @@ function renderLanResults(room: RoomView): void {
     endTitle.textContent = 'Crashed out';
   }
   endSubtitle.textContent = over
-    ? 'Race over. Final results below.'
+    ? (room.series ? 'Championship · Race ' + room.series.heat + ' of 3' : 'Final results')
     : raceStatus === 'finished' && !me?.place
       ? 'Confirming your place with the host…'
       : `${stillRacing} still racing. Pick a driver in the bar below to watch.`;
@@ -931,26 +961,34 @@ function renderLanResults(room: RoomView): void {
   }
   lanWinner.textContent += finishMargin(order);
   lanWinner.classList.remove('hidden');
-  const series=room.series;
-  const podium = series?.completed && series.standings[0]?.points>0;
-  const lines:string[]=[];
+  const series = room.series;
+  cupResults.replaceChildren();
   if (series && over) {
-    lines.push(podium ? '🏆 CHAMPION · '+series.standings[0].name : series.completed ? 'No finishers' : 'Championship · Race '+series.heat+'/3');
-    const medals = ['1st', '2nd', '3rd'];
-    lines.push(series.standings.map((r,i)=> (series.completed && medals[i] ? medals[i] : (i+1)+'.')+' '+r.name+' · '+r.points+' pts'+(series.completed && r.wins ? ' ('+r.wins+'W)' : '')).join('   /   '));
+    cupResults.append(seriesTable(room, series.completed ? 'Championship · Final standings' : 'Championship · Race ' + series.heat + '/3'));
   }
   if (over) {
-    const sectors = [0,1,2].map(i=>order.filter(r=>r.sectors?.[i]).sort((a,b)=>a.sectors![i]-b.sectors![i])[0]);
-    if (sectors.every(Boolean)) lines.push('Fastest sectors · '+sectors.map((r,i)=>'S'+(i+1)+' '+r.name+' '+(r.sectors![i]/1000).toFixed(2)+'s').join(' / '));
+    const sectors = [0, 1, 2].map(i => order.filter(r => r.sectors?.[i]).sort((a,b) => a.sectors![i] - b.sectors![i])[0]);
+    if (sectors.every(Boolean)) {
+      const details = document.createElement('details');
+      const title = document.createElement('summary');
+      title.textContent = 'Fastest sectors';
+      details.append(title);
+      sectors.forEach((r, i) => {
+        const row = document.createElement('div');
+        row.textContent = 'S' + (i+1) + ' · ' + r.name + ' · ' + (r.sectors![i]/1000).toFixed(2) + 's';
+        details.append(row);
+      });
+      cupResults.append(details);
+    }
   }
-  cupResults.textContent=lines.join('\n');
-  cupResults.classList.toggle('hidden',!lines.length);
+  cupResults.classList.toggle('hidden', !cupResults.childElementCount);
 
   lanResults.replaceChildren();
   lanResults.classList.toggle('final', over);
   for (const r of order) {
     const row = document.createElement('div');
-    row.className = 'lan-result-row';
+    row.className = 'lan-result-row st-' + r.status;
+    row.dataset.p = String(r.number);
     if (r.number === room.number) row.classList.add('is-self');
     if (over && r.place === 1) row.classList.add('winner');
     const pos = document.createElement('span');
@@ -1118,7 +1156,8 @@ function acceptRoom(room: RoomView): void {
   const me = room.racers.find(r => r.number === room.number);
   const notReady = room.racers.filter(r => !r.host && !r.ready);
   const canStart = !running && room.racers.length >= 2 && notReady.length === 0;
-  const waitingHint = `Waiting for ${notReady.map(r => r.name).join(', ')} to ready up…`;
+  const waitingHint = notReady.length === 1 ? `Waiting for ${notReady[0].name} to ready up…`
+    : `Waiting for ${notReady.length} drivers to ready up…`;
 
   // Server dropped us from the race (post-finish time limit or stale connection)
   if (state === 'playing' && room.round === raceRound && raceStatus === 'racing' &&
@@ -1138,6 +1177,7 @@ function acceptRoom(room: RoomView): void {
     syncRules(room);
     syncDiffUI(room.difficulty, !canEditRoom(room));
     syncHandlingUI(room.handling ?? 'easy');
+    chooseVehicle.disabled = running;
     for (const button of vehicleBtns) button.disabled = running;
 
     lanStart.classList.toggle('hidden', !room.host);
@@ -1147,19 +1187,20 @@ function acceptRoom(room: RoomView): void {
     lanReady.classList.toggle('hidden', room.host);
     lanReady.disabled = running && me?.status === 'racing';
     lanReady.textContent = me?.ready ? 'Ready ✓' : 'Ready up';
+    lanReady.setAttribute('aria-pressed', String(!!me?.ready));
 
     if (running) {
       lanStatus.textContent = 'Race in progress…';
     } else if (room.host) {
       lanStatus.textContent = room.racers.length < 2
-        ? 'Share the invite link or room code. Waiting for at least 1 more driver…'
+        ? 'Invite at least one more driver to start.'
         : notReady.length
           ? waitingHint
           : `${room.racers.length} drivers on the grid — ready to launch!`;
     } else {
       lanStatus.textContent = me?.ready
         ? 'You are ready. Waiting for host to start the race…'
-        : 'Pick your vehicle below and click Ready up.';
+        : 'Choose a vehicle below, then ready up.';
     }
     if (room.publicRace) lanStatus.textContent = room.racers.length === 1
       ? 'Public room · Waiting for a match. Start when everyone is ready.'
@@ -1168,17 +1209,18 @@ function acceptRoom(room: RoomView): void {
 
   if (state === 'finished' || state === 'crashed') {
     restartBtn.classList.remove('hidden');
+    const next = !room.series ? 'Race again' : room.series.completed ? 'New championship' : 'Next race';
     if (!room.host) {
       // Non-host: "Race again" just marks ready for the next round
       restartBtn.disabled = !!me?.ready;
       if (me?.ready) restartBtn.textContent = 'Ready ✓ Waiting for host…';
-      else restartBtn.innerHTML = 'Race again <span aria-hidden="true">→</span>';
+      else restartBtn.textContent = 'Ready for next race →';
     } else {
       restartBtn.disabled = !canStart;
       if (!running && room.racers.length >= 2 && notReady.length) {
-        restartBtn.textContent = waitingHint;
+        restartBtn.textContent = `Waiting for ${notReady.length} ${notReady.length === 1 ? 'driver' : 'drivers'}…`;
       } else {
-        restartBtn.innerHTML = 'Race again <span aria-hidden="true">→</span>';
+        restartBtn.textContent = next + ' →';
       }
     }
     lobbyBtn.classList.toggle('hidden', false);
@@ -1300,6 +1342,9 @@ async function connectLan(action: 'create' | 'join' | 'match', publicCode?: stri
     tabSolo.disabled = true;
     lanSetup.classList.add('hidden');
     lanRoom.classList.remove('hidden');
+    document.getElementById('lan-actions')!.after(shortcuts);
+    document.querySelector('.setup-scroll')!.scrollTop = 0;
+    startScreen.scrollTop = 0;
 
     const baseUrl = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && session.urls.length
       ? session.urls[0]
@@ -1335,6 +1380,8 @@ async function connectLan(action: 'create' | 'join' | 'match', publicCode?: stri
 }
 
 function backToMenu(): void {
+  closeSetupDialogs();
+  updateSettingsSummary();
   stopReplay();
   shot.className = '';
   replay = new RaceReplay();
@@ -1348,6 +1395,8 @@ function backToMenu(): void {
   endScreen.classList.add('hidden');
   hud.classList.add('hidden');
   startScreen.classList.remove('hidden');
+  startScreen.scrollTop = 0;
+  document.querySelector('.setup-scroll')!.scrollTop = 0;
   sim.reset(selectedDiff, false);
   state = 'menu';
   rivals = undefined;
@@ -1380,6 +1429,9 @@ function leaveLan(message?: string): void {
   sim.sprint = false;
   syncHandlingUI(soloHandling);
   lanRoom.classList.add('hidden');
+  playerContact.parentElement!.classList.add('hidden');
+  rules.classList.add('hidden');
+  eventGrid.after(shortcuts);
   lanSetup.classList.remove('hidden');
   lanAddress.classList.add('hidden');
   lanRaceHud.classList.add('hidden');
@@ -1388,6 +1440,7 @@ function leaveLan(message?: string): void {
   lanCode.disabled = false;
   lanJoin.querySelector('button')!.disabled = false;
   syncDiffUI(loadChoices().difficulty ?? 'moderate', false);
+  chooseVehicle.disabled = false;
   for (const button of vehicleBtns) button.disabled = false;
   restartBtn.classList.remove('hidden');
   restartBtn.disabled = false;
@@ -1447,17 +1500,13 @@ endCollapse.addEventListener('click', () => setResultsMinimised(true));
 spectateResults.addEventListener('click', () => setResultsMinimised(!endScreen.classList.contains('minimised')));
 
 // Auto-open LAN Race tab if opened via an invite URL (?room=XXXXX)
-const inviteRoomParam = new URLSearchParams(location.search).get('room');
-const publicInvite = new URLSearchParams(location.search).get('public') === '1' ? inviteRoomParam?.toUpperCase() : undefined;
-if (publicInvite) {
-  const label = () => lanJoin.querySelector('button')!.textContent = lanCode.value === publicInvite ? 'Join public' : 'Join';
-  lanCode.addEventListener('input', label);
-  queueMicrotask(label);
-}
+const inviteRoomParam = new URLSearchParams(location.search).get('room')?.trim().toUpperCase().slice(0, 5);
+const publicInvite = new URLSearchParams(location.search).get('public') === '1' ? inviteRoomParam : undefined;
 if (inviteRoomParam) {
-  lanCode.value = inviteRoomParam.trim().toUpperCase().slice(0, 5);
+  lanCode.value = inviteRoomParam;
   setModeTab('lan');
 }
+setupJoinForm(lanCode.value || null, !!publicInvite);
 window.addEventListener('pagehide', () => {
   if (session) navigator.sendBeacon(raceEndpoint, JSON.stringify({ action: 'leave', token: session.token }));
 });
@@ -1483,8 +1532,8 @@ function flash(cls: 'cam-flash' | 'scrape-flash'): void {
   window.setTimeout(() => screenFlash.classList.remove(cls), 60);
 }
 
-function updateIntegrity(): void {
-  const pct = Math.max(0, Math.min(100, Math.round(integrity)));
+function updateIntegrity(value = integrity): void {
+  const pct = Math.max(0, Math.min(100, Math.round(value)));
   const activeCount = pct <= 0 ? 0 : pct <= 34 ? 1 : pct <= 67 ? 2 : 3;
   integrityPips.forEach((pip, idx) => {
     const active = idx < activeCount;
@@ -1501,8 +1550,64 @@ function updateIntegrity(): void {
 
 const pauseDialog = document.querySelector<HTMLDialogElement>('#race-pause')!;
 const pauseRace = document.getElementById('pause-race')!;
+const display = setupRaceDisplay(hud, overhead);
+function closeDisplay() {
+  if (!display.dialog.open) return;
+  display.close();
+  if (state === 'menu') {
+    hud.classList.add('hidden');
+    document.querySelector('.nav-dest')!.textContent = courses[sim.course].name;
+    toastBanner.classList.add('hidden');
+    minimap.update([]);
+  }
+  if (!session) lastTime = performance.now();
+}
+display.dialog.querySelector('form')!.onsubmit = e => { e.preventDefault(); closeDisplay(); };
+display.dialog.oncancel = e => { e.preventDefault(); closeDisplay(); };
+
+document.getElementById('open-display')!.onclick = () => {
+  const sample = new Drive2DSim(selectedRide);
+  sample.course = sim.course;
+  sample.sky = sim.sky;
+  sample.loadout = activeTab === 'solo' ? career.build(soloCar) : undefined;
+  sample.setPlayerRide(sample.loadout?.id ?? selectedRide);
+  sample.reset(selectedDiff, true);
+  const pack = new Rivals().cars.map(({racer}, i) => {
+    racer.pose!.s = sample.player.s + [19, 8, -7][i];
+    return racer;
+  });
+  minimap.update([
+    {id:'self', label:'YOU', s:sample.player.s, isSelf:true, color:'#ffdb16'},
+    ...pack.map((r,i) => ({id:'demo'+i, label:r.name.slice(0,3).toUpperCase(), name:r.name,
+      s:r.pose!.s, color:DRIVER_COLORS[i]})),
+  ]);
+  // The lobby can be reopened after a race. Clear the previous finish telemetry.
+  document.querySelector('.nav-dest')!.textContent = '3RD / 4';
+  document.querySelector('#clock-chip .metric-label')!.textContent = 'RACE TIME';
+  clockChip.classList.remove('clock-warn', 'clock-crit');
+  hudClock.textContent = formatTime(2.5);
+  hudDist.textContent = (sample.roadLength / 1000).toFixed(2);
+  routeFill.style.width = '0%';
+  markers.forEach(m => m.el.classList.remove('passed'));
+  hudSpeed.textContent = '86';
+  hudGear.textContent = '3';
+  hudScore.textContent = '12';
+  updateIntegrity(100);
+  pauseRace.hidden = false;
+  for (const el of [hudCombo, hudDraftTag, landmarkNotice, lanRaceHud]) el.classList.add('hidden');
+  toastBanner.textContent = 'Near miss +10';
+  toastBanner.classList.remove('hidden');
+  display.open({sim:sample, peers:pack}, 'Sample race · Changes save automatically');
+};
+document.getElementById('display-gear')!.onclick = () => {
+  if (state !== 'playing') return;
+  clearControls();
+  if (!session) sound.stopEngine();
+  display.open(session ? {live:canvas} : {sim, peers:rivals?.cars.map(c => c.racer) ?? []},
+    session ? 'Online race continues while settings are open' : 'Race paused · Done to resume');
+};
 function pauseSolo(): void {
-  if (session || state !== 'playing' || pauseDialog.open) return;
+  if (session || state !== 'playing' || pauseDialog.open || display.dialog.open) return;
   clearControls();
   sound.stopEngine();
   sound.setHorn(false);
@@ -1521,6 +1626,7 @@ document.getElementById('race-retry')!.addEventListener('click', () => { resumeS
 document.getElementById('race-menu')!.addEventListener('click', () => { resumeSolo(); backToMenu(); });
 
 function startRun(): void {
+  closeSetupDialogs();
   stopReplay();
   replay = new RaceReplay();
   overhead.finishAt = -Infinity;
@@ -1595,6 +1701,7 @@ function startRun(): void {
 }
 
 function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
+  closeDisplay();
   if (session) {
     raceStatus = outcome === 'finished' ? 'finished' : 'crashed';
     finalPose = makePoseTuple();
@@ -1627,6 +1734,7 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
   countdownBanner.classList.add('hidden');
   hud.classList.add('hidden');
   endScreen.classList.remove('hidden');
+  endScreen.querySelector('.trip-receipt')!.scrollTop = 0;
 
   if (outcome === 'crashed') {
     endBadge.textContent = 'Wrecked';
@@ -1659,10 +1767,16 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
     }
     const order: string[] = rivals?.positionOrder.map(c => c.driver.name) ?? [];
     if (place) order.splice(place - 1, 0, 'You');
-    const { earned, best, messages } = career.finish(eventKey, sim.spec, elapsed, score, sim.player.s - 16,
+    const { earned, best, messages, result } = career.finish(eventKey, sim.spec, elapsed, score, sim.player.s - 16,
       finished, place === 1 && finished, integrity >= 90, tour, order, nearMisses);
     if (tour) restartBtn.textContent = finished ? 'Continue career →' : 'Retry round →';
     summary.replaceChildren();
+    if (result) {
+      const rows = Object.entries(result.points).sort((a,b) => b[1] - a[1])
+        .map(([name, points]) => ({ name, points, self: name === 'You' }));
+      cupResults.replaceChildren(pointsTable(result.title, rows, result.final, true));
+      cupResults.classList.remove('hidden');
+    }
     const payout = document.createElement('div');
     payout.className = 'summary-payout';
     if (best) {
@@ -1743,7 +1857,14 @@ function updateRideCard(ride: TDPlayerRideId): void {
     const active = button.dataset.car === (activeTab === 'lan' ? ride : soloCar);
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
+    const id = button.dataset.car as TDPlayerRideId;
+    const car = activeTab === 'lan' ? TD_PLAYER_SPECS[id] : career.build(id);
+    button.querySelector('small')!.textContent = Math.round(car.maxSpeedKmh) + ' km/h';
   }
+  document.getElementById('ride-choice')!.textContent = pSpec.name;
+  const preview = document.getElementById('ride-preview')!;
+  const art = picker.querySelector('.vehicle-btn.active svg');
+  preview.replaceChildren(...(art ? [art.cloneNode(true)] : []));
   const vSpec = TD_VEHICLE_SPECS[pSpec.kind];
   specName.textContent = activeTab !== 'lan' && specials[soloCar] ? pSpec.name : vSpec.name;
   specDrive.textContent = pSpec.drivetrain.toUpperCase();
@@ -1767,6 +1888,7 @@ vehicleBtns.forEach((btn) => {
     saveChoices({ ride: selectedRide, ...(activeTab === 'solo' ? { soloCar } : {}) });
     sim.setPlayerRide(selectedRide);
     updateRideCard(selectedRide);
+    picker.close();
     if (session && state === 'menu') {
       void configureLan({ ride: selectedRide });
     }
@@ -1781,6 +1903,7 @@ function syncHandlingUI(mode: TDHandling): void {
   document.getElementById('handling-label')!.parentElement!.classList.toggle('hidden', waiting);
   showRoomSetting('handling', TD_HANDLING[mode].label, session?.room);
   sim.handling = mode;
+  updateSettingsSummary();
   const note = document.getElementById('handling-note');
   if (note) note.textContent = TD_HANDLING[mode].note;
   handlingBtns.forEach((btn) => {
@@ -1855,7 +1978,7 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape') stopReplay();
     return;
   }
-  if (careerDialog.open || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (display.dialog.open || careerDialog.open || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   if (state === 'menu') return;
   if (pauseDialog.open) {
     if (e.code === 'KeyP' && !e.repeat) resumeSolo();
@@ -2037,6 +2160,7 @@ function enableTouchUI(): void {
   if (touchUI) return;
   touchUI = true;
   document.body.classList.add('touch-active');
+  display.apply();
   setAutoGas(autoGas);
   updateTiltUI();
 }
@@ -2186,7 +2310,7 @@ let lastTrafficSample = 0;
 let lastTime = performance.now();
 function loop(now: number): void {
   requestAnimationFrame(loop);
-  if (document.hidden || pauseDialog.open) return;
+  if (document.hidden || pauseDialog.open || (display.dialog.open && (!session || state === 'menu'))) return;
   // The full-screen setup artwork covers the track. Avoid drawing behind it.
   if (state === 'menu' && !finalPose) {
     lastTime = fpsWindowStart = now;
@@ -2307,20 +2431,26 @@ function loop(now: number): void {
     if (session) {
       for (const peer of peers) {
         mapRacers.push({
-          id: `p${peer.number}`,
+          id: `p${peer.number}`, name: peer.name,
           label: /^Driver \d+$/.test(peer.name) ? `D${peer.number}` : code(peer.name, `D${peer.number}`),
-          s: peer.pose?.s ?? gridPosition(peer.gridSlot ?? peer.number - 1).s,
+          s: peer.place ? sim.roadLength : peer.pose?.s ?? gridPosition(peer.gridSlot ?? peer.number - 1).s,
           place: peer.place, slot: peer.gridSlot,
           color: DRIVER_COLORS[(peer.number - 1) % DRIVER_COLORS.length],
           status: peer.status,
         });
       }
+      for (const r of session.room.departedFinishers ?? []) {
+        mapRacers.push({ id: 'fin' + r.place, label: code(r.name, 'FIN'), name: r.name, s: sim.roadLength,
+          color: DRIVER_COLORS[(r.number - 1) % DRIVER_COLORS.length], status: 'finished', place: r.place });
+      }
     } else if (rivals) {
+      const finishOrder = rivals.cars.some(c => c.racer.status === 'finished') ? rivals.positionOrder : undefined;
       rivals.cars.forEach((c, idx) => {
         mapRacers.push({
-          id: `r${idx}`,
+          id: `r${idx}`, name: c.driver.name,
+          place: finishOrder && c.racer.status === 'finished' ? finishOrder.indexOf(c) + 1 : undefined,
           label: code(c.driver.name, `R${idx + 1}`),
-          s: c.racer.pose?.s ?? 0,
+          s: c.racer.status === 'finished' ? sim.roadLength : c.body.s,
           color: DRIVER_COLORS[idx % DRIVER_COLORS.length],
           status: c.racer.status,
         });
@@ -2340,7 +2470,7 @@ function loop(now: number): void {
   } else {
     minimap.update([]);
   }
-  overhead.showMirror = state === 'playing';
+  overhead.showMirror = state === 'playing' && display.prefs.mirror;
   overhead.opening = state !== 'playing' ? 0 : session ? Math.min(1,countdown/3000) : Math.max(0,1-elapsed/1.5);
   if (overhead.replaying) {
     const frame = replay.sample(sim,now);
