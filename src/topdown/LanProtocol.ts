@@ -17,6 +17,27 @@ export type PoseTuple = [number, number, number, number, number, number, 0 | 1, 
 /** Beyond this horizon coasting is visual only. No damage against a stale driver. */
 export const CONTACT_HORIZON_MS = 180;
 
+/** Estimates when a timestamped message would have arrived with the least delay
+ * seen so far. Late arrivals then read as older samples instead of shifting the
+ * vehicle, and the two clocks never need to agree. */
+export class ArrivalClock {
+  private offset?: number;
+  private late = 0;
+
+  at(sent: number | undefined, now: number): number {
+    if (sent === undefined || !Number.isFinite(sent)) return now;
+    const seen = now - sent;
+    // A reload or a clock step moves the offset for good. A stall does not.
+    this.late = this.offset !== undefined && Math.abs(seen - this.offset) > 500 ? this.late + 1 : 0;
+    if (this.offset === undefined || this.late > 4) {
+      this.offset = seen;
+      this.late = 0;
+    } else if (!this.late) this.offset = Math.min(seen, this.offset + .05);
+    // Bound the correction so a claimed timestamp cannot project a car far ahead.
+    return Math.max(now - 120, Math.min(now, sent + this.offset));
+  }
+}
+
 /** Compact peer tick: [number, s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean, vs?, vl?, poseAgeMs?] */
 export type PeerTick = [number, number, number, number, number, number, number, 0 | 1, number, number?, number?, number?];
 
@@ -85,13 +106,13 @@ export type LanServerMsg =
   | { t: 'pong'; id: number }
   | { t: 'room'; room: RoomView }
   | { t: 'contact'; r: number; id: number; kick: Kick; rival?: number; agent?: number }
-  | { t: 'tick'; r: number; p: PeerTick[]; m?: AgentMeta[]; a: AgentDyn[] }
+  | { t: 'tick'; r: number; ts?: number; p: PeerTick[]; m?: AgentMeta[]; a: AgentDyn[] }
   | { t: 'err'; error: string }
   | { t: 'left'; reason?: string };
 
 export type LanClientMsg =
   | { t: 'auth'; token: string }
-  | { t: 'pose'; r: number; p: PoseTuple; st: RaceStatus; motion?: [number, number]; signals?: number; ack?: number }
+  | { t: 'pose'; r: number; p: PoseTuple; st: RaceStatus; motion?: [number, number]; signals?: number; ack?: number; ct?: number }
   | RaceOptions & { t: 'cfg'; course?: Course; sky?: Sky; playerContact?: boolean; ride?: TDPlayerRideId; difficulty?: TDDifficulty; handling?: TDHandling; ready?: boolean; name?: string }
   | { t: 'start' }
   /** Spectating: centre this client's traffic window on racer number n (null = own position). */

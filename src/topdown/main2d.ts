@@ -13,7 +13,7 @@ import { Rivals } from './Rivals';
 import '../style.css';
 import '../race2d.css';
 import '../setup2d.css';
-import { CONTACT_HORIZON_MS } from './LanProtocol';
+import { ArrivalClock, CONTACT_HORIZON_MS } from './LanProtocol';
 import { LanSocket, lanRequest, raceEndpoint } from './LanClient';
 import type {
   AgentDyn,
@@ -356,6 +356,7 @@ const lanAgents = new Map<number, LanAgentTrack>();
 const LAN_AGENT_STALE_MS = 1200;
 const contactHorizon = CONTACT_HORIZON_MS / 1000;
 let deliverySec = 0;
+let tickClock = new ArrivalClock();
 const peerTargets = new Map<number, { pose: Pose; vs: number; vl: number; rxAt: number; poseAge: number }>();
 const activeLanAgents: TDAgent[] = [];
 const networkPeerBodies: NetworkPeerBody[] = [];
@@ -407,9 +408,11 @@ function updateStandingsDisplay(room: RoomView, force = false): void {
   }
 }
 
-function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | undefined, dyn: AgentDyn[]): void {
+function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | undefined, dyn: AgentDyn[], sentAt?: number): void {
   if (!session || round !== raceRound || (state !== 'playing' && !isSpectating())) return;
-  const now = performance.now();
+  // Date every sample from when the server sent it, so a late packet reads as an
+  // older sample instead of pulling vehicles back.
+  const now = tickClock.at(sentAt, performance.now());
 
   // 1. Update peer targets for 60fps dead-reckoning
   for (let i = 0; i < peerTicks.length; i++) {
@@ -538,8 +541,9 @@ function stepLanInterpolation(dt: number, now: number): void {
     if (Math.abs(predS - a.s) > 18) {
       a.s = predS;
     } else {
-      a.s += vs * dt;
-      a.s += (predS - a.s) * pullS;
+      // A small correction slows the vehicle. It never reverses one.
+      const step = vs * dt + (predS - a.s - vs * dt) * pullS;
+      a.s += vs * step < 0 && Math.abs(predS - a.s) < 4 ? 0 : step;
     }
     const latAge = track.hasVel ? Math.min(0.16, rawAge) : 0;
     const predLat = Math.max(-24, Math.min(14, track.targetLat + track.targetVl * latAge));
@@ -573,10 +577,12 @@ function stepLanInterpolation(dt: number, now: number): void {
       continue;
     } else {
       const advance = age - dampedAge(sampleAge - dt, .28, .23);
-      peer.pose.s += t.vs * (sampleAge < dt ? dt : advance);
-      const error = predS - peer.pose.s;
+      const coast = t.vs * (sampleAge < dt ? dt : advance);
+      const error = predS - peer.pose.s - coast;
+      const step = coast + error * pullS;
       if (Math.abs(error) > 25) peer.pose.s = predS;
-      else peer.pose.s += error * pullS;
+      // A small correction slows the rival. It never reverses one.
+      else if (t.vs * step >= 0 || Math.abs(error) >= 4) peer.pose.s += step;
       const latAge = Math.min(Math.max(0, contactHorizon - t.poseAge), rawAge);
       const predLat = Math.max(-24, Math.min(14, t.pose.lateral + t.vl * latAge));
       peer.pose.speed = t.pose.speed;
@@ -1281,6 +1287,7 @@ function resetPing() {
   pingSentAt = undefined;
   nextPingAt = 0;
   deliverySec = 0;
+  tickClock = new ArrivalClock();
   showPing();
 }
 
@@ -1319,7 +1326,7 @@ function handleLanMessage(msg: LanServerMsg): void {
       }
       break;
     case 'tick':
-      applyLanTick(msg.r, msg.p, msg.m, msg.a);
+      applyLanTick(msg.r, msg.p, msg.m, msg.a, msg.ts);
       break;
     case 'err':
       lanStatus.textContent = msg.error;
@@ -2451,7 +2458,8 @@ function loop(now: number): void {
       lastPoseSent = now;
       const { vs, vl } = sim.roadBody();
       lanSocket.send({ t: 'pose', r: raceRound, p: makePoseTuple(), st: raceStatus,
-        motion: [vs, vl], signals: Number(frameInput.horn) | (Number(frameInput.dipper) << 1), ack: lastContact });
+        motion: [vs, vl], signals: Number(frameInput.horn) | (Number(frameInput.dipper) << 1), ack: lastContact,
+        ct: Math.round(now * 10) / 10 });
     }
     const { gear, rpmNorm } = sim.player;
     const kmh = sim.player.speed * 3.6;

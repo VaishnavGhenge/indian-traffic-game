@@ -1,4 +1,4 @@
-import { CONTACT_HORIZON_MS } from '../src/topdown/LanProtocol';
+import { ArrivalClock, CONTACT_HORIZON_MS } from '../src/topdown/LanProtocol';
 import { crossingTime, orderFinishers, Series } from './RaceTiming';
 import { drawGrid, gridPosition, ROOM_CAPACITY } from '../src/topdown/RaceGrid';
 import { Rankings } from './Rankings';
@@ -111,6 +111,9 @@ export function raceServer(gameOrigin?: string) {
     seen: number;
     /** Server time of the last accepted pose this round. */
     poseAt?: number;
+    /** When the last pose was sampled, with upload jitter removed. Positions only. */
+    sampleAt?: number;
+    clock?: ArrivalClock;
     /** Finish time in ms since race start. */
     timeMs?: number;
     /** Racer number this member is spectating (traffic window follows them). */
@@ -245,7 +248,8 @@ export function raceServer(gameOrigin?: string) {
   function resolveContacts(room: Room, now: number): boolean {
     const drivers: { member: Member; body: Body }[] = [];
     for (const member of room.members) {
-      const { pose, motion, poseAt } = member;
+      const { pose, motion } = member;
+      const poseAt = member.sampleAt ?? member.poseAt;
       if (!member.overhead || member.status !== 'racing' || !pose || !motion || !poseAt ||
           member.ws?.readyState !== WebSocket.OPEN || now - poseAt > CONTACT_HORIZON_MS) continue;
       if (member.awaitingSince !== undefined && now - member.awaitingSince >= 220) {
@@ -280,7 +284,7 @@ export function raceServer(gameOrigin?: string) {
         m.pose.lateral = Math.max(-25, Math.min(15, body.lateral + kick.dl));
         m.pose.speed = Math.max(0, Math.min(72, nvs * c + nvl * s));
         m.motion = [nvs, nvl];
-        m.poseAt = now;
+        m.poseAt = m.sampleAt = now;
         body.s = m.pose.s;
         body.lateral = m.pose.lateral;
         body.vs = nvs;
@@ -385,7 +389,7 @@ export function raceServer(gameOrigin?: string) {
       if (!m.pose) continue;
       // A new broadcast can still contain an old driver sample. Preserve its age
       // so receivers can coast visually without extending the server collision horizon.
-      const poseAgeMs = Math.max(0, now - (m.poseAt ?? now));
+      const poseAgeMs = Math.round(Math.max(0, now - (m.sampleAt ?? m.poseAt ?? now)));
       const age = Math.min(CONTACT_HORIZON_MS, poseAgeMs) / 1000;
       const vs = m.motion ? m.motion[0] : m.pose.speed * Math.cos(m.pose.heading);
       const vl = m.motion ? m.motion[1] : m.pose.speed * Math.sin(m.pose.heading);
@@ -416,7 +420,7 @@ export function raceServer(gameOrigin?: string) {
       // On temporary socket backpressure, keep peer positions flowing instead of starving rivals.
       if (member.ws.bufferedAmount > 16_384) {
         if (peersForMember.length) {
-          member.ws.send(JSON.stringify({ t: 'tick', r: room.round, p: peersForMember, a: [] } satisfies LanServerMsg));
+          member.ws.send(JSON.stringify({ t: 'tick', r: room.round, ts: now, p: peersForMember, a: [] } satisfies LanServerMsg));
         }
         continue;
       }
@@ -521,8 +525,8 @@ export function raceServer(gameOrigin?: string) {
       }
 
       const msg: LanServerMsg = meta.length
-        ? { t: 'tick', r: room.round, p: peersForMember, m: meta, a: dyn }
-        : { t: 'tick', r: room.round, p: peersForMember, a: dyn };
+        ? { t: 'tick', r: room.round, ts: now, p: peersForMember, m: meta, a: dyn }
+        : { t: 'tick', r: room.round, ts: now, p: peersForMember, a: dyn };
       member.ws.send(JSON.stringify(msg));
     }
   }
@@ -746,6 +750,7 @@ export function raceServer(gameOrigin?: string) {
               if (!stalePreAck) {
                 member.pose = pose;
                 member.poseAt = now;
+                member.sampleAt = (member.clock ??= new ArrivalClock()).at(msg.ct, now);
               }
             }
             const minRaceMs = ((room.sim.roadLength - START_S) / MAX_PLAUSIBLE_SPEED) * 1000;
@@ -871,7 +876,7 @@ export function raceServer(gameOrigin?: string) {
               player.sectors = [];
               player.status = 'racing';
               player.pose = undefined;
-              player.poseAt = undefined;
+              player.poseAt = player.sampleAt = undefined;
               player.place = undefined;
               player.timeMs = undefined;
               player.watch = undefined;
