@@ -129,7 +129,7 @@ export class RoadFrame {
 
   hasService(s: number) { return s < TD_MULA_START - 12 || s > TD_MULA_END + 12; }
 
-  onBridge(s: number) { return this.course === 'city' && s > TD_MULA_START - 4 && s < TD_MULA_END + 4; }
+  onBridge(s: number) { return s > TD_MULA_START - 4 && s < TD_MULA_END + 4; }
 
   tunnelAt(s: number) {
     return sections[this.course].find(z => z.kind === 'tunnel' && s >= z.start && s <= z.end);
