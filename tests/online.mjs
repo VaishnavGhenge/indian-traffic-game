@@ -47,6 +47,8 @@ try {
             lateral: gridPosition(1).lateral, s: distance, speed, vLong: speed, vLat: 0, heading: 0,
           }),
           damage: () => 100 - integrity,
+          changeStats: () => { integrity = 24; score = 850; nearMisses = 3; },
+          stats: () => [integrity + '%', Math.round(score).toLocaleString(), String(nearMisses)],
           started: () => state === 'playing' && elapsed > 0.2,
           done: () => raceOver(session.room),
           camera: () => [overhead.camS, sim.player.s, peers[0]?.pose?.s],
@@ -206,7 +208,13 @@ try {
       const [camera, own, peer] = window.raceTest.camera();
       return camera === peer && peer > own + 40;
     });
+    const stats = guest.locator('#spectate-stats');
+    await stats.waitFor();
+    assert.equal(await guest.innerText('#watch-name'), 'Driver 1');
+    const expected = await host.evaluate(() => window.raceTest.stats());
+    assert.deepEqual(await stats.locator('#watch-health, #watch-points, #watch-misses').allInnerTexts(), expected);
     await guest.click('[data-racer="2"]');
+    assert.equal(await stats.isVisible(), false);
     await guest.waitForFunction(() => {
       const [camera, own] = window.raceTest.camera();
       return camera === own;
@@ -216,7 +224,16 @@ try {
       const [camera, , peer] = window.raceTest.camera();
       return camera === peer;
     });
-    console.log('Multiplayer controls, points and spectator camera passed');
+    await stats.waitFor();
+    assert.equal(await guest.innerText('#watch-health'), expected[0]);
+    await host.evaluate(() => window.raceTest.changeStats());
+    await guest.waitForSelector('#watch-health.critical');
+    assert.deepEqual(await stats.locator('#watch-health, #watch-points, #watch-misses').allInnerTexts(), ['24%', '850', '3']);
+    await guest.click('#spectate-results');
+    assert.equal(await stats.isVisible(), false);
+    await guest.click('#spectate-results');
+    await stats.waitFor();
+    console.log('Multiplayer controls, points, spectator camera and driver stats passed');
     await host.waitForSelector('.lan-result-row.winner', { timeout: 65000 });
     const duration = (Date.now() - started) / 1000;
     assert.ok(duration > 33 && duration < 41, `10 FPS finish took ${duration}s`);

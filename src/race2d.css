@@ -527,3 +527,46 @@ body:not(.touch-active) #hud .speedo-cluster {
 .touch-active #hud .speed-val {-webkit-text-stroke:5px #0b0c0e;paint-order:stroke fill;text-shadow:0 3px 0 #0b0c0e}
 .touch-active #hud .speed-unit {color:#fff;text-shadow:0 1px 2px #000,0 0 6px #000}
 .touch-active #hud .draft-tag {text-shadow:0 1px 2px #000,0 0 6px #000}
+
+/* Follow the camera target only while the results sheet is folded away. */
+#end-screen:not(.minimised) ~ #spectate-stats,
+.watching-replay #spectate-stats { display: none; }
+#spectate-stats {
+  position: fixed;
+  z-index: 30;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(390px, 96vw);
+  background: #090b10ed;
+  color: white;
+  border-top: 3px solid var(--yellow);
+  border-radius: 2px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+#spectate-stats header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 12px;
+  background: #ffffff12;
+  font-size: 14px;
+  white-space: nowrap;
+}
+#watch-name { overflow: hidden; text-overflow: ellipsis; color: var(--yellow); }
+#spectate-stats dl {
+  display: grid;
+  grid-template-columns: 1fr .8fr 1.35fr 1.2fr;
+  text-align: center;
+  margin: 7px 0;
+}
+#spectate-stats dl div + div { border-left: 1px solid #ffffff30; }
+#spectate-stats dt { font-size: 10px; text-transform: uppercase; color: #c5cad3; }
+#spectate-stats dd { margin: 0; font-size: clamp(15px, 4vw, 20px); font-weight: 800; line-height: 1.15; }
+#watch-health { color: #70ebac; }
+#watch-health.critical { color: #ff8076; }
+@media (max-height: 480px) {
+  #spectate-stats { left: max(8px, env(safe-area-inset-left)); transform: none; width: min(318px, 96vw); }
+  #spectate-stats dd { font-size: 15px; }
+}

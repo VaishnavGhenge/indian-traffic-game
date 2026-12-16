@@ -6,13 +6,16 @@ import type { TDDifficulty, TDHandling, TDPlayerRideId, TDVehicleKind } from './
 /** 'crashed': wrecked out (body 0%). 'dnf': dropped by the server (post-finish time limit or stale connection). */
 export type RaceStatus = 'racing' | 'finished' | 'crashed' | 'dnf';
 
+/** Client-reported display values only. Never used for classification. */
+type DriverStats = [health: number, points: number, nearMisses: number];
+
 export type Pose = Pick<
   TDPlayer,
   's' | 'lateral' | 'speed' | 'heading' | 'steeringAngle' | 'wheelPhase' | 'braking'
-> & { lean?: number };
+> & { lean?: number; stats?: DriverStats };
 
-/** Compact wire pose: [s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean] */
-export type PoseTuple = [number, number, number, number, number, number, 0 | 1, number];
+/** Compact wire pose: [s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean, stats?] */
+export type PoseTuple = [number, number, number, number, number, number, 0 | 1, number, DriverStats?];
 
 /** Beyond this horizon coasting is visual only. No damage against a stale driver. */
 export const CONTACT_HORIZON_MS = 180;
@@ -38,8 +41,8 @@ export class ArrivalClock {
   }
 }
 
-/** Compact peer tick: [number, s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean, vs?, vl?, poseAgeMs?] */
-export type PeerTick = [number, number, number, number, number, number, number, 0 | 1, number, number?, number?, number?];
+/** Compact peer tick: [number, s, lateral, speed, heading, steeringAngle, wheelPhase, braking(0|1), lean, vs?, vl?, poseAgeMs?, stats?] */
+export type PeerTick = [number, number, number, number, number, number, number, 0 | 1, number, number?, number?, number?, DriverStats?];
 
 /** Static traffic metadata sent once per agent per round:
  * [id, kind, color, helmetColor, jacketColor, direction, wrongSide(0|1), halfW, halfL] */

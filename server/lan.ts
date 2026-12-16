@@ -79,11 +79,14 @@ function sendJson(ws: WebSocket | undefined, msg: LanServerMsg): void {
 
 function parsePoseTuple(raw: unknown, length: number): Pose | undefined {
   if (!Array.isArray(raw) || raw.length < 7) return;
-  const [s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean = 0] = raw as PoseTuple;
+  const [s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean = 0, stats] = raw as PoseTuple;
   if ([s, lateral, speed, heading, steeringAngle, wheelPhase, lean].some(v => typeof v !== 'number' || !Number.isFinite(v))) {
     return;
   }
   return {
+    stats: Array.isArray(stats) && stats.length === 3 &&
+      stats.every(n => Number.isSafeInteger(n) && n >= 0) &&
+      stats[0] <= 100 && stats[1] <= 99999999 && stats[2] <= 99999 ? stats : undefined,
     s: Math.max(0, Math.min(length + 5, s)),
     lateral: Math.max(-25, Math.min(15, lateral)),
     speed: Math.max(0, Math.min(72, speed)),
@@ -408,6 +411,7 @@ export function raceServer(gameOrigin?: string) {
         r2(vs),
         r2(vl),
         poseAgeMs,
+        m.pose.stats,
       ]);
     }
 

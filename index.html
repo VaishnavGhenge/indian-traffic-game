@@ -450,6 +450,15 @@
         <div id="spectate-list" class="spectate-list"></div>
         <button id="spectate-results" type="button" class="spectate-results" aria-pressed="true">Results</button>
       </nav>
+      <aside id="spectate-stats" class="hidden" aria-label="Watched driver statistics">
+        <header><strong id="watch-name"></strong><span id="watch-status"></span></header>
+        <dl>
+          <div><dt>Health</dt><dd id="watch-health"></dd></div>
+          <div><dt>km/h</dt><dd id="watch-speed"></dd></div>
+          <div><dt>Points</dt><dd id="watch-points"></dd></div>
+          <div><dt>Near misses</dt><dd id="watch-misses"></dd></div>
+        </dl>
+      </aside>
     </div>
     <script type="module" src="/src/topdown/main2d.ts"></script>
   </body>

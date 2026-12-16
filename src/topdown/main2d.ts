@@ -300,6 +300,13 @@ const lanResults = document.querySelector<HTMLDivElement>('#lan-results')!;
 const lanWinner = document.querySelector<HTMLParagraphElement>('#lan-winner')!;
 const endCollapse = document.querySelector<HTMLButtonElement>('#end-collapse')!;
 const spectateBar = document.querySelector<HTMLElement>('#spectate-bar')!;
+const spectateStats = document.querySelector<HTMLElement>('#spectate-stats')!;
+const watchName = document.querySelector<HTMLElement>('#watch-name')!;
+const watchStatus = document.querySelector<HTMLElement>('#watch-status')!;
+const watchHealth = document.querySelector<HTMLElement>('#watch-health')!;
+const watchSpeed = document.querySelector<HTMLElement>('#watch-speed')!;
+const watchPoints = document.querySelector<HTMLElement>('#watch-points')!;
+const watchMisses = document.querySelector<HTMLElement>('#watch-misses')!;
 const spectateList = document.querySelector<HTMLDivElement>('#spectate-list')!;
 const spectateResults = document.querySelector<HTMLButtonElement>('#spectate-results')!;
 
@@ -387,6 +394,7 @@ function makePoseTuple(): PoseTuple {
     Math.round(p.wheelPhase * 100) / 100,
     p.braking ? 1 : 0,
     Math.round(p.lean * 1000) / 1000,
+    [integrity, Math.round(score), nearMisses],
   ];
 }
 
@@ -408,8 +416,8 @@ function applyLanTick(round: number, peerTicks: PeerTick[], meta: AgentMeta[] | 
 
   // 1. Update peer targets for 60fps dead-reckoning
   for (let i = 0; i < peerTicks.length; i++) {
-    const [num, s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean, vs, vl, ageMs = 0] = peerTicks[i];
-    const pose: Pose = { s, lateral, speed, heading, steeringAngle, wheelPhase, braking: braking === 1, lean };
+    const [num, s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean, vs, vl, ageMs = 0, stats] = peerTicks[i];
+    const pose: Pose = { s, lateral, speed, heading, steeringAngle, wheelPhase, braking: braking === 1, lean, stats };
     const pvs = vs ?? speed * Math.cos(heading);
     const pvl = vl ?? speed * Math.sin(heading);
     peerTargets.set(num, { pose, vs: pvs, vl: pvl, rxAt: now, poseAge: ageMs / 1000 });
@@ -1081,6 +1089,7 @@ function resetSpectate(): void {
   setSpectateTarget(null, false);
   setResultsMinimised(false);
   spectateBar.classList.add('hidden');
+  spectateStats.classList.add('hidden');
   endCollapse.classList.add('hidden');
   spectateList.replaceChildren();
   lanWinner.classList.add('hidden');
@@ -1101,6 +1110,22 @@ function cycleSpectate(step: 1 | -1): void {
   if (session) refreshSpectate(session.room);
 }
 
+function updateSpectateStats(driver?: Racer): void {
+  spectateStats.classList.toggle('hidden', !driver?.pose);
+  if (!driver?.pose) return;
+  const { stats, speed, s } = driver.pose;
+  const health = driver.status === 'crashed' ? 0 : stats?.[0];
+  watchName.textContent = driver.name;
+  watchStatus.textContent = driver.status === 'racing'
+    ? `${(Math.max(0, sim.roadLength - s) / 1000).toFixed(2)} km left`
+    : racerOutcome(driver);
+  watchHealth.textContent = health === undefined ? '—' : `${health}%`;
+  watchHealth.classList.toggle('critical', health !== undefined && health <= 30);
+  watchSpeed.textContent = driver.status === 'racing' ? String(Math.round(speed * 3.6)) : '—';
+  watchPoints.textContent = stats ? stats[1].toLocaleString() : '—';
+  watchMisses.textContent = stats ? String(stats[2]) : '—';
+}
+
 function refreshSpectate(room: RoomView): void {
   if (!isSpectating()) {
     if (!spectateBar.classList.contains('hidden')) resetSpectate();
@@ -1118,6 +1143,8 @@ function refreshSpectate(room: RoomView): void {
       .sort((a, b) => (b.pose?.s ?? 0) - (a.pose?.s ?? 0))[0];
     setSpectateTarget(leader?.number ?? current?.number ?? candidates[0]?.number ?? null, false);
   }
+
+  updateSpectateStats(room.racers.find(r => r.number === spectateTarget));
 
   // Update chips in place so a click is never lost to a rebuild
   const seen = new Set<number>();
