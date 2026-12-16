@@ -157,6 +157,10 @@ try {
   }
   await host.click('#lan-start');
   if (local2d) await Promise.all(pages.map(page => page.waitForFunction(() => window.raceTest.started())));
+  // The live server acknowledges Start asynchronously. Lobby key presses are ignored.
+  if (live && !process.env.RACE_PATH) await Promise.all(pages.map(page =>
+    page.waitForFunction(() => document.querySelector('#race-ping')?.offsetWidth &&
+      document.querySelector('#hud-clock').textContent !== '00:00.0')));
   await Promise.all(pages.map(page => page.keyboard.down('w')));
   for (let i = 0; i < 150 && ticks.size < 2; i++) await wait(100);
   assert.deepEqual(errors, []);
