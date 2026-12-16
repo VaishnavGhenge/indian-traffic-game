@@ -4,7 +4,7 @@ import { DRIVER_COLORS } from './RaceGrid';
 import { drawMotorcycle } from './Motorcycle';
 import { drawPanels, drawFracture } from './VehiclePanels';
 import { courses, dark, wet, type Course } from './Courses';
-import { prepareTerrain, rockFace, drawRock, drawValley, drawPanorama, portalTerrain } from './TerrainArt';
+import { prepareTerrain, rockFace, drawValley, drawPanorama, portalTerrain } from './TerrainArt';
 import { canopy, roadGrain } from './RoadArt';
 import type { Pose, Racer } from './LanProtocol';
 import { drawMirror, drawBikeCockpit, drawCarCockpit, drawTraffic, tone, type CockpitState, type MirrorItem, type Project } from './FirstPersonArt';
@@ -2506,99 +2506,236 @@ export class TopDownRenderer {
         ctx.lineTo(samples[0].x, samples[0].y);
       }
       for (let i = 1; i < samples.length; i++) ctx.lineTo(samples[i].x, samples[i].y);
-      if (high >= passEnd - 1) {
-        ctx.lineTo(outside, samples[samples.length - 1].y - 14);
-      } else {
-        ctx.lineTo(outside, samples[samples.length - 1].y);
-      }
+      // Extend valley clip cleanly to the top of the horizon band so base canvas never peeks through
+      const topCapY = Math.min(samples[samples.length - 1].y, this.horizon * h);
+      ctx.lineTo(samples[samples.length - 1].x, topCapY);
+      ctx.lineTo(outside, topCapY);
       ctx.closePath();
       ctx.clip();
 
-      // 1. Seamless Gemini Sahyadri valley panorama aligned with the horizon.
+      // 1. Seamless Gemini Sahyadri valley panorama aligned with the horizon (for drop-off sides).
       drawValley(ctx, w, h, heading, this.horizon * h, this.night, this.rainy);
 
-      // 2. Continuous mountainside escarpment directly beneath the ENTIRE outer road edge
-      // extending deep into the valley mist so the curving highway never shows a hollow arch.
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      const skirtBottom: Array<[number, number]> = [];
-      for (const pt of samples) {
-        const drop = Math.max(h * 0.36, pt.z * (22 + 3.2 * Math.sin(pt.s * .07) + 2.0 * Math.cos(pt.s * .19)));
-        const bx = pt.x + side * Math.max(20, pt.z * 8.5);
-        const by = pt.y + drop;
-        skirtBottom.push([bx, by]);
-        minX = Math.min(minX, pt.x, bx);
-        maxX = Math.max(maxX, pt.x, bx);
-        minY = Math.min(minY, pt.y);
-        maxY = Math.max(maxY, by);
-      }
+      const isMountainSide = (s: number) => sections.hills.some(
+        z => z.kind === 'hairpin' && z.direction === side && s >= z.start - 35 && s <= z.end + 35,
+      );
 
-      if (maxX > minX && maxY > minY) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(samples[0].x, samples[0].y - 1);
-        for (let i = 1; i < samples.length; i++) ctx.lineTo(samples[i].x, samples[i].y - 1);
-        for (let i = skirtBottom.length - 1; i >= 0; i--) ctx.lineTo(skirtBottom[i][0], skirtBottom[i][1]);
-        ctx.closePath();
-        ctx.clip();
-
-        drawRock(ctx, minX - 20, minY - 12, (maxX - minX) + 40, (maxY - minY) + 24, false, this.night, this.rainy);
-
-        // Blend lower edge of mountainside softly into misty forested valley atmosphere.
-        const slopeFade = ctx.createLinearGradient(0, minY, 0, maxY);
-        if (this.night) {
-          slopeFade.addColorStop(0, 'rgba(10, 20, 34, 0.35)');
-          slopeFade.addColorStop(0.65, 'rgba(12, 24, 38, 0.65)');
-          slopeFade.addColorStop(1, 'rgba(14, 28, 44, 0.88)');
-        } else if (this.rainy) {
-          slopeFade.addColorStop(0, 'rgba(42, 56, 62, 0.25)');
-          slopeFade.addColorStop(0.7, 'rgba(78, 96, 102, 0.52)');
-          slopeFade.addColorStop(1, 'rgba(116, 134, 140, 0.72)');
-        } else {
-          slopeFade.addColorStop(0, 'rgba(34, 48, 34, 0.16)');
-          slopeFade.addColorStop(0.6, 'rgba(48, 72, 54, 0.38)');
-          slopeFade.addColorStop(1, 'rgba(98, 128, 114, 0.68)');
-        }
-        ctx.fillStyle = slopeFade;
-        ctx.fillRect(minX - 20, minY - 12, (maxX - minX) + 40, (maxY - minY) + 24);
-        ctx.restore();
-      }
-
-      // 3. Stone masonry ghat retaining wall hugging the immediate underside of the road deck.
+      // 2. On the OUTSIDE (valley drop-off) segments, draw a crisp stone-masonry retaining wall
+      // with a soft feathered shadow gradient into the misty Sahyadri valley (no stretched rock).
       for (let i = samples.length - 1; i > 0; i--) {
         const a = samples[i - 1], b = samples[i];
+        const midS = (a.s + b.s) * .5;
+        if (isMountainSide(midS)) continue;
         if (Math.max(a.x, b.x) < -a.z * 2 || Math.min(a.x, b.x) > w + a.z * 2) continue;
-        const wallA = Math.max(2, a.z * (fp ? 2.1 : 2.6));
-        const wallB = Math.max(2, b.z * (fp ? 2.1 : 2.6));
+        const wallA = Math.max(2, a.z * (fp ? 1.8 : 2.1));
+        const wallB = Math.max(2, b.z * (fp ? 1.8 : 2.1));
+        const skirtA = wallA + Math.max(8, a.z * 5.2);
+        const skirtB = wallB + Math.max(8, b.z * 5.2);
+
+        // Soft feathered embankment shadow beneath the retaining wall (melts smoothly into valley)
+        const shadowGrad = ctx.createLinearGradient(0, Math.min(a.y + wallA, b.y + wallB), 0, Math.max(a.y + skirtA, b.y + skirtB));
+        shadowGrad.addColorStop(0, this.night ? 'rgba(6, 14, 24, 0.72)' : this.rainy ? 'rgba(32, 44, 50, 0.52)' : 'rgba(30, 46, 32, 0.56)');
+        shadowGrad.addColorStop(0.55, this.night ? 'rgba(8, 18, 30, 0.32)' : this.rainy ? 'rgba(48, 64, 72, 0.22)' : 'rgba(42, 62, 44, 0.24)');
+        shadowGrad.addColorStop(1, 'rgba(42, 62, 44, 0)');
+        ctx.fillStyle = shadowGrad;
+        ctx.beginPath();
+        ctx.moveTo(a.x + side * a.z * .2, a.y + wallA - 1);
+        ctx.lineTo(b.x + side * b.z * .2, b.y + wallB - 1);
+        ctx.lineTo(b.x + side * b.z * 1.4, b.y + skirtB);
+        ctx.lineTo(a.x + side * a.z * 1.4, a.y + skirtA);
+        ctx.closePath();
+        ctx.fill();
+
         const lit = side > 0;
-        // Masonry wall body
+        // Crisp weathered stone-masonry retaining wall body
         ctx.fillStyle = this.night
           ? (lit ? '#1c2734' : '#141e29')
           : this.rainy
             ? (lit ? '#576064' : '#434c51')
-            : (lit ? '#7e7667' : '#5e5b52');
+            : (lit ? '#7d7566' : '#5f5c53');
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
-        ctx.lineTo(b.x + side * b.z * .25, b.y + wallB);
-        ctx.lineTo(a.x + side * a.z * .25, a.y + wallA);
+        ctx.lineTo(b.x + side * b.z * .22, b.y + wallB);
+        ctx.lineTo(a.x + side * a.z * .22, a.y + wallA);
         ctx.closePath();
         ctx.fill();
 
-        // Subtle concrete road-deck coping lip casting a thin shadow onto the wall.
-        ctx.fillStyle = this.night ? '#2c3948' : this.rainy ? '#7e8688' : '#b4ab98';
+        // Concrete road-deck coping lip
+        ctx.fillStyle = this.night ? '#2c3948' : this.rainy ? '#7e8688' : '#b2aa97';
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
-        ctx.lineTo(b.x, b.y + Math.max(1, b.z * .32));
-        ctx.lineTo(a.x, a.y + Math.max(1, a.z * .32));
+        ctx.lineTo(b.x, b.y + Math.max(1, b.z * .28));
+        ctx.lineTo(a.x, a.y + Math.max(1, a.z * .28));
         ctx.closePath();
         ctx.fill();
 
-        // Periodic stone buttress ribs every ~9m for structural realism.
+        // Periodic stone buttress ribs every ~9m
         if (Math.floor(a.s / 9) !== Math.floor(b.s / 9) && a.z > 2.2) {
-          ctx.fillStyle = this.night ? '#111924' : 'rgba(26, 32, 30, 0.34)';
-          ctx.fillRect(a.x - a.z * .08, a.y + a.z * .25, a.z * .22, wallA * .9);
+          ctx.fillStyle = this.night ? '#111924' : 'rgba(24, 30, 28, 0.34)';
+          ctx.fillRect(a.x - a.z * .08, a.y + a.z * .24, a.z * .22, wallA * .88);
         }
+      }
+
+      // 3. On the INSIDE of each hairpin, fill the mountain spur with solid forested Sahyadri
+      // highland terrain and world-anchored 2.5D canopy trees so the inside of a bend reads
+      // as a solid wooded mountain peak rather than a hollow valley behind a thin cliff wall.
+      if (!fp) {
+        const prevShade = this.shade;
+        this.shade = this.night ? (this.rainy ? .38 : .45) : this.rainy ? .82 : 1;
+        const tiles = this.treeTiles();
+        const lateral = side > 0 ? -1.1 : this.serviceClosed ? -15.4 : TD_SERVICE_OUTER - .5;
+        for (const zone of sections.hills) {
+          if (zone.kind !== 'hairpin' || zone.direction !== side) continue;
+          const z0 = zone.start - 35, z1 = zone.end + 35;
+          // Skip distant future hairpins near the horizon so they never draw a thin green bar across the current valley
+          if (z0 > this.eye + 135) continue;
+          const zLow = Math.max(low, z0), zHigh = Math.min(high, z1);
+          if (zHigh <= zLow + 2) continue;
+
+          const spurPts: Array<{ s: number; x: number; y: number; z: number }> = [];
+          for (let s = zLow; s < zHigh; s += 4) {
+            const [x, y] = point(s);
+            spurPts.push({ s, x, y, z: this.scaleAt(s) });
+          }
+          {
+            const [x, y] = point(zHigh);
+            spurPts.push({ s: zHigh, x, y, z: this.scaleAt(zHigh) });
+          }
+
+          const firstPt = spurPts[0], lastPt = spurPts[spurPts.length - 1];
+          const minY = spurPts.reduce((m, p) => Math.min(m, p.y), h);
+          const nearBottom = zLow > z0 + 1;
+          const farOffscreen = zHigh < z1 - 1 || (lastPt.x - w * .5) * side > w * .38;
+          const maxY = nearBottom ? Math.max(h + 40, firstPt.y + 40) : Math.max(firstPt.y, lastPt.y) + 20;
+
+          // Build organic undulating outer hillside ridge when start/end of spur is visible on screen
+          const ridgeEdge = (anchor: { x: number; y: number; z: number }, upward: boolean) => {
+            const pts: Array<[number, number]> = [];
+            for (let k = 1; k <= 8; k++) {
+              const t = k / 8;
+              const rx = anchor.x + (outside - anchor.x) * t;
+              const slope = upward ? -t * Math.min(110, anchor.z * 9) : t * Math.min(90, anchor.z * 8);
+              const wave = Math.sin(k * 1.45 + zone.start) * Math.min(18, anchor.z * 1.6);
+              pts.push([rx, anchor.y + slope + wave]);
+            }
+            return pts;
+          };
+          const nearRidge = !nearBottom ? ridgeEdge(firstPt, false) : [];
+          const farRidge = !farOffscreen ? ridgeEdge(lastPt, false) : [];
+
+          // Solid mountain plateau polygon bounded strictly to this hairpin's depth span
+          ctx.save();
+          ctx.beginPath();
+          if (nearBottom) {
+            ctx.moveTo(outside, h + 60);
+            ctx.lineTo(firstPt.x, h + 60);
+            ctx.lineTo(firstPt.x, firstPt.y);
+          } else {
+            ctx.moveTo(firstPt.x, firstPt.y);
+          }
+          for (let i = 1; i < spurPts.length; i++) ctx.lineTo(spurPts[i].x, spurPts[i].y);
+          if (farOffscreen) {
+            ctx.lineTo(outside, lastPt.y);
+          } else {
+            for (const [rx, ry] of farRidge) ctx.lineTo(rx, ry);
+          }
+          if (nearBottom) {
+            ctx.lineTo(outside, h + 60);
+          } else {
+            for (let i = nearRidge.length - 1; i >= 0; i--) ctx.lineTo(nearRidge[i][0], nearRidge[i][1]);
+          }
+          ctx.closePath();
+          ctx.clip();
+
+          // Warm golden-hour forested Sahyadri mountain surface gradient
+          const hillGrad = ctx.createLinearGradient(
+            side > 0 ? w * .38 : w * .62,
+            minY,
+            side > 0 ? w : 0,
+            maxY,
+          );
+          if (this.night) {
+            hillGrad.addColorStop(0, '#192a2c');
+            hillGrad.addColorStop(0.5, '#122026');
+            hillGrad.addColorStop(1, '#0b151e');
+          } else if (this.rainy) {
+            hillGrad.addColorStop(0, '#4d614e');
+            hillGrad.addColorStop(0.5, '#3b4e42');
+            hillGrad.addColorStop(1, '#2b3c35');
+          } else {
+            hillGrad.addColorStop(0, '#627342');
+            hillGrad.addColorStop(0.38, '#465d38');
+            hillGrad.addColorStop(0.75, '#334a30');
+            hillGrad.addColorStop(1, '#243726');
+          }
+          ctx.fillStyle = hillGrad;
+          ctx.fillRect(0, Math.max(0, minY - 40), w, maxY - Math.max(0, minY - 40) + 80);
+
+          // Soft painterly sunlit hill contour bands following the mountain curvature
+          for (let band = 0; band < 3; band++) {
+            const offsetM = 8 + band * 13;
+            ctx.beginPath();
+            for (let i = 0; i < spurPts.length; i++) {
+              const p = spurPts[i];
+              const wave = Math.sin(p.s * .07 + band * 1.9) * 3.5;
+              const bx = p.x + side * p.z * (offsetM + wave);
+              const by = p.y + p.z * (band * 1.5);
+              if (i === 0) ctx.moveTo(bx, by); else ctx.lineTo(bx, by);
+            }
+            ctx.lineTo(outside, lastPt.y + 20);
+            ctx.lineTo(outside, nearBottom ? h + 60 : firstPt.y);
+            ctx.closePath();
+            ctx.fillStyle = this.night
+              ? ['rgba(20,38,44,0.32)', 'rgba(14,26,34,0.36)', 'rgba(10,18,28,0.40)'][band]
+              : this.rainy
+                ? ['rgba(60,78,66,0.32)', 'rgba(46,62,54,0.34)', 'rgba(34,48,44,0.38)'][band]
+                : ['rgba(94,112,60,0.28)', 'rgba(60,84,48,0.32)', 'rgba(38,60,38,0.36)'][band];
+            ctx.fill();
+          }
+
+          // World-anchored dense multi-row stylized Sahyadri forest covering the mountaintop
+          const sMinTree = Math.max(z0 + 3, Math.floor((zLow - 10) / 6) * 6);
+          const sMaxTree = Math.min(z1 - 3, Math.ceil(zHigh / 6) * 6);
+          for (let s = sMaxTree; s >= sMinTree; s -= 6) {
+            const z = this.scaleAt(Math.max(this.camS - this.depth * .42, s));
+            if (z < 1.1) continue;
+            const ramp = Math.max(0, Math.min(1, (s - z0) / 38, (z1 - s) / 38));
+            if (ramp < .12) continue;
+            const baseElev = ramp * 8.2;
+            for (let row = 0; row < 6; row++) {
+              const hash = Math.abs(Math.imul(s * 17 + row * 101, 1597334677));
+              const jitterS = ((hash % 11) / 11 - .5) * 4.5;
+              const ts = Math.max(z0 + 2, Math.min(z1 - 2, s + jitterS));
+              const depthM = 3.8 + row * 7.4 + ((hash >> 4) % 9) * .6;
+              const elev = baseElev + Math.min(11, row * 2.0);
+              const [tx, ty] = this.toScreen(this.route.x(ts) + lateral + side * depthM, ts, elev);
+              const tz = this.scaleAt(Math.max(this.camS - this.depth * .42, ts));
+              const sz = tz * (5.8 + ((hash >> 8) % 7) * .55) * (.58 + .42 * ramp);
+              if (tx + sz < -20 || tx - sz > w + 20 || ty + sz < -20 || ty - sz > h + 40) continue;
+              // Soft dappled shadow beneath each hilltop canopy
+              ctx.fillStyle = this.night ? 'rgba(4,10,18,0.32)' : 'rgba(18,30,20,0.16)';
+              ctx.beginPath();
+              ctx.ellipse(tx + side * sz * .06, ty + sz * .24, sz * .44, sz * .26, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.drawImage(tiles[hash % 3], tx - sz * .5, ty - sz * .62, sz, sz);
+            }
+          }
+
+          ctx.restore();
+
+          // Soft wooded tree-line crowning any visible spur transition edge (breaks up ridge silhouettes)
+          for (const [ridgePts, anchorZ] of [[nearRidge, firstPt.z], [farRidge, lastPt.z]] as const) {
+            for (let i = 0; i < ridgePts.length; i++) {
+              const [rx, ry] = ridgePts[i];
+              if (rx < -80 || rx > w + 80) continue;
+              const sz = Math.max(24, anchorZ * (5.2 + (i % 3) * 1.1));
+              ctx.drawImage(tiles[(i + Math.round(zone.start)) % 3], rx - sz * .5, ry - sz * .62, sz, sz);
+            }
+          }
+        }
+        this.shade = prevShade;
       }
 
       ctx.restore();
