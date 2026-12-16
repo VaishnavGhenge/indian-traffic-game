@@ -122,6 +122,8 @@ export class TopDownRenderer {
   }
 
   resize(): void {
+    // A hidden canvas reports 0×0. Keep the last size rather than dividing by zero.
+    if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;
     this.dpr = Math.min(window.devicePixelRatio || 1, this.budget);
     this.resized=true;
     this.width = this.canvas.clientWidth;

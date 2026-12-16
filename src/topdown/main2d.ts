@@ -9,6 +9,7 @@ import { Career, specials, prices, upgrades, type Upgrade } from './Career';
 import { courses, skies, wet, type Course, type Sky } from './Courses';
 import { loadChoices, saveChoices, type Camera2D } from './Preferences';
 import { RaceMinimap, type MinimapRacer } from './RaceMinimap';
+import { AttractRun } from './Attract';
 import { Rivals } from './Rivals';
 import '../style.css';
 import '../race2d.css';
@@ -144,6 +145,9 @@ let soloHandling: TDHandling = savedChoices.handling ?? 'easy';
 const sim = new Drive2DSim(selectedRide);
 const overhead = new TopDownRenderer(canvas);
 const renderer: GameRenderer = overhead;
+/** The self-driving race behind the setup screen. Created on the first menu frame. */
+let attract: AttractRun | undefined;
+let attractAt = 0;
 const cameraSwitches = document.querySelectorAll<HTMLInputElement>('[data-steady-camera]');
 const systemMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 function syncCameraSwitches() {
@@ -661,10 +665,22 @@ function refreshEvent() {
   minimap.setRoute(sim.roadLength, sim.course === 'hills' ? s => route.x(s)+mapOffset(s) : route.x);
   courseSelect.value = sim.course;
   skySelect.value = sim.sky;
+  attract?.retarget(sim.course, sim.sky, demoRide());
   document.querySelectorAll('.route-shield').forEach(el => el.textContent = route.code);
   document.querySelector('.board-origin')!.textContent = 'River Bridge → ' + route.name;
   document.querySelector('.board-distance')!.textContent = route.detail;
   document.querySelector('.board-km strong')!.textContent = (sim.roadLength / 1000).toFixed(1);
+  const stops = ['River Bridge', ...route.detail.split(' · ').filter(stop => !/^river bridge$/i.test(stop)), route.name];
+  document.querySelector('.route-strip')!.replaceChildren(...stops.map((stop, i) => {
+    const li = document.createElement('li');
+    li.textContent = stop;
+    if (i === stops.length - 1) {
+      const km = document.createElement('small');
+      km.textContent = (sim.roadLength / 1000).toFixed(1) + ' km';
+      li.append(km);
+    }
+    return li;
+  }));
   document.querySelector('.navigation-strip')!.setAttribute('aria-label', 'Route to ' + route.name);
   document.querySelector('.nav-dest')!.textContent = route.name;
   markers.forEach((m,i) => {
@@ -1227,7 +1243,7 @@ function acceptRoom(room: RoomView): void {
 
     lanStart.classList.toggle('hidden', !room.host);
     lanStart.disabled = !canStart;
-    lanStart.innerHTML = `${room.round ? 'Start next race' : 'Start race'} <span aria-hidden="true">→</span>`;
+    lanStart.textContent = room.round ? 'Start next race' : 'Start race';
 
     lanReady.classList.toggle('hidden', room.host);
     lanReady.disabled = running && me?.status === 'racing';
@@ -1259,13 +1275,13 @@ function acceptRoom(room: RoomView): void {
       // Non-host: "Race again" just marks ready for the next round
       restartBtn.disabled = !!me?.ready;
       if (me?.ready) restartBtn.textContent = 'Ready ✓ Waiting for host…';
-      else restartBtn.textContent = 'Ready for next race →';
+      else restartBtn.textContent = 'Ready for next race';
     } else {
       restartBtn.disabled = !canStart;
       if (!running && room.racers.length >= 2 && notReady.length) {
         restartBtn.textContent = `Waiting for ${notReady.length} ${notReady.length === 1 ? 'driver' : 'drivers'}…`;
       } else {
-        restartBtn.textContent = next + ' →';
+        restartBtn.textContent = next;
       }
     }
     lobbyBtn.classList.toggle('hidden', false);
@@ -1529,9 +1545,9 @@ function leaveLan(message?: string): void {
   for (const button of vehicleBtns) button.disabled = false;
   restartBtn.classList.remove('hidden');
   restartBtn.disabled = false;
-  restartBtn.innerHTML = 'Drive again <span aria-hidden="true">→</span>';
+  restartBtn.textContent = 'Drive again';
   lobbyBtn.classList.add('hidden');
-  menuBtn.textContent = 'Back to route board';
+  menuBtn.textContent = 'Back to menu';
   setLanError(message ?? null);
   backToMenu();
 }
@@ -1713,6 +1729,8 @@ document.getElementById('race-retry')!.addEventListener('click', () => { resumeS
 document.getElementById('race-menu')!.addEventListener('click', () => { resumeSolo(); backToMenu(); });
 
 function startRun(): void {
+  // Leave the poster before the start screen hides, so the canvas never measures 0×0.
+  placeCanvas(false);
   closeSetupDialogs();
   stopReplay();
   replay = new RaceReplay();
@@ -1788,6 +1806,18 @@ function startRun(): void {
   endScreen.classList.add('hidden');
   hud.classList.remove('hidden');
   state = 'playing';
+  showKeyHints();
+}
+
+/** Keyboard hints fade after the opening seconds, and stay away once the keys are known. */
+function showKeyHints(): void {
+  let races = 0;
+  try { races = Number(localStorage.getItem('rush-races-2d')) || 0; } catch { /* Session only */ }
+  try { localStorage.setItem('rush-races-2d', String(races + 1)); } catch { /* Session only */ }
+  hud.classList.remove('keys-fresh');
+  hud.classList.toggle('keys-known', races >= 3);
+  void hud.offsetWidth;
+  hud.classList.add('keys-fresh');
 }
 
 function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
@@ -1807,9 +1837,9 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
   } else {
     restartBtn.classList.remove('hidden');
     restartBtn.disabled = false;
-    restartBtn.innerHTML = 'Drive again <span aria-hidden="true">→</span>';
+    restartBtn.textContent = 'Drive again';
     lobbyBtn.classList.add('hidden');
-    menuBtn.textContent = 'Back to route board';
+    menuBtn.textContent = 'Back to menu';
   }
   state = outcome === 'finished' ? 'finished' : 'crashed';
   if (outcome === 'finished') overhead.finishAt = performance.now();
@@ -1859,7 +1889,7 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout'): void {
     if (place) order.splice(place - 1, 0, 'You');
     const { earned, best, messages, result } = career.finish(eventKey, sim.spec, elapsed, score, sim.player.s - 16,
       finished, place === 1 && finished, integrity >= 90, tour, order, nearMisses);
-    if (tour) restartBtn.textContent = finished ? 'Continue career →' : 'Retry round →';
+    if (tour) restartBtn.textContent = finished ? 'Continue career' : 'Retry round';
     summary.replaceChildren();
     if (result) {
       const rows = Object.entries(result.points).sort((a,b) => b[1] - a[1])
@@ -1950,11 +1980,15 @@ function updateRideCard(ride: TDPlayerRideId): void {
     const id = button.dataset.car as TDPlayerRideId;
     const car = activeTab === 'lan' ? TD_PLAYER_SPECS[id] : career.build(id);
     button.querySelector('small')!.textContent = Math.round(car.maxSpeedKmh) + ' km/h';
+    button.querySelector<HTMLElement>('.paint-chip')!.style.setProperty('--paint', car.paint);
   }
   document.getElementById('ride-choice')!.textContent = pSpec.name;
+  attract?.retarget(sim.course, sim.sky, pSpec.id);
   const preview = document.getElementById('ride-preview')!;
-  const art = picker.querySelector('.vehicle-btn.active svg');
-  preview.replaceChildren(...(art ? [art.cloneNode(true)] : []));
+  const chip = document.createElement('i');
+  chip.className = 'paint-chip';
+  chip.style.setProperty('--paint', pSpec.paint);
+  preview.replaceChildren(chip);
   const vSpec = TD_VEHICLE_SPECS[pSpec.kind];
   specName.textContent = activeTab !== 'lan' && specials[soloCar] ? pSpec.name : vSpec.name;
   specDrive.textContent = pSpec.drivetrain.toUpperCase();
@@ -2398,15 +2432,61 @@ sim.reset(selectedDiff, false);
 let nearbyTraffic = 0;
 let lastTrafficSample = 0;
 let lastTime = performance.now();
+// The setup screen shows a race that drives itself, inside the poster area.
+const poster = document.querySelector<HTMLElement>('.race-poster')!;
+const canvasSlot = document.createComment('game canvas');
+canvas.before(canvasSlot);
+function demoRide(): TDPlayerRideId {
+  return activeTab === 'lan' ? selectedRide : career.build(soloCar).id;
+}
+function placeCanvas(menu: boolean): void {
+  if (menu === (canvas.parentElement === poster)) return;
+  if (menu) poster.prepend(canvas);
+  else {
+    canvasSlot.after(canvas);
+    canvas.style.opacity = '';
+    overhead.showNames = display.prefs.names;
+  }
+  canvas.classList.toggle('attract-canvas', menu);
+}
+function runAttract(now: number): void {
+  placeCanvas(true);
+  if (!canvas.clientWidth || !canvas.clientHeight) return;
+  attract ??= new AttractRun(sim.course, sim.sky, demoRide());
+  const dt = Math.min(0.1, Math.max(0, (now - attractAt) / 1000));
+  attractAt = now;
+  if (systemMotion.matches) {
+    // Reduced motion: hold one frame a few seconds after the start.
+    if (attract.fade >= 0) {
+      attract.restart();
+      attract.fade = -1;
+    }
+    while (attract.elapsed < 5) attract.step(1 / 60);
+  } else {
+    const steps = Math.ceil(dt * 60);
+    for (let i = 0; i < steps; i++) attract.step(dt / steps);
+  }
+  // The player's saved view stays as it is. The menu always watches from behind.
+  const mode = overhead.cameraMode;
+  overhead.setCamera('chase');
+  overhead.showMirror = false;
+  overhead.showNames = false;
+  overhead.opening = 0;
+  canvas.style.opacity = String(1 - attract.dim);
+  renderer.render(attract.sim, systemMotion.matches ? 0 : dt, now, attract.racers, false);
+  overhead.setCamera(mode);
+}
+
 function loop(now: number): void {
   requestAnimationFrame(loop);
   if (document.hidden || pauseDialog.open || (display.dialog.open && (!session || state === 'menu'))) return;
-  // The full-screen setup artwork covers the track. Avoid drawing behind it.
   if (state === 'menu' && !finalPose) {
     lastTime = fpsWindowStart = now;
     fpsFrames = 0;
+    runAttract(now);
     return;
   }
+  placeCanvas(false);
   if (session && state === 'playing') probePing(now);
   // Bound catch-up after a long stall. Never simulate time spent in the countdown.
   const from = session && state === 'playing' && now >= countdownAt ? Math.max(lastTime, countdownAt) : lastTime;
@@ -2553,7 +2633,7 @@ function loop(now: number): void {
         id: 'ghost',
         label: 'GST',
         s: activeGhost.pose?.s ?? 0,
-        color: '#67e8f9',
+        color: '#cfc8b8',
         isGhost: true,
         status: 'racing',
       });

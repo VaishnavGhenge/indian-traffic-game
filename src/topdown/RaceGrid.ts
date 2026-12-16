@@ -1,7 +1,9 @@
 import { TD_FORWARD_LANES } from './TopDownTypes';
 
+// Car paints seen on the road: Nexa blue, fire red, truck orange, truck-art pink,
+// auto-rickshaw green, copper, silver and pearl white. Yellow stays the local driver's.
 export const DRIVER_COLORS = [
-  '#38bdf8', '#fb7185', '#ff8a4c', '#f472d0', '#a78bfa', '#34d399', '#d1ec53', '#eef2ff',
+  '#3fa7e0', '#e5484d', '#f08a24', '#e05fa0', '#46b563', '#c58a4a', '#9aa3ad', '#f2efe6',
 ] as const;
 export const ROOM_CAPACITY = DRIVER_COLORS.length;
 

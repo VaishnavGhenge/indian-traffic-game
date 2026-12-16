@@ -20,7 +20,7 @@
 #pause-race {
   position:fixed; z-index:25; pointer-events:auto; width:44px; height:44px;
   top:98px; right:24px; border-radius:3px; background:#0a0c11f5;
-  color:white; font:bold 20px system-ui; border:1px solid #ffffff42;
+  color:white; font:bold 20px var(--body); border:1px solid #ffffff42;
 }
 #hud .navigation-strip, #hud .speedo-cluster, #hud .metric-chip {
   background:#080a0ff5; border:1px solid #ffffff35; border-radius:3px; box-shadow:0 4px 12px #0003;
@@ -60,7 +60,7 @@
   flex:1 1 0;height:44px;min-width:44px;padding:0 0 var(--depth);border-radius:4px;
   backdrop-filter:none;-webkit-backdrop-filter:none;border:1px solid var(--rim);
   background:linear-gradient(#ffffff12,#0002 75%),var(--face);color:#fff;
-  font:800 10px/1 system-ui;letter-spacing:.03em;text-transform:uppercase;
+  font:800 10px/1 var(--body);letter-spacing:.03em;text-transform:uppercase;
   box-shadow:inset 0 1px #ffffff40,inset 0 calc(-1 * var(--depth)) var(--edge),0 2px 4px #0008;
   transition:none;transform:none;
 }
@@ -73,7 +73,7 @@
 #touch-controls .touch-steer-fallback svg {display:block;width:34px;height:24px;margin:auto;fill:currentColor;pointer-events:none}
 #touch-controls [data-drive=right] svg {transform:scaleX(-1)}
 #touch-controls [data-drive=brake] {--face:#c81c32;--edge:#680819;--rim:#ff9da6}
-#touch-controls small {display:block;font:650 10px/1.1 system-ui;text-transform:none;letter-spacing:0}
+#touch-controls small {display:block;font:650 10px/1.1 var(--body);text-transform:none;letter-spacing:0}
 #touch-controls #touch-gas {--face:#037655;--edge:#00432d;--rim:#79ffcc}
 #touch-controls .race-pedals button {
   background:repeating-linear-gradient(120deg,#ffffff0d 0 3px,transparent 3px 8px),linear-gradient(#ffffff0d,#0002),var(--face)
@@ -111,7 +111,7 @@
   gap:10px;
   padding:0 12px;
   border:1px solid #ffffff26;
-  border-radius:10px;
+  border-radius:2px;
   background:#ffffff08;
   font:600 14px var(--body);
   cursor:pointer;
@@ -122,7 +122,7 @@
 
 .event-grid,.career-tools { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px }
 .event-grid label { display:grid;gap:5px;color:var(--muted);font:700 11px var(--mono);text-transform:uppercase;letter-spacing:.07em }
-.event-grid select { min-width:0;width:100%;min-height:44px;border:1px solid var(--line-strong);background:#13232b;border-radius:7px;color:#fff;padding:0 7px;font:700 14px var(--body);cursor:pointer }
+.event-grid select { min-width:0;width:100%;min-height:44px;border:1px solid var(--line-strong);background:#1b1c20;border-radius:2px;color:#fff;padding:0 7px;font:700 14px var(--body);cursor:pointer }
 .event-grid .ghost-toggle { display:flex;align-items:center;gap:8px;align-self:end;min-height:44px;cursor:pointer;letter-spacing:0 }
 .ghost-toggle input { accent-color:var(--yellow);width:19px;height:19px }
 .ghost-toggle:has(:disabled) { opacity:.55 }
@@ -130,8 +130,8 @@
 #wallet { color:var(--yellow);font:700 12px/1.5 var(--mono) }
 .solo-summary {
   display:grid; gap:8px; margin-top:14px; padding:12px 14px;
-  border-radius:10px; border:1px solid #ffdb1640;
-  background:linear-gradient(135deg,#ffdb1614,#0b1724d8 65%);
+  border-radius:2px; border:1px solid #ffdb1640;
+  background:linear-gradient(135deg,#ffdb1614,#131417e0 65%);
   color:#e8f0f8; font:600 13px/1.4 var(--body);
 }
 .solo-summary.hidden { display:none }
@@ -140,7 +140,7 @@
 }
 .summary-pb {
   display:inline-flex; align-items:center; gap:4px;
-  padding:3px 8px; border-radius:999px;
+  padding:3px 8px; border-radius:2px;
   background:var(--yellow); color:#0c1722;
   font:800 11px/1.1 var(--mono); letter-spacing:.03em;
 }
@@ -164,7 +164,7 @@
   font:600 12.5px/1.35 var(--body); color:#e4edf7;
 }
 .summary-bonus-tag {
-  padding:2px 7px; border-radius:999px;
+  padding:2px 7px; border-radius:2px;
   background:#ffdb161f; border:1px solid #ffdb1647;
   color:#ffe07d; font:700 11px/1.2 var(--mono); white-space:nowrap;
 }
@@ -201,7 +201,7 @@
   }
 }
 #exit-replay { position:fixed;z-index:100;top:max(20px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);
-  border:1px solid #ffdb16;border-radius:24px;background:#081519ec;color:#ffdb16;white-space:nowrap;padding:14px 22px;font-weight:800 }
+  border:1px solid #ffdb16;border-radius:2px;background:#0b0c0eec;color:#ffdb16;white-space:nowrap;padding:14px 22px;font-weight:800 }
 .watching-replay #spectate-bar { display:none }
 #end-screen #replay-btn:not(.hidden) {grid-column:auto}
 #end-screen .end-actions:has(#lobby-btn:not(.hidden)):has(#replay-btn:not(.hidden)) {grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -216,7 +216,7 @@
 }
 #hud .minimap-gap-row {
   display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:7px;
-  font:700 13px/1 system-ui;padding:0 9px 0 0;min-height:29px;background:#191c22da;
+  font:700 13px/1 var(--body);padding:0 9px 0 0;min-height:29px;background:#191c22da;
 }
 #hud .minimap-gap-row b {text-align:center;border-right:3px solid var(--driver);line-height:1.45}
 #hud .minimap-gap-row span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -244,19 +244,19 @@
 }
 
 /* One classification per competition, separate from the driver's telemetry. */
-.points-table {width:100%;border-collapse:collapse;font:600 13px/1.3 system-ui;color:#edf3ff;font-variant-numeric:tabular-nums}
-.points-table caption {text-align:left;color:#ffc945;font:700 11px/1.4 system-ui;letter-spacing:.08em;text-transform:uppercase}
+.points-table {width:100%;border-collapse:collapse;font:600 13px/1.3 var(--body);color:#edf3ff;font-variant-numeric:tabular-nums}
+.points-table caption {text-align:left;color:#ffc945;font:700 11px/1.4 var(--body);letter-spacing:.08em;text-transform:uppercase}
 .points-table caption strong {display:block;font:italic 900 24px/1.1 Rush,var(--display);margin:5px 0 8px;overflow-wrap:anywhere}
 .points-table :is(td,th) {padding:7px 5px;text-align:right;border-bottom:1px solid #ffffff18}
 .points-table :is(td,th):nth-child(2) {text-align:left;overflow-wrap:anywhere}
 .points-table :is(td,th):first-child {width:36px;text-align:center;white-space:nowrap}
 .points-table th {font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#aebfd7}
-.points-table .is-self {box-shadow:inset 3px 0 #69cef9;background:#69cef914}
+.points-table .is-self {box-shadow:inset 3px 0 var(--yellow);background:#ffdb160f}
 .points-table .champion {color:#ffda67;background:#ffc93419}
 .points-table td:last-child {font-weight:850}
 #cup-results summary {cursor:pointer;padding:10px 0;font-size:13px}
 #series-board .points-table {margin-top:10px}
-#lan-results::before {content:'Race classification';font:700 11px system-ui;text-transform:uppercase;letter-spacing:.1em;color:#bfcee4}
+#lan-results::before {content:'Final standings';font:700 11px var(--body);text-transform:uppercase;letter-spacing:.1em;color:#bfcee4}
 #lan-results .lan-result-row {min-height:34px;gap:5px;grid-template-columns:38px minmax(0,1fr) auto}
 #lan-results .lan-result-name {white-space:normal;overflow-wrap:anywhere}
 #lan-results .winner::after {display:none}
@@ -277,7 +277,7 @@
 }
 
 #app {--yellow:#ffdb16;--yellow-hi:#fff57c;--yellow-ink:#0b0b0c;--muted:#bec5d2;--dim:#a8afbc}
-#hud :is(.navigation-strip,.speedo-cluster,.metric-chip,.race-minimap,.camera-hint,#lan-quit) {
+#hud :is(.navigation-strip,.speedo-cluster,.metric-chip,.race-minimap,.camera-hint),#hud #lan-quit {
   border-radius:3px;background-color:#080a0fed;border-color:#ffffff50;
 }
 #hud .navigation-strip {box-shadow:inset 3px 0 var(--yellow),0 2px 7px #0006}
@@ -315,9 +315,9 @@
 #preview-frame {position:absolute;top:50%;left:50%;overflow:hidden;pointer-events:none}
 #preview-frame canvas {display:block;width:100%;height:100%}
 .display-options {padding:10px 14px;overflow:auto;overscroll-behavior:contain}
-#display-status {color:#fada5d;font:600 12px/1.4 system-ui;margin:0 0 6px}
+#display-status {color:#fada5d;font:600 12px/1.4 var(--body);margin:0 0 6px}
 #display-toggles {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}
-#display-toggles label {display:flex;align-items:center;gap:7px;font:600 12px/1.2 system-ui;cursor:pointer;min-height:48px;border-bottom:1px solid #ffffff17}
+#display-toggles label {display:flex;align-items:center;gap:7px;font:600 12px/1.2 var(--body);cursor:pointer;min-height:48px;border-bottom:1px solid #ffffff17}
 #display-toggles input {width:31px;height:19px}
 #display-toggles input::before {width:13px;height:13px}
 #display-toggles input:checked::before {transform:translateX(12px)}
@@ -405,3 +405,125 @@ body:not(.display-signals) #touch-tilt-btn {max-width:58px}
 body:not(.display-ping) #race-ping {display:none}
 .touch-active #race-ping {font-size:11px;padding-left:4px}
 .touch-active.display-ping #clock-chip:has(#race-ping:not([hidden])) .metric-label {display:none}
+
+/* ==========================================================================
+   Race HUD skin: a highway sign for the route, an instrument for speed, bare
+   numbers over the road for time and score. No panels where none are needed.
+   ========================================================================== */
+#hud .navigation-strip {
+  background:var(--sign,#0f6b3a);border:0;border-radius:4px;color:#fff;
+  box-shadow:inset 0 0 0 3px var(--sign,#0f6b3a),inset 0 0 0 5px var(--sign-edge,#f4f6f2),0 3px 0 #0006;
+}
+#hud .nav-dest {font:800 1.12rem/1 var(--body);letter-spacing:.005em;text-transform:none}
+#hud .navigation-line strong {color:#fff;font:800 1.28rem/1 var(--body)}
+#hud .navigation-line strong small {font:700 .8rem var(--body);margin-left:3px}
+#hud .navigation-strip .route-shield {background:var(--yellow);color:#0b0c0e;font:800 12px/1 var(--mono);padding:5px 6px;border-radius:2px;box-shadow:none}
+#hud .route-bar {height:3px;margin-top:9px;background:#ffffff4d;box-shadow:none;border-radius:0}
+#hud .route-fill {background:#fff;box-shadow:none;border-radius:0}
+#hud .route-marker {width:7px;height:7px;border-radius:0;transform:translate(-50%,-50%);background:#fff;box-shadow:0 0 0 2px var(--sign,#0f6b3a)}
+#hud .route-marker.passed {background:var(--yellow);transform:translate(-50%,-50%);opacity:1}
+#hud .landmark-notice {color:#ffe27a;font:800 .72rem/1.3 var(--body);letter-spacing:.06em;text-transform:uppercase}
+
+/* Time and score sit straight on the road */
+#hud .metric-chip,#hud .metric-chip.clock-crit {background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;padding:0}
+#hud .metric-label {color:#fff;font:800 .62rem/1 var(--body);letter-spacing:.16em;text-shadow:0 1px 2px #000,0 0 8px #000c}
+#hud .hud-num {
+  font:italic 900 2.5rem/.9 Rush,var(--display);color:#fff;letter-spacing:.01em;
+  -webkit-text-stroke:6px #0b0c0e;paint-order:stroke fill;text-shadow:0 4px 0 #0b0c0e;
+}
+.touch-active #hud .hud-num {font-size:1.45rem;-webkit-text-stroke-width:4px;text-shadow:0 2px 0 #0b0c0e}
+#hud .clock-warn .hud-num {color:#ffb347}
+#hud .clock-crit .hud-num {color:#ff5a4f}
+#hud .combo-badge {box-shadow:none;border-radius:2px}
+#race-ping {border-left-color:#ffffff60;text-shadow:0 1px 2px #000}
+#race-ping[data-quality=good] {color:#9be29b}
+
+/* Pause, view and display settings form one control on desktop */
+#hud :is(#pause-race,#cam-toggle,#display-gear) {
+  background:#0b0c0ee8;border:1px solid #ffffff4a;border-radius:0;box-shadow:none;color:var(--paint,#f3f1ea);
+}
+#hud #cam-toggle {font:800 12px/1 var(--body);letter-spacing:.06em;color:var(--paint,#f3f1ea)}
+#hud #cam-toggle[aria-pressed=true] {background:var(--yellow);color:#0b0c0e;border-color:var(--yellow)}
+#hud #pause-race {font:800 16px/1 var(--body);letter-spacing:-.1em}
+body:not(.touch-active) #hud #pause-race {right:24px;border-radius:0 2px 2px 0}
+body:not(.touch-active) #hud #cam-toggle {right:68px;border-right:0}
+body:not(.touch-active) #hud #display-gear {right:120px;border-right:0;border-radius:2px 0 0 2px}
+body:not(.touch-active) #hud:has(#pause-race[hidden]) #cam-toggle {right:24px;border-right:1px solid #ffffff4a;border-radius:0 2px 2px 0}
+body:not(.touch-active) #hud:has(#pause-race[hidden]) #display-gear {right:76px}
+.touch-active #hud :is(#pause-race,#cam-toggle,#display-gear) {border-radius:2px}
+
+/* The track map is a line on the road, not a box */
+#hud .race-minimap {background:none;border:0;box-shadow:none;padding:0}
+#hud .minimap-head {color:#fff;font:800 12px/1 var(--body);letter-spacing:.06em;text-shadow:0 1px 2px #000,0 0 8px #000}
+#hud .minimap-gaps:not(:empty) {background:#0b0c0ef0;border-color:#ffffff3a;border-radius:2px}
+#hud .minimap-gap-row {background:#16171ae6;font-family:var(--body)}
+#hud .minimap-gap-row.is-self {background:var(--yellow);color:#0b0c0e}
+
+/* Instrument cluster: a binnacle with a dial, not a card */
+body:not(.touch-active) #hud .speedo-cluster {
+  width:clamp(196px,18vw,232px);padding:10px 14px 12px;overflow:hidden;
+  border-radius:50% 50% 10px 10px / 46% 46% 10px 10px;
+  background:radial-gradient(80% 70% at 50% 36%,#1c1d21,#0b0c0e 72%);
+  border:2px solid #3a3c41;box-shadow:inset 0 2px 0 #ffffff14,0 4px 0 #0007;
+}
+#hud .speed-val {font-family:Rush,var(--display)}
+#hud .speed-unit,#hud .gear-label,#hud .dial-scale {font-family:var(--body);color:#c4bfb3}
+#hud .cluster-lower {border-top-color:#ffffff24}
+#hud .gear-val {border-radius:2px}
+#hud .rpm-bar-fill {background:linear-gradient(90deg,#f3f1ea 0 76%,#ff5a4f 76%);background-size:var(--rpm-span,100%) 100%}
+#hud .speed-dial.boosting .dial-ring {filter:none}
+#hud .speed-dial.boosting .speed-val {color:var(--yellow)}
+/* The car shows its own damage. Only report body condition once it matters. */
+#hud .integrity-row:not(:has(.body-pct.warn,.body-pct.crit)) > :not(.draft-tag) {display:none}
+#hud .integrity-row:not(:has(.body-pct.warn,.body-pct.crit,.draft-tag:not(.hidden))) {display:none}
+#hud .integrity-row {border-top-color:#ffffff24}
+#hud .draft-tag {background:none;color:var(--yellow);transform:none;padding:0;border-radius:0;font:800 .72rem/1 var(--body);letter-spacing:.08em;animation:none}
+
+/* Keys: shown at the start of the first few races, then out of the way */
+#hud .camera-hint {background:#0b0c0ed0;border:0;border-radius:2px;backdrop-filter:none;-webkit-backdrop-filter:none;color:#e4e0d6;font:600 12px/1.2 var(--body);opacity:1}
+#hud .camera-hint kbd {background:var(--paint,#f3f1ea);color:#0b0c0e;border:0;border-radius:2px;box-shadow:0 2px 0 #0008;font:800 10px/1 var(--mono);padding:3px 5px}
+#hud.keys-fresh .camera-hint {animation:hint-out .8s ease 9s forwards}
+#hud.keys-known .camera-hint {opacity:0;animation:none}
+@keyframes hint-out { to { opacity:0 } }
+
+/* Call-outs land hard and leave quickly */
+#hud .toast-banner {background:#0b0c0ef2;border-left-width:5px;border-radius:0;box-shadow:0 4px 0 #0007}
+.toast-boost {--tc:var(--yellow)}
+@media (prefers-reduced-motion:no-preference) {
+  #hud .toast-banner:not(.leaving) {animation:toast-slam .42s cubic-bezier(.2,1.5,.4,1) both}
+  @keyframes toast-slam {
+    0% { opacity:0; transform:skewX(-10deg) translateY(-18px) scale(1.3) }
+    55% { opacity:1; transform:skewX(-10deg) translateY(2px) scale(.96) }
+    100% { opacity:1; transform:skewX(-10deg) }
+  }
+}
+#race-shot {background:#0b0c0ef2;border-color:var(--yellow)}
+
+/* Touch controls: each one shaped for its job */
+#touch-controls :is([data-drive=horn],[data-drive=dipper]) {flex:0 0 46px;border-radius:50%;padding-bottom:var(--depth)}
+#touch-controls [data-drive=handbrake] {
+  --face:#2a1f1f;--rim:#a8656a;
+  background:linear-gradient(#d7262f,#d7262f) 50% 7px/4px calc(100% - 18px) no-repeat,linear-gradient(#ffffff12,#0002 75%),var(--face);
+}
+#touch-controls :is(.race-pedals,.touch-steer-fallback) button {border-radius:4px 4px 12px 12px}
+#touch-controls .race-pedals button {
+  background:repeating-linear-gradient(0deg,#0000003a 0 3px,transparent 3px 9px),linear-gradient(#ffffff10,#0002),var(--face);
+}
+#touch-controls [data-drive=brake] {--face:#b3202a;--edge:#5a0b10;--rim:#f08a90}
+#touch-controls #touch-gas {--face:#2f6e3d;--edge:#163a1f;--rim:#9fd4a8}
+#touch-controls #touch-gas.active {--face:#46b563;--rim:#fff}
+#touch-controls button.active,#touch-controls button:active {box-shadow:inset 0 2px 5px #0005}
+
+/* Pause: plain panel, toggles on one line */
+#race-pause {background:#131417;border-radius:2px;border:1px solid #ffffff38;border-top:3px solid var(--yellow)}
+#race-pause .pause-toggles label {display:inline-flex;align-items:center;gap:9px;min-height:44px;font:700 13px var(--body);cursor:pointer}
+#race-pause .primary-btn {color:#0b0c0e}
+#race-pause .primary-btn::before,#end-screen .primary-btn::before {inset:0;transform:none;background:var(--yellow);border-radius:2px;box-shadow:inset 0 -4px #0000002e}
+#race-pause .secondary-btn,#end-screen .secondary-btn {border-radius:2px}
+#end-screen .trip-receipt {border-radius:2px;background:#131417fa}
+#end-screen .end-actions {background:#131417}
+/* On phones the speed is a bare number too, beside the gear plate */
+.touch-active #hud .speedo-cluster {background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.touch-active #hud .speed-val {-webkit-text-stroke:5px #0b0c0e;paint-order:stroke fill;text-shadow:0 3px 0 #0b0c0e}
+.touch-active #hud .speed-unit {color:#fff;text-shadow:0 1px 2px #000,0 0 6px #000}
+.touch-active #hud .draft-tag {text-shadow:0 1px 2px #000,0 0 6px #000}

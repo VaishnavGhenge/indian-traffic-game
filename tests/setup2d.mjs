@@ -70,7 +70,7 @@ try {
   await p.selectOption('#sky','storm');
   await p.selectOption('#event-mode','race');
   assert.equal(await p.innerText('.board-km strong'),'4.2');
-  assert.ok(await p.isVisible('[data-weather=storm] svg'));
+  assert.ok(await p.isVisible('.weather:has(option[value=storm]:checked) .sky-swatch'));
   assert.match(await p.innerText('#start-btn'),/Race 3 rivals/i);
   for (const [width,height] of [[1366,768],[900,800],[390,844],[320,568],[568,320],[844,390]]) {
     await p.setViewportSize({width,height});
