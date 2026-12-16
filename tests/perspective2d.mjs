@@ -58,7 +58,7 @@ try {
       enableTouchUI(); startRun(); requestAnimationFrame(()=>window.requestAnimationFrame=()=>0);
     `});
   });
-  await p.goto(server.resolvedUrls.local[0],{waitUntil:'domcontentloaded'});
+  await p.goto(server.resolvedUrls.local[0] + '?renderer=canvas',{waitUntil:'domcontentloaded'});
   await p.waitForTimeout(1800);
   for(const [width,height] of [[940,550],[320,568],[568,320],[390,844]]) {
     await p.setViewportSize({width,height});
