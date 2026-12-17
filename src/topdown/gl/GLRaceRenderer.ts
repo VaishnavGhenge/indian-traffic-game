@@ -13,7 +13,6 @@ import {
 } from '../TopDownTypes';
 import { displayColor, Environment, sprites } from './Environment';
 import { VehicleLayer, type VehicleDraw } from './Vehicles';
-import { buildVehicleModel } from './VehicleModels';
 import { createWorldMaterials, World, type WorldMaterials } from './World';
 
 const FP_EYE: Partial<Record<TDVehicleKind, number>> = { swift: 1.14, i20: 1.08, creta: 1.3, fortuner: 1.48 };
@@ -103,6 +102,8 @@ export class GLRaceRenderer {
   private lastFocusS = 0;
   private lastStats = { calls: 0, triangles: 0, geometries: 0, textures: 0 };
   private shadowsOn = true;
+  /** Loaded vehicle models: started after the first frame, see loadModels(). */
+  private models = { state: 'idle' as 'idle' | 'loading' | 'done', loaded: [] as TDVehicleKind[], failed: [] as TDVehicleKind[], pending: 0 };
   private skidM = new THREE.Matrix4();
   private skidQ = new THREE.Quaternion();
   private skidE = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -344,7 +345,11 @@ export class GLRaceRenderer {
     // Vehicles.
     const night = this.env.night;
     this.vehicles.night = night;
-    this.vehicles.begin();
+    this.vehicles.begin(nowMs);
+    this.vehicles.eye.copy(this.camera.position);
+    // Far models once a metre covers fewer than lodPixels pixels of the drawing buffer.
+    const focalPx = this.height * this.dpr / (2 * Math.tan(this.camera.fov * Math.PI / 360));
+    this.vehicles.lodDistance = focalPx / this.vehicles.lodPixels;
     const near = (s: number) => s > focus.s - VIEW_BEHIND && s < focus.s + VIEW_AHEAD;
     const blinkLit = true;
     for (const a of sim.agents) {
@@ -366,7 +371,7 @@ export class GLRaceRenderer {
       d.beamRange = 12;
       this.vehicles.add(frame, d, nowMs);
       if (this.showNames && pose !== focus && pose.s - focus.s < (fpv ? 70 : 50) && pose.s > focus.s - 20) {
-        const top = frame.point(pose.s, pose.lateral, modelHeight(kind) + .5, this.p);
+        const top = frame.point(pose.s, pose.lateral, this.vehicles.height(kind) + .5, this.p);
         this.vehicles.anchors.push({ x: top[0], y: top[1], z: top[2], tag: r.number === 0 ? 'PB' : r.name || 'P' + r.number, color: tint });
       }
     }
@@ -386,6 +391,47 @@ export class GLRaceRenderer {
     this.camera.updateMatrixWorld();
     const hud = this.drawHud(sim, peers, focus, own, focusKind, bike, fpv, touchRace, nowMs, inside, watched);
     this.present(hud);
+    if (this.ready && this.models.state === 'idle') this.loadModels();
+  }
+
+  /**
+   * Swaps in the glTF vehicle models that exist, one kind at a time as each is
+   * decoded and its pipelines compiled. Kinds without a file, or whose file fails,
+   * keep the procedural model.
+   */
+  private loadModels() {
+    this.models.state = 'loading';
+    import('./VehicleAssets').then(async ({ vehicleModelUrls, loadVehicleAsset }) => {
+      const urls = Object.entries(vehicleModelUrls()) as [TDVehicleKind, string][];
+      this.models.pending = urls.length;
+      await Promise.all(urls.map(async ([kind, url]) => {
+        try {
+          const asset = await loadVehicleAsset(url, this.aniso);
+          await this.compile(this.vehicles.preview(asset));
+          this.vehicles.useAsset(kind, asset);
+          this.models.loaded.push(kind);
+        } catch (e) {
+          console.warn(`Vehicle model ${kind} not loaded, keeping the built-in one.`, e);
+          this.models.failed.push(kind);
+        } finally {
+          this.models.pending--;
+        }
+      }));
+    }, e => console.warn('Vehicle model loader unavailable.', e)).finally(() => { this.models.state = 'done'; });
+  }
+
+  /** Compiles a preview group for the scene pass, so new materials do not stall a frame. */
+  private async compile(preview: { group: THREE.Group; dispose: () => void }) {
+    const gl = this.gl, ctx = gl.contextNode, target = gl.getRenderTarget();
+    let done: Promise<void>;
+    // compileAsync reads the context and render target synchronously, before its first await.
+    gl.contextNode = this.sceneContext!;
+    gl.setRenderTarget(this.target);
+    try { done = gl.compileAsync(preview.group, this.camera, this.scene); } finally {
+      gl.setRenderTarget(target);
+      gl.contextNode = ctx;
+    }
+    try { await done; } finally { preview.dispose(); }
   }
 
   private reset(kind: TDVehicleKind, color: string, s: number, lateral: number): VehicleDraw {
@@ -409,7 +455,11 @@ export class GLRaceRenderer {
   }
 
   /** Draw statistics of the last frame and the active GPU backend, for tests and tuning. */
-  stats() { return { ...this.lastStats, dpr: this.dpr, backend: this.backend, shadows: this.shadowsOn }; }
+  stats() {
+    const m = this.models;
+    return { ...this.lastStats, dpr: this.dpr, backend: this.backend, shadows: this.shadowsOn,
+      models: { state: m.state, pending: m.pending, loaded: [...m.loaded].sort(), failed: [...m.failed].sort() } };
+  }
 
   private shadeAt(frame: World['frame'], s: number, lateral: number) {
     return frame.tunnelAt(s) && lateral > TD_DIVIDER_X && lateral < -TD_DIVIDER_X ? .5 : 1;
@@ -757,20 +807,4 @@ function skyReflection() {
   tex.magFilter = tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
-}
-
-const heights = new Map<TDVehicleKind, number>();
-/**
- * Height of the 3D model, rider included. The spec height is lower for
- * two-wheelers because the Canvas renderer draws the rider separately.
- */
-function modelHeight(kind: TDVehicleKind) {
-  let h = heights.get(kind);
-  if (h === undefined) {
-    const g = buildVehicleModel(kind).geometry;
-    if (!g.boundingBox) g.computeBoundingBox();
-    h = g.boundingBox!.max.y;
-    heights.set(kind, h);
-  }
-  return h;
 }
