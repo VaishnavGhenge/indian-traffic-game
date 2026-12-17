@@ -7,3 +7,4 @@ dist/
 server/cloud/race.cjs
 .vercel
 .env*
+art/previews/
