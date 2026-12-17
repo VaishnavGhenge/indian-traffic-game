@@ -1,4 +1,5 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import { float, instancedBufferAttribute, positionLocal, smoothstep, uniform } from 'three/tsl';
 import type { Course, Sky } from '../Courses';
 import { dark, wet } from '../Courses';
 import { glowTexture } from './Textures';
@@ -36,12 +37,13 @@ export class Environment {
   private cylinder: THREE.Mesh;
   private haze: THREE.Mesh;
   private panoramaMat: THREE.MeshBasicMaterial;
-  private hazeMat: THREE.ShaderMaterial;
+  private hazeColor = uniform(new THREE.Color());
+  private hazeStrength = uniform(1);
   private textures = new Map<string, THREE.Texture>();
   private loader = new THREE.TextureLoader();
   private course?: Course;
   private sky?: Sky;
-  private glows?: THREE.Points;
+  private glows?: THREE.Sprite;
   private pools?: THREE.Mesh;
   private rain: THREE.LineSegments;
   private rainPos: Float32Array;
@@ -50,6 +52,8 @@ export class Environment {
   night = false;
   rainy = false;
   fog = new THREE.Fog('#d9b48f', 140, 820);
+  /** Set by the renderer's governor: once off, apply() keeps the sun's shadow off. */
+  shadows = true;
 
   constructor(private readonly scene: THREE.Scene, aniso: number) {
     this.sun.position.copy(this.sunDir).multiplyScalar(100);
@@ -69,14 +73,12 @@ export class Environment {
     this.cylinder.renderOrder = -10;
     this.cylinder.frustumCulled = false;
     // A soft band of haze in front of the painting hides where the fogged terrain ends.
-    this.hazeMat = new THREE.ShaderMaterial({
-      uniforms: { color: { value: new THREE.Color() }, strength: { value: 1 } },
-      vertexShader: `varying float vY; void main(){ vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-      fragmentShader: `uniform vec3 color; uniform float strength; varying float vY;
-        void main(){ float a = (1.0 - smoothstep(-20.0, 140.0, vY)) * strength; gl_FragColor = vec4(color, a); }`,
-      transparent: true, depthWrite: false, side: THREE.BackSide, fog: false,
-    });
-    this.haze = new THREE.Mesh(new THREE.CylinderGeometry(RADIUS * .9, RADIUS * .9, 900, 64, 1, true).translate(0, -300, 0), this.hazeMat);
+    const hazeMat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.BackSide, fog: false });
+    // Written to the screen as it is, neither tone mapped nor sRGB encoded (see GLRaceRenderer's scene pass).
+    hazeMat.userData.rawOutput = true;
+    hazeMat.colorNode = this.hazeColor;
+    hazeMat.opacityNode = float(1).sub(smoothstep(-20, 140, positionLocal.y)).mul(this.hazeStrength);
+    this.haze = new THREE.Mesh(new THREE.CylinderGeometry(RADIUS * .9, RADIUS * .9, 900, 64, 1, true).translate(0, -300, 0), hazeMat);
     this.haze.renderOrder = -9;
     this.haze.frustumCulled = false;
     this.group.add(this.cylinder, this.haze);
@@ -111,13 +113,11 @@ export class Environment {
 
   /** Night glow sprites over each lamp and warm pools on the asphalt below. */
   attach(world: World) {
-    if (this.glows) { this.group.remove(this.glows); this.glows.geometry.dispose(); }
+    if (this.glows) { this.group.remove(this.glows); this.glows.material.dispose(); }
     if (this.pools) { this.group.remove(this.pools); this.pools.geometry.dispose(); }
-    const g = new THREE.BufferGeometry().setFromPoints(world.lampHeads);
-    this.glows = new THREE.Points(g, new THREE.PointsMaterial({
+    this.glows = world.lampHeads.length ? sprites(world.lampHeads.flatMap(v => [v.x, v.y, v.z]), {
       map: this.glow, size: 3.4, color: '#ffcf7a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    }));
-    this.glows.frustumCulled = false;
+    }).sprite : undefined;
     const pos: number[] = [], uv: number[] = [];
     const p = [0, 0, 0];
     for (const pool of world.lampPools) {
@@ -132,7 +132,8 @@ export class Environment {
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
     }));
     this.pools.renderOrder = 2;
-    this.group.add(this.glows, this.pools);
+    this.group.add(this.pools);
+    if (this.glows) this.group.add(this.glows);
     this.apply();
   }
 
@@ -157,13 +158,13 @@ export class Environment {
     const pano = PANORAMA[this.course];
     const night = this.night, rainy = this.rainy;
     const bg = night ? '#0a1430' : rainy ? '#7d8d99' : pano.sky;
-    this.scene.background = new THREE.Color(bg);
+    this.scene.background = displayColor(bg);
     const haze = night ? '#18223f' : rainy ? '#8d9ba4' : pano.haze;
     this.fog.color.set(haze);
     this.fog.near = rainy ? 60 : 180;
     this.fog.far = night ? 620 : rainy ? 520 : 1050;
-    this.hazeMat.uniforms.color.value.set(haze);
-    this.hazeMat.uniforms.strength.value = night ? .95 : rainy ? .9 : .75;
+    this.hazeColor.value.set(haze);
+    this.hazeStrength.value = night ? .95 : rainy ? .9 : .75;
     this.panoramaMat.color.set(night ? '#3a4466' : rainy ? '#a4adb4' : '#ffffff');
     // Cool sky fill against a warm low sun: shadowed sides read blue, lit sides gold.
     this.hemi.color.set(night ? '#4a5a86' : rainy ? '#b4c2cc' : '#a9c6e8');
@@ -172,7 +173,7 @@ export class Environment {
     this.sun.color.set(night ? '#8fa6d6' : rainy ? '#e6e9ec' : '#ffe2b8');
     this.sun.intensity = night ? .35 : rainy ? .9 : 2.9;
     // Night and overcast light is too flat to throw a readable shadow.
-    this.sun.castShadow = !night && !rainy;
+    this.sun.castShadow = this.shadows && !night && !rainy;
     if (this.glows) this.glows.visible = night;
     if (this.pools) this.pools.visible = night;
     this.rain.visible = rainy;
@@ -213,4 +214,29 @@ export class Environment {
     (this.rain.material as THREE.LineBasicMaterial).opacity = this.night ? .32 : .45;
     this.rain.geometry.attributes.position.needsUpdate = true;
   }
+}
+
+/**
+ * A clear colour for the scene pass. The pass target holds display (sRGB) values
+ * and a clear skips the per-material output transform, so store the sRGB
+ * components themselves: the canvas shows exactly `css`, as it did under WebGL.
+ */
+export function displayColor(css: string) {
+  return new THREE.Color(css).convertLinearToSRGB();
+}
+
+/**
+ * Screen-facing glow quads, one instance per point. WebGPU draws points one
+ * pixel wide, so `size` (world units, attenuated like PointsMaterial) is
+ * applied by PointsNodeMaterial on an instanced Sprite instead.
+ */
+export function sprites(positions: number[] | Float32Array, params: THREE.PointsMaterialParameters) {
+  const array = positions instanceof Float32Array ? positions : new Float32Array(positions);
+  const attr = new THREE.InstancedBufferAttribute(array, 3);
+  const material = new THREE.PointsNodeMaterial(params);
+  material.positionNode = instancedBufferAttribute(attr);
+  const sprite = new THREE.Sprite(material);
+  sprite.count = array.length / 3;
+  sprite.frustumCulled = false;
+  return { sprite, attr };
 }

@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { courses, type Course } from '../Courses';
 import { sections, type Section } from '../RoadSections';
 import {

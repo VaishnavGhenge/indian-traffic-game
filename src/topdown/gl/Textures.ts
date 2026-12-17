@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { TD_LANE_WIDTH, TD_MAIN_LEFT_EDGE, TD_MEDIAN_HALF, TD_SERVICE_OUTER, TD_DIVIDER_X } from '../TopDownTypes';
 
 /** Deterministic hash noise so every load produces identical textures. */

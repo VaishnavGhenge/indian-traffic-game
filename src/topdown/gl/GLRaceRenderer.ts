@@ -1,4 +1,5 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import { context, float, mix, renderOutput, screenUV, texture, uniform, vec4 } from 'three/tsl';
 import type { PhotoFinish } from '../Highlights';
 import type { Pose, Racer } from '../LanProtocol';
 import { DRIVER_COLORS } from '../RaceGrid';
@@ -10,9 +11,8 @@ import { TopDownRenderer } from '../TopDownRenderer';
 import {
   TD_DIVIDER_X, TD_FORWARD_LANES, TD_MEDIAN_HALF, TD_PLAYER_SPECS, TD_VEHICLE_SPECS, type TDVehicleKind,
 } from '../TopDownTypes';
-import { Environment } from './Environment';
+import { displayColor, Environment, sprites } from './Environment';
 import { VehicleLayer, type VehicleDraw } from './Vehicles';
-import { buildVehicleModel } from './VehicleModels';
 import { createWorldMaterials, World, type WorldMaterials } from './World';
 
 const FP_EYE: Partial<Record<TDVehicleKind, number>> = { swift: 1.14, i20: 1.08, creta: 1.3, fortuner: 1.48 };
@@ -20,11 +20,26 @@ const ALL_KINDS = Object.keys(TD_VEHICLE_SPECS) as TDVehicleKind[];
 const VIEW_AHEAD = 650;
 const VIEW_BEHIND = 140;
 
+export type GpuBackend = 'webgpu' | 'webgl2';
+
+/** `?gpu=webgpu|webgl2` forces a backend, for testing. */
+function forcedBackend(): GpuBackend | null {
+  try {
+    const v = new URLSearchParams(location.search).get('gpu');
+    return v === 'webgpu' || v === 'webgl2' ? v : null;
+  } catch { return null; }
+}
+
 /**
- * WebGL race renderer. Same public surface as the Canvas TopDownRenderer, so
- * main2d.ts can use either. The GPU depth buffer resolves every overlap per
- * pixel, which removes the painter's-algorithm sorting and the per-feature
- * clipping workarounds the Canvas renderer needed.
+ * 3D race renderer on three's WebGPURenderer: WebGPU where the browser offers an
+ * adapter, its WebGL 2 backend otherwise. Same public surface as the Canvas
+ * TopDownRenderer, so main2d.ts can use either. The GPU depth buffer resolves
+ * every overlap per pixel, which removes the painter's-algorithm sorting and the
+ * per-feature clipping workarounds the Canvas renderer needed.
+ *
+ * The renderer starts asynchronously. Until it is ready, render() still moves
+ * the camera and draws the HUD canvas but submits nothing; if it cannot start
+ * at all, this object hands every call to a Canvas TopDownRenderer.
  */
 export class GLRaceRenderer {
   readonly kind = 'webgl' as const;
@@ -37,7 +52,17 @@ export class GLRaceRenderer {
   steadyCamera = false;
   cameraMode: 'chase' | 'fpv' = 'chase';
 
-  private gl: THREE.WebGLRenderer;
+  private gl: THREE.WebGPURenderer;
+  /** The 3D frame in display (sRGB) values, multisampled; see the constructor. */
+  private target: THREE.RenderTarget;
+  private sceneContext?: ReturnType<typeof context>;
+  private output: THREE.QuadMesh;
+  private blank = new THREE.Scene();
+  private hudOn = uniform(0);
+  private ready = false;
+  private backend: GpuBackend | 'starting' | 'failed' = 'starting';
+  /** Set when neither GPU backend starts: the Canvas renderer draws instead. */
+  private fallback?: TopDownRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(55, 16 / 9, .3, 4000);
   private env: Environment;
@@ -45,14 +70,12 @@ export class GLRaceRenderer {
   private worlds = new Map<Course, World>();
   private world?: World;
   private vehicles = new VehicleLayer();
-  private sparks: THREE.Points;
+  private sparks: THREE.Sprite;
+  private sparkPos: THREE.InstancedBufferAttribute;
   private skids: THREE.InstancedMesh;
   private hud: HTMLCanvasElement;
   private hudCtx: CanvasRenderingContext2D;
   private hudTex: THREE.CanvasTexture;
-  private hudScene = new THREE.Scene();
-  private hudCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private hudUsed = false;
   private photo?: TopDownRenderer;
   private photoCanvas?: HTMLCanvasElement;
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -66,7 +89,8 @@ export class GLRaceRenderer {
   private fastWindows = 0;
   private spectateTarget: number | null = null;
   private resized = true;
-  private aniso: number;
+  /** Fixed: the GPU's limit is only known after the async start. Both backends clamp it. */
+  private aniso = 8;
   // Camera state, smoothed between frames.
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
@@ -77,6 +101,9 @@ export class GLRaceRenderer {
   private p = [0, 0, 0];
   private lastFocusS = 0;
   private lastStats = { calls: 0, triangles: 0, geometries: 0, textures: 0 };
+  private shadowsOn = true;
+  /** Loaded vehicle models: started after the first frame, see loadModels(). */
+  private models = { state: 'idle' as 'idle' | 'loading' | 'done', loaded: [] as TDVehicleKind[], failed: [] as TDVehicleKind[], pending: 0 };
   private skidM = new THREE.Matrix4();
   private skidQ = new THREE.Quaternion();
   private skidE = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -91,31 +118,36 @@ export class GLRaceRenderer {
   zoom = 20;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', alpha: false, stencil: false });
-    this.gl.outputColorSpace = THREE.SRGBColorSpace;
-    // Neutral tone mapping keeps the palette's hues but rolls off bright sunlit
-    // surfaces instead of clipping them to flat white.
-    this.gl.toneMapping = THREE.NeutralToneMapping;
+    const forced = forcedBackend();
+    this.gl = new THREE.WebGPURenderer({
+      // Antialiasing happens in the scene target; the canvas only receives a full-screen quad.
+      canvas, antialias: false, powerPreference: 'high-performance', alpha: false, stencil: false, forceWebGL: forced === 'webgl2',
+    });
+    // Tone mapping and sRGB encoding are applied per material (see sceneOutput),
+    // so the renderer itself passes colours through untouched.
+    this.gl.toneMapping = THREE.NoToneMapping;
+    this.gl.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.gl.toneMappingExposure = 1.05;
     this.gl.shadowMap.enabled = true;
-    this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.gl.shadowMap.autoUpdate = true;
-    this.aniso = Math.min(8, this.gl.capabilities.getMaxAnisotropy());
+    // PCF is the soft filter in r186+ (PCFSoftShadowMap was folded into it).
+    this.gl.shadowMap.type = THREE.PCFShadowMap;
+    // Counted per frame by present(), which submits more than one pass.
+    this.gl.info.autoReset = false;
     // Phones get a lower starting resolution; the frame-time governor adjusts from there.
     const phone = window.matchMedia('(pointer: coarse)').matches;
     this.budget = phone ? Math.min(this.maxDpr, 1.5) : this.maxDpr;
     this.mats = createWorldMaterials(this.aniso);
     this.env = new Environment(this.scene, this.aniso);
-    this.scene.environment = skyReflection(this.gl);
+    this.scene.environment = skyReflection();
     this.scene.add(this.vehicles.group);
     this.vehicles.warm(ALL_KINDS);
 
-    const sparkGeo = new THREE.BufferGeometry();
-    sparkGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * 256), 3).setUsage(THREE.DynamicDrawUsage));
-    this.sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({
+    const sparks = sprites(new Float32Array(3 * 256), {
       color: '#ffb347', size: .22, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    }));
-    this.sparks.frustumCulled = false;
+    });
+    this.sparks = sparks.sprite;
+    this.sparkPos = sparks.attr.setUsage(THREE.DynamicDrawUsage);
+    this.sparks.count = 0;
     this.skids = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
       color: '#0b0c0e', transparent: true, opacity: .42, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -3,
@@ -127,21 +159,76 @@ export class GLRaceRenderer {
     this.hud = document.createElement('canvas');
     this.hudCtx = this.hud.getContext('2d')!;
     this.hudTex = new THREE.CanvasTexture(this.hud);
-    this.hudTex.colorSpace = THREE.SRGBColorSpace;
-    this.hudTex.minFilter = THREE.LinearFilter;
+    // Composited after tone mapping and sRGB encoding, so the 2D canvas pixels are used as they are.
+    this.hudTex.colorSpace = THREE.NoColorSpace;
+    this.hudTex.flipY = false;
+    this.hudTex.minFilter = this.hudTex.magFilter = THREE.LinearFilter;
     this.hudTex.generateMipmaps = false;
-    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({
-      map: this.hudTex, transparent: true, depthTest: false, depthWrite: false, premultipliedAlpha: false, toneMapped: false,
-    }));
-    this.hudScene.add(quad);
+    this.blank.background = displayColor('#10171a');
+
+    // Two passes. The scene goes to an 8-bit multisampled target, like a canvas,
+    // with tone mapping and sRGB encoding done inside every material as
+    // WebGLRenderer did, so transparent surfaces blend in display space and the
+    // effects tuned for that (beams, glows, rain, ghosts) keep their strength.
+    // WebGPURenderer's default would blend in linear light and tone-map once at
+    // the end, which roughly doubles every additive effect. The output pass then
+    // lays the HUD canvas on top with straight alpha, as a 2D canvas would.
+    this.target = new THREE.RenderTarget(1, 1, { type: THREE.UnsignedByteType, samples: 4, depthBuffer: true });
+    this.target.texture.minFilter = this.target.texture.magFilter = THREE.NearestFilter;
+    this.target.texture.generateMipmaps = false;
+    const hud = texture(this.hudTex, screenUV);
+    const frame = texture(this.target.texture, screenUV);
+    const out = new THREE.NodeMaterial();
+    out.fragmentNode = vec4(mix(frame.rgb, hud.rgb, hud.a.mul(this.hudOn)), float(1));
+    this.output = new THREE.QuadMesh(out);
 
     canvas.addEventListener('webglcontextlost', e => e.preventDefault());
     canvas.addEventListener('webglcontextrestored', () => { this.resized = true; });
     this.resize();
+    this.gl.init().then(() => {
+      this.sceneContext = context(this.gl.contextNode, { getOutput: this.sceneOutput });
+      this.backend = (this.gl.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl2';
+      if (forced && forced !== this.backend) console.warn(`?gpu=${forced} requested, running on ${this.backend}.`);
+      this.ready = true;
+      this.resize();
+    }, error => {
+      console.warn('GPU renderer unavailable, using Canvas 2D.', error);
+      this.backend = 'failed';
+      try { this.fallback = new TopDownRenderer(canvas); } catch (e) { console.warn('Canvas 2D unavailable too.', e); }
+    });
   }
 
   static supported(): boolean {
-    try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; }
+    try {
+      if (typeof navigator !== 'undefined' && 'gpu' in navigator) return true;
+      return !!document.createElement('canvas').getContext('webgl2');
+    } catch { return false; }
+  }
+
+  /**
+   * Final colour of every material drawn into the scene target: Neutral tone
+   * mapping (exposure 1.05) and sRGB, or sRGB only for `toneMapped: false`, or
+   * nothing for materials flagged `userData.rawOutput`. Shadow maps and the
+   * reflection prefilter also render while this context is set; they stay linear.
+   */
+  private sceneOutput = (out: THREE.Node<'vec4'>, builder: { material: THREE.Material; renderer: THREE.Renderer }) => {
+    if (builder.renderer.getRenderTarget() !== this.target) return out;
+    const m = builder.material;
+    if (m.userData.rawOutput) return out;
+    const node = renderOutput(out, m.toneMapped ? THREE.NeutralToneMapping : THREE.NoToneMapping, THREE.SRGBColorSpace);
+    node.premultipliedAlpha = m.premultipliedAlpha;
+    return node;
+  };
+
+  /** False once the GPU renderer failed to start and the Canvas one took over. */
+  get gpuActive() { return this.backend !== 'failed'; }
+
+  /** Copy the game loop's settings to the Canvas fallback before each call. */
+  private sync(f: TopDownRenderer) {
+    f.opening = this.opening; f.finishAt = this.finishAt; f.replaying = this.replaying; f.showNames = this.showNames;
+    f.showMirror = this.showMirror; f.compactHud = this.compactHud; f.steadyCamera = this.steadyCamera;
+    if (f.cameraMode !== this.cameraMode) f.setCamera(this.cameraMode);
+    return f;
   }
 
   private get calm() { return this.steadyCamera || this.reducedMotion.matches; }
@@ -151,9 +238,13 @@ export class GLRaceRenderer {
     if (this.cameraMode !== mode) { this.cameraMode = mode; this.resized = true; }
     return this.cameraMode;
   }
-  setSpectateTarget(number: number | null): void { this.spectateTarget = number; this.resized = true; }
+  setSpectateTarget(number: number | null): void {
+    this.spectateTarget = number; this.resized = true;
+    this.fallback?.setSpectateTarget(number);
+  }
 
   resize(): void {
+    if (this.fallback) { this.sync(this.fallback).resize(); return; }
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;
     this.width = this.canvas.clientWidth;
     this.height = this.canvas.clientHeight;
@@ -163,9 +254,12 @@ export class GLRaceRenderer {
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     const w = Math.round(this.width * this.dpr), h = Math.round(this.height * this.dpr);
+    const buffer = this.gl.getDrawingBufferSize(new THREE.Vector2());
+    this.target.setSize(buffer.x, buffer.y);
     if (this.hud.width !== w || this.hud.height !== h) {
       this.hud.width = w; this.hud.height = h;
       this.hudTex.dispose();
+      this.hudTex.needsUpdate = true;
     }
     this.resized = true;
   }
@@ -190,7 +284,10 @@ export class GLRaceRenderer {
     if (next !== this.budget) { this.budget = next; this.resize(); }
     // Still slow at the lowest resolution: give up sun shadows for the session.
     // Not switched back on, because each switch recompiles every shader.
-    if (this.budget <= .6 && this.gl.shadowMap.enabled) this.gl.shadowMap.enabled = false;
+    if (this.budget <= .6 && this.shadowsOn) {
+      this.shadowsOn = this.env.shadows = false;
+      this.gl.shadowMap.enabled = false;
+    }
   }
 
   private worldFor(course: Course): World {
@@ -209,7 +306,9 @@ export class GLRaceRenderer {
   }
 
   render(sim: TopDownSim, dt: number, nowMs: number, peers: Racer[] = [], touchRace = false): void {
-    this.adapt(dt);
+    if (this.fallback) { this.sync(this.fallback).render(sim, dt, nowMs, peers, touchRace); return; }
+    // Frame times before the GPU is up say nothing about its speed.
+    if (this.ready) this.adapt(dt);
     const world = this.worldFor(sim.course);
     if (world !== this.world) {
       if (this.world) this.scene.remove(this.world.group);
@@ -246,7 +345,11 @@ export class GLRaceRenderer {
     // Vehicles.
     const night = this.env.night;
     this.vehicles.night = night;
-    this.vehicles.begin();
+    this.vehicles.begin(nowMs);
+    this.vehicles.eye.copy(this.camera.position);
+    // Far models once a metre covers fewer than lodPixels pixels of the drawing buffer.
+    const focalPx = this.height * this.dpr / (2 * Math.tan(this.camera.fov * Math.PI / 360));
+    this.vehicles.lodDistance = focalPx / this.vehicles.lodPixels;
     const near = (s: number) => s > focus.s - VIEW_BEHIND && s < focus.s + VIEW_AHEAD;
     const blinkLit = true;
     for (const a of sim.agents) {
@@ -268,7 +371,7 @@ export class GLRaceRenderer {
       d.beamRange = 12;
       this.vehicles.add(frame, d, nowMs);
       if (this.showNames && pose !== focus && pose.s - focus.s < (fpv ? 70 : 50) && pose.s > focus.s - 20) {
-        const top = frame.point(pose.s, pose.lateral, modelHeight(kind) + .5, this.p);
+        const top = frame.point(pose.s, pose.lateral, this.vehicles.height(kind) + .5, this.p);
         this.vehicles.anchors.push({ x: top[0], y: top[1], z: top[2], tag: r.number === 0 ? 'PB' : r.name || 'P' + r.number, color: tint });
       }
     }
@@ -284,12 +387,51 @@ export class GLRaceRenderer {
     this.updateEffects(frame, sim);
     this.env.update(this.camera, dt, inside, focus.speed);
 
-    // 3D scene, then the HUD layer on top in the same canvas.
-    this.gl.autoClear = true;
-    this.gl.render(this.scene, this.camera);
-    this.lastStats = { calls: this.gl.info.render.calls, triangles: this.gl.info.render.triangles,
-      geometries: this.gl.info.memory.geometries, textures: this.gl.info.memory.textures };
-    this.drawHud(sim, peers, focus, own, focusKind, bike, fpv, touchRace, nowMs, inside, watched);
+    // The HUD projects through the camera, so bring its matrices up to date first.
+    this.camera.updateMatrixWorld();
+    const hud = this.drawHud(sim, peers, focus, own, focusKind, bike, fpv, touchRace, nowMs, inside, watched);
+    this.present(hud);
+    if (this.ready && this.models.state === 'idle') this.loadModels();
+  }
+
+  /**
+   * Swaps in the glTF vehicle models that exist, one kind at a time as each is
+   * decoded and its pipelines compiled. Kinds without a file, or whose file fails,
+   * keep the procedural model.
+   */
+  private loadModels() {
+    this.models.state = 'loading';
+    import('./VehicleAssets').then(async ({ vehicleModelUrls, loadVehicleAsset }) => {
+      const urls = Object.entries(vehicleModelUrls()) as [TDVehicleKind, string][];
+      this.models.pending = urls.length;
+      await Promise.all(urls.map(async ([kind, url]) => {
+        try {
+          const asset = await loadVehicleAsset(url, this.aniso);
+          await this.compile(this.vehicles.preview(asset));
+          this.vehicles.useAsset(kind, asset);
+          this.models.loaded.push(kind);
+        } catch (e) {
+          console.warn(`Vehicle model ${kind} not loaded, keeping the built-in one.`, e);
+          this.models.failed.push(kind);
+        } finally {
+          this.models.pending--;
+        }
+      }));
+    }, e => console.warn('Vehicle model loader unavailable.', e)).finally(() => { this.models.state = 'done'; });
+  }
+
+  /** Compiles a preview group for the scene pass, so new materials do not stall a frame. */
+  private async compile(preview: { group: THREE.Group; dispose: () => void }) {
+    const gl = this.gl, ctx = gl.contextNode, target = gl.getRenderTarget();
+    let done: Promise<void>;
+    // compileAsync reads the context and render target synchronously, before its first await.
+    gl.contextNode = this.sceneContext!;
+    gl.setRenderTarget(this.target);
+    try { done = gl.compileAsync(preview.group, this.camera, this.scene); } finally {
+      gl.setRenderTarget(target);
+      gl.contextNode = ctx;
+    }
+    try { await done; } finally { preview.dispose(); }
   }
 
   private reset(kind: TDVehicleKind, color: string, s: number, lateral: number): VehicleDraw {
@@ -312,8 +454,12 @@ export class GLRaceRenderer {
     return k;
   }
 
-  /** Draw statistics of the last 3D pass, for tests and tuning. */
-  stats() { return { ...this.lastStats, dpr: this.dpr }; }
+  /** Draw statistics of the last frame and the active GPU backend, for tests and tuning. */
+  stats() {
+    const m = this.models;
+    return { ...this.lastStats, dpr: this.dpr, backend: this.backend, shadows: this.shadowsOn,
+      models: { state: m.state, pending: m.pending, loaded: [...m.loaded].sort(), failed: [...m.failed].sort() } };
+  }
 
   private shadeAt(frame: World['frame'], s: number, lateral: number) {
     return frame.tunnelAt(s) && lateral > TD_DIVIDER_X && lateral < -TD_DIVIDER_X ? .5 : 1;
@@ -422,7 +568,7 @@ export class GLRaceRenderer {
   // ------------------------------------------------------------------ effects
 
   private updateEffects(frame: World['frame'], sim: TopDownSim) {
-    const pos = this.sparks.geometry.attributes.position as THREE.BufferAttribute;
+    const pos = this.sparkPos;
     let n = 0;
     for (const sp of sim.sparks) {
       if (n >= 256) break;
@@ -430,8 +576,13 @@ export class GLRaceRenderer {
       frame.point(sp.s, sp.lat, .15 + life * .5, this.p);
       pos.setXYZ(n++, this.p[0], this.p[1], this.p[2]);
     }
-    this.sparks.geometry.setDrawRange(0, n);
-    pos.needsUpdate = true;
+    this.sparks.count = n;
+    this.sparks.visible = n > 0;
+    if (n) {
+      pos.clearUpdateRanges();
+      pos.addUpdateRange(0, n * 3);
+      pos.needsUpdate = true;
+    }
 
     const m = this.skidM, q = this.skidQ, e = this.skidE;
     let k = 0;
@@ -579,23 +730,34 @@ export class GLRaceRenderer {
         add(r.kind ?? TD_PLAYER_SPECS[r.ride].kind, DRIVER_COLORS[(r.number - 1) % DRIVER_COLORS.length], r.pose.s, r.pose.lateral, true);
       drawMirror(ctx, w, h, items, this.env.night || inside, this.env.rainy, this.compactHud);
     }
-    this.present(used);
+    return used;
   }
 
-  /** Composite the HUD canvas over the 3D frame, skipping the upload when it is empty. */
-  private present(used: boolean) {
-    if (!used) {
-      this.hudUsed = false;
-      return;
-    }
-    this.hudUsed = true;
-    this.hudTex.needsUpdate = true;
-    this.gl.autoClear = false;
-    this.gl.render(this.hudScene, this.hudCam);
-    this.gl.autoClear = true;
+  /**
+   * Submit the frame: the scene pass, then the output pass with the HUD canvas on
+   * top. Skips the HUD upload when it is empty. Submission is synchronous, so a
+   * drawImage(canvas) later in the same task (the clip recorder) sees this frame.
+   */
+  private present(hud: boolean, scene: THREE.Scene = this.scene) {
+    if (!this.ready) return;
+    const gl = this.gl;
+    gl.info.reset();
+    const ctx = gl.contextNode;
+    gl.contextNode = this.sceneContext!;
+    gl.setRenderTarget(this.target);
+    gl.render(scene, this.camera);
+    gl.setRenderTarget(null);
+    gl.contextNode = ctx;
+    this.hudOn.value = hud ? 1 : 0;
+    if (hud) this.hudTex.needsUpdate = true;
+    this.output.render(gl);
+    const info = gl.info;
+    this.lastStats = { calls: info.render.drawCalls, triangles: info.render.triangles,
+      geometries: info.memory.geometries, textures: info.memory.textures };
   }
 
   renderPhoto(photo: PhotoFinish, ms: number): void {
+    if (this.fallback) { this.sync(this.fallback).renderPhoto(photo, ms); return; }
     // The photo finish is a flat timing diagram: draw it with the Canvas art and present it.
     if (!this.photoCanvas) {
       this.photoCanvas = document.createElement('canvas');
@@ -608,9 +770,8 @@ export class GLRaceRenderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.hud.width, this.hud.height);
     ctx.drawImage(this.photoCanvas, 0, 0, this.hud.width, this.hud.height);
-    this.gl.setClearColor('#10171a');
-    this.gl.clear();
-    this.present(true);
+    // Same passes, over an empty scene cleared to the photo's backdrop.
+    this.present(true, this.blank);
   }
 
   /** Lane centres, exposed for tests that place cars. */
@@ -619,42 +780,31 @@ export class GLRaceRenderer {
 }
 
 /**
- * A small blurred sky for reflections on glossy paint: blue above, a warm
- * horizon band and dark ground below. Built once; costs one PMREM pass.
+ * A small sky for reflections on glossy paint: blue above, a warm horizon band
+ * and dark ground below. An equirect texture; the renderer prefilters it (PMREM)
+ * on first use, which blurs it per roughness.
  */
-function skyReflection(gl: THREE.WebGLRenderer) {
-  const scene = new THREE.Scene();
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false,
-    vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: `varying vec3 vDir;
-      void main(){
-        float y = vDir.y;
-        vec3 sky = mix(vec3(.95, .78, .58), vec3(.36, .55, .82), smoothstep(0.0, .5, y));
-        vec3 ground = mix(vec3(.42, .40, .36), vec3(.18, .2, .16), smoothstep(0.0, -.4, y));
-        gl_FragColor = vec4(y > 0.0 ? sky : ground, 1.0);
-      }`,
-  });
-  scene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), mat));
-  const pmrem = new THREE.PMREMGenerator(gl);
-  const target = pmrem.fromScene(scene, .02);
-  pmrem.dispose();
-  mat.dispose();
-  return target.texture;
-}
-
-const heights = new Map<TDVehicleKind, number>();
-/**
- * Height of the 3D model, rider included. The spec height is lower for
- * two-wheelers because the Canvas renderer draws the rider separately.
- */
-function modelHeight(kind: TDVehicleKind) {
-  let h = heights.get(kind);
-  if (h === undefined) {
-    const g = buildVehicleModel(kind).geometry;
-    if (!g.boundingBox) g.computeBoundingBox();
-    h = g.boundingBox!.max.y;
-    heights.set(kind, h);
+function skyReflection() {
+  const W = 64, H = 32;
+  const data = new Uint16Array(W * H * 4);
+  const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const lerp = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i] - v) * t);
+  const half = THREE.DataUtils.toHalfFloat;
+  for (let j = 0; j < H; j++) {
+    // Row 0 is the bottom of the image: straight down.
+    const y = Math.sin(((j + .5) / H - .5) * Math.PI);
+    const c = y > 0
+      ? lerp([.95, .78, .58], [.36, .55, .82], smooth(0, .5, y))
+      : lerp([.42, .40, .36], [.18, .2, .16], smooth(0, .4, -y));
+    for (let i = 0; i < W; i++) {
+      const o = (j * W + i) * 4;
+      data[o] = half(c[0]); data[o + 1] = half(c[1]); data[o + 2] = half(c[2]); data[o + 3] = half(1);
+    }
   }
-  return h;
+  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
 }
