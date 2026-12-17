@@ -1,6 +1,7 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import { attribute, float, materialColor, materialOpacity, select, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { TD_VEHICLE_SPECS, type TDVehicleKind } from '../TopDownTypes';
-import { buildVehicleModel, buildWheelGeometry, type VehicleModel } from './VehicleModels';
+import { buildVehicleModel, buildWheelGeometry, SLOT, type VehicleModel, type WheelSpot } from './VehicleModels';
 import type { RoadFrame } from './RoadFrame';
 import { beamTexture, contactShadowTexture } from './Textures';
 
@@ -30,134 +31,196 @@ export interface VehicleDraw {
   shade: number;
 }
 
-/** Shader extension: per-vertex material slots coloured from per-instance attributes. */
-function slotMaterial(transparent: boolean) {
-  // Standard (PBR) so paint and helmets pick up a sun highlight and sky reflection;
-  // trim, tyres and glass stay rough through the per-slot roughness below.
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent, depthWrite: !transparent, roughness: .8, metalness: 0 });
-  mat.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-attribute float slot;
-attribute vec3 iPaint;
-attribute vec3 iHelmet;
-attribute vec3 iJacket;
-attribute vec4 iLamps;
-attribute vec2 iShade;
-varying vec3 vEmit;
-varying vec2 vShade;
-varying vec2 vSurface;`)
-      .replace('#include <color_vertex>', `
-vColor = vec3(1.0);
-#ifdef USE_COLOR
-  vColor = color.rgb;
-#endif
-vEmit = vec3(0.0);
-// x = roughness, y = metalness. Paint and helmets are glossy, everything else matte.
-vSurface = vec2(.78, 0.0);
-if (slot > 0.5 && slot < 1.5) { vColor = iPaint; vSurface = vec2(.32, .2); }
-else if (slot > 1.5 && slot < 2.5) { vColor = iHelmet; vSurface = vec2(.28, 0.0); }
-else if (slot > 2.5 && slot < 3.5) vColor = iJacket;
-else if (slot > 3.5 && slot < 4.5) { vColor = vec3(0.32, 0.02, 0.02); vEmit = vec3(1.0, 0.06, 0.04) * iLamps.x; }
-else if (slot > 4.5 && slot < 5.5) { vColor = vec3(0.4, 0.22, 0.02); vEmit = vec3(1.0, 0.5, 0.04) * iLamps.y; }
-else if (slot > 5.5 && slot < 6.5) { vColor = vec3(0.4, 0.22, 0.02); vEmit = vec3(1.0, 0.5, 0.04) * iLamps.z; }
-else if (slot > 6.5) { vColor = vec3(0.75, 0.75, 0.68); vEmit = vec3(1.0, 0.93, 0.75) * iLamps.w; }
-vShade = iShade;`);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-varying vec3 vEmit;
-varying vec2 vShade;
-varying vec2 vSurface;`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = vSurface.x;`)
-      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
-metalnessFactor = vSurface.y;`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-diffuseColor.rgb *= vShade.x;
-diffuseColor.a *= vShade.y;`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-totalEmissiveRadiance += vEmit;`);
-  };
+type SlotId = (typeof SLOT)[Exclude<keyof typeof SLOT, 'fixed'>];
+
+/**
+ * One mesh of a vehicle. `surface` says how it is coloured:
+ * - 'vertex': a vec4 `slotColor` attribute holds the vertex colour and, in w, the SLOT;
+ * - a SLOT number: the whole mesh is that slot, e.g. a glTF mesh whose material is "paint";
+ * - a material: fixed PBR colours, still darkened in tunnels and faded for ghosts.
+ */
+export interface VehiclePart {
+  geometry: THREE.BufferGeometry;
+  surface: 'vertex' | SlotId | THREE.MeshStandardMaterial;
+}
+
+/** What the batch draws for one vehicle kind. A glTF loader only has to produce this. */
+export interface VehicleAsset { parts: VehiclePart[]; wheels: WheelSpot[] }
+
+/** The procedural model as one 'vertex' part. Colour and slot share an attribute (see Batch). */
+export function assetFromModel(model: VehicleModel): VehicleAsset {
+  const src = model.geometry;
+  const color = src.getAttribute('color'), slot = src.getAttribute('slot');
+  const packed = new Float32Array(color.count * 4);
+  for (let i = 0; i < color.count; i++) {
+    packed[i * 4] = color.getX(i); packed[i * 4 + 1] = color.getY(i); packed[i * 4 + 2] = color.getZ(i); packed[i * 4 + 3] = slot.getX(i);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', src.getAttribute('position'));
+  geometry.setAttribute('normal', src.getAttribute('normal'));
+  geometry.setAttribute('slotColor', new THREE.BufferAttribute(packed, 4));
+  geometry.index = src.index;
+  return { parts: [{ geometry, surface: 'vertex' }], wheels: model.wheels };
+}
+
+/**
+ * Per-instance data, one interleaved buffer read as four vec4s:
+ * iA = paint rgb + shade, iB = helmet rgb + alpha, iC = jacket rgb, iD = lamps
+ * (brake, blink left, blink right, head). WebGPU allows 8 vertex buffers per draw
+ * and three keeps the instance matrix on the fast shared path only while the
+ * geometry has at most 7 attributes, hence the packing.
+ */
+const STRIDE = 16;
+const INSTANCE = ['iA', 'iB', 'iC', 'iD'] as const;
+
+const inst = (name: typeof INSTANCE[number]) => attribute<'vec4'>(name, 'vec4');
+
+/**
+ * Slot colours from per-instance attributes. Standard (PBR) so paint and helmets
+ * pick up a sun highlight and sky reflection; trim, tyres and glass stay rough.
+ * Worked out per vertex: a triangle never mixes slots.
+ */
+function slotMaterial(source: 'vertex' | SlotId, ghost: boolean) {
+  const mat = new THREE.MeshStandardNodeMaterial({ transparent: ghost, depthWrite: !ghost });
+  const packed = attribute<'vec4'>('slotColor', 'vec4');
+  const slot = source === 'vertex' ? packed.w : float(source);
+  const base = source === 'vertex' ? packed.xyz : vec3(1);
+  const is = (n: number) => slot.greaterThan(n - .5).and(slot.lessThan(n + .5));
+  const lamps = inst('iD');
+  const amber = vec3(.4, .22, .02);
+  const color = select(is(SLOT.paint), inst('iA').xyz,
+    select(is(SLOT.helmet), inst('iB').xyz,
+      select(is(SLOT.jacket), inst('iC').xyz,
+        select(is(SLOT.brake), vec3(.32, .02, .02),
+          select(is(SLOT.blinkL).or(is(SLOT.blinkR)), amber,
+            select(slot.greaterThan(SLOT.head - .5), vec3(.75, .75, .68), base))))));
+  const emit = select(is(SLOT.brake), vec3(1, .06, .04).mul(lamps.x),
+    select(is(SLOT.blinkL), vec3(1, .5, .04).mul(lamps.y),
+      select(is(SLOT.blinkR), vec3(1, .5, .04).mul(lamps.z),
+        select(slot.greaterThan(SLOT.head - .5), vec3(1, .93, .75).mul(lamps.w), vec3(0)))));
+  // x = roughness, y = metalness. Paint and helmets are glossy, everything else matte.
+  const surface = select(is(SLOT.paint), vec2(.32, .2), select(is(SLOT.helmet), vec2(.28, 0), vec2(.78, 0)));
+  const shade = varying(vec2(inst('iA').w, inst('iB').w));
+  mat.colorNode = vec4(varying(color).mul(shade.x), 1);
+  mat.opacityNode = shade.y;
+  mat.emissiveNode = varying(emit);
+  const surf = varying(surface);
+  mat.roughnessNode = surf.x;
+  mat.metalnessNode = surf.y;
   return mat;
 }
 
+/** A fixed glTF material, darkened and faded per instance like the slot parts. */
+function fixedMaterial(src: THREE.MeshStandardMaterial, ghost: boolean) {
+  const mat = new THREE.MeshStandardNodeMaterial({ transparent: ghost || src.transparent, depthWrite: !ghost && src.depthWrite });
+  const keys = ['color', 'map', 'roughness', 'metalness', 'roughnessMap', 'metalnessMap', 'normalMap', 'normalScale',
+    'emissive', 'emissiveMap', 'emissiveIntensity', 'aoMap', 'aoMapIntensity', 'alphaMap', 'opacity', 'vertexColors', 'side'] as const;
+  for (const k of keys) (mat as unknown as Record<string, unknown>)[k] = src[k];
+  const shade = varying(vec2(inst('iA').w, inst('iB').w));
+  mat.colorNode = materialColor.mul(vec4(shade.x, shade.x, shade.x, 1));
+  mat.opacityNode = materialOpacity.mul(shade.y);
+  return mat;
+}
+
+class Materials {
+  private slot = new Map<string, THREE.Material>();
+  private fixed = new WeakMap<THREE.Material, [THREE.Material?, THREE.Material?]>();
+  readonly depth = new THREE.MeshBasicNodeMaterial({ colorWrite: false });
+
+  for(surface: VehiclePart['surface'], ghost: boolean): THREE.Material {
+    if (typeof surface === 'object') {
+      let pair = this.fixed.get(surface);
+      if (!pair) this.fixed.set(surface, pair = []);
+      return pair[+ghost] ??= fixedMaterial(surface, ghost);
+    }
+    const key = surface + (ghost ? 'g' : 's');
+    let m = this.slot.get(key);
+    if (!m) this.slot.set(key, m = slotMaterial(surface, ghost));
+    return m;
+  }
+}
+
+/**
+ * Every instance of one vehicle kind, solid or ghost: one InstancedMesh per part,
+ * all sharing the instance matrices and the per-instance data.
+ */
 class Batch {
-  mesh!: THREE.InstancedMesh;
-  depth?: THREE.InstancedMesh;
+  private meshes: THREE.InstancedMesh[] = [];
+  private matrix!: THREE.InstancedBufferAttribute;
+  private data!: THREE.InstancedInterleavedBuffer;
   count = 0;
   private cap = 0;
-  private paint!: THREE.InstancedBufferAttribute;
-  private helmet!: THREE.InstancedBufferAttribute;
-  private jacket!: THREE.InstancedBufferAttribute;
-  private lamps!: THREE.InstancedBufferAttribute;
-  private shade!: THREE.InstancedBufferAttribute;
 
-  constructor(private readonly parent: THREE.Group, private readonly model: VehicleModel,
-    private readonly material: THREE.Material, private readonly depthMat?: THREE.Material) {
+  constructor(private readonly parent: THREE.Group, private readonly asset: VehicleAsset,
+    private readonly materials: Materials, private readonly ghost: boolean) {
     this.grow(16);
   }
 
   private grow(cap: number) {
-    if (this.mesh) { this.parent.remove(this.mesh); this.mesh.dispose(); }
-    if (this.depth) { this.parent.remove(this.depth); this.depth.dispose(); }
+    this.dispose();
     this.cap = cap;
-    const geo = this.model.geometry.clone();
-    const attr = (size: number) => new THREE.InstancedBufferAttribute(new Float32Array(cap * size), size).setUsage(THREE.DynamicDrawUsage);
-    this.paint = attr(3); this.helmet = attr(3); this.jacket = attr(3); this.lamps = attr(4); this.shade = attr(2);
-    geo.setAttribute('iPaint', this.paint);
-    geo.setAttribute('iHelmet', this.helmet);
-    geo.setAttribute('iJacket', this.jacket);
-    geo.setAttribute('iLamps', this.lamps);
-    geo.setAttribute('iShade', this.shade);
-    this.mesh = new THREE.InstancedMesh(geo, this.material, cap);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.frustumCulled = false;
-    this.mesh.count = 0;
-    // Solid vehicles cast and receive sun shadows; ghosts do neither.
-    this.mesh.castShadow = this.mesh.receiveShadow = !this.depthMat;
-    if (this.depthMat) {
-      // Ghost cars: a depth-only pass first, so only the front-most surface is blended.
-      this.depth = new THREE.InstancedMesh(geo, this.depthMat, cap);
-      this.depth.instanceMatrix = this.mesh.instanceMatrix;
-      this.depth.frustumCulled = false;
-      this.depth.renderOrder = 5;
-      this.mesh.renderOrder = 6;
-      this.depth.count = 0;
-      this.parent.add(this.depth);
+    this.matrix = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16).setUsage(THREE.DynamicDrawUsage);
+    this.data = new THREE.InstancedInterleavedBuffer(new Float32Array(cap * STRIDE), STRIDE).setUsage(THREE.DynamicDrawUsage);
+    for (const part of this.asset.parts) {
+      const geo = new THREE.BufferGeometry();
+      for (const [name, a] of Object.entries(part.geometry.attributes)) geo.setAttribute(name, a);
+      geo.index = part.geometry.index;
+      INSTANCE.forEach((name, i) => geo.setAttribute(name, new THREE.InterleavedBufferAttribute(this.data, 4, i * 4)));
+      const add = (material: THREE.Material, order: number) => {
+        const mesh = new THREE.InstancedMesh(geo, material, cap);
+        mesh.instanceMatrix = this.matrix;
+        mesh.frustumCulled = false;
+        mesh.count = 0;
+        mesh.renderOrder = order;
+        this.meshes.push(mesh);
+        this.parent.add(mesh);
+        return mesh;
+      };
+      if (this.ghost) {
+        // Ghost cars: a depth-only pass first, so only the front-most surface is blended.
+        add(this.materials.depth, 5);
+        add(this.materials.for(part.surface, true), 6);
+      } else {
+        // Solid vehicles cast and receive sun shadows; ghosts do neither.
+        const mesh = add(this.materials.for(part.surface, false), 0);
+        mesh.castShadow = mesh.receiveShadow = true;
+      }
     }
-    this.parent.add(this.mesh);
   }
 
   push(m: THREE.Matrix4, paint: THREE.Color, helmet: THREE.Color, jacket: THREE.Color, lamps: [number, number, number, number], shade: number, alpha: number) {
     if (this.count >= this.cap) {
-      const old = this.mesh.instanceMatrix.array.slice(0, this.count * 16);
-      const arrays = [this.paint, this.helmet, this.jacket, this.lamps, this.shade].map(a => a.array.slice(0, this.count * a.itemSize));
       const n = this.count;
+      const matrices = this.matrix.array.slice(0, n * 16), data = this.data.array.slice(0, n * STRIDE);
       this.grow(this.cap * 2);
-      (this.mesh.instanceMatrix.array as Float32Array).set(old);
-      [this.paint, this.helmet, this.jacket, this.lamps, this.shade].forEach((a, i) => (a.array as Float32Array).set(arrays[i]));
+      (this.matrix.array as Float32Array).set(matrices);
+      (this.data.array as Float32Array).set(data);
       this.count = n;
     }
     const i = this.count++;
-    this.mesh.setMatrixAt(i, m);
-    this.paint.setXYZ(i, paint.r, paint.g, paint.b);
-    this.helmet.setXYZ(i, helmet.r, helmet.g, helmet.b);
-    this.jacket.setXYZ(i, jacket.r, jacket.g, jacket.b);
-    this.lamps.setXYZW(i, ...lamps);
-    this.shade.setXY(i, shade, alpha);
+    m.toArray(this.matrix.array, i * 16);
+    const d = this.data.array as Float32Array, o = i * STRIDE;
+    d[o] = paint.r; d[o + 1] = paint.g; d[o + 2] = paint.b; d[o + 3] = shade;
+    d[o + 4] = helmet.r; d[o + 5] = helmet.g; d[o + 6] = helmet.b; d[o + 7] = alpha;
+    d[o + 8] = jacket.r; d[o + 9] = jacket.g; d[o + 10] = jacket.b;
+    d[o + 12] = lamps[0]; d[o + 13] = lamps[1]; d[o + 14] = lamps[2]; d[o + 15] = lamps[3];
   }
 
   flush() {
-    this.mesh.count = this.count;
-    if (this.depth) this.depth.count = this.count;
+    for (const m of this.meshes) m.count = this.count;
     if (!this.count) return;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    for (const a of [this.paint, this.helmet, this.jacket, this.lamps, this.shade]) {
+    for (const [a, size] of [[this.matrix, 16], [this.data, STRIDE]] as const) {
       a.clearUpdateRanges();
-      a.addUpdateRange(0, this.count * a.itemSize);
+      a.addUpdateRange(0, this.count * size);
       a.needsUpdate = true;
     }
     this.count = 0;
+  }
+
+  /** Drops the meshes. Their part attributes stay alive: other batches and the next grow() share them. */
+  dispose() {
+    for (const m of this.meshes) this.parent.remove(m);
+    this.meshes = [];
   }
 }
 
@@ -166,9 +229,8 @@ export class VehicleLayer {
   readonly group = new THREE.Group();
   private solid = new Map<TDVehicleKind, Batch>();
   private ghost = new Map<TDVehicleKind, Batch>();
-  private solidMat = slotMaterial(false);
-  private ghostMat = slotMaterial(true);
-  private depthMat = new THREE.MeshBasicMaterial({ colorWrite: false });
+  private materials = new Materials();
+  private assets = new Map<TDVehicleKind, VehicleAsset>();
   private wheels: THREE.InstancedMesh;
   private static readonly MAX_WHEELS = 1024;
   private wheelCount = 0;
@@ -214,11 +276,23 @@ export class VehicleLayer {
     this.group.add(this.wheels, this.shadows, this.beams);
   }
 
+  private asset(kind: TDVehicleKind) {
+    let a = this.assets.get(kind);
+    if (!a) this.assets.set(kind, a = assetFromModel(buildVehicleModel(kind)));
+    return a;
+  }
+
   private batch(kind: TDVehicleKind, ghost: boolean) {
     const map = ghost ? this.ghost : this.solid;
     let b = map.get(kind);
-    if (!b) map.set(kind, b = new Batch(this.group, buildVehicleModel(kind), ghost ? this.ghostMat : this.solidMat, ghost ? this.depthMat : undefined));
+    if (!b) map.set(kind, b = new Batch(this.group, this.asset(kind), this.materials, ghost));
     return b;
+  }
+
+  /** Draw `kind` with another asset from the next frame on, e.g. a loaded glTF model. */
+  useAsset(kind: TDVehicleKind, asset: VehicleAsset) {
+    this.assets.set(kind, asset);
+    for (const map of [this.solid, this.ghost]) { map.get(kind)?.dispose(); map.delete(kind); }
   }
 
   begin() {
@@ -228,7 +302,7 @@ export class VehicleLayer {
 
   add(frame: RoadFrame, v: VehicleDraw, nowMs: number) {
     const spec = TD_VEHICLE_SPECS[v.kind];
-    const model = buildVehicleModel(v.kind);
+    const model = this.asset(v.kind);
     const lift = v.lift ?? 0;
     frame.point(v.s, v.lateral, lift, this.p);
     const yaw = frame.heading(v.s) + v.heading + (v.direction === -1 ? Math.PI : 0);

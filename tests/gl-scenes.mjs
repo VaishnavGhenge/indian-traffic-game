@@ -1,6 +1,7 @@
-// Renders fixed scenes with the WebGL renderer and compares them with golden
+// Renders fixed scenes with the 3D renderer and compares them with golden
 // screenshots in tests/golden/gl. Traffic, time and weather are pinned so the
-// frames are deterministic.
+// frames are deterministic. SwiftShader has no WebGPU adapter, so this runs
+// WebGPURenderer's WebGL 2 backend.
 //
 //   node tests/gl-scenes.mjs                 compare against goldens
 //   UPDATE_GOLDEN=1 node tests/gl-scenes.mjs write new goldens
@@ -88,6 +89,7 @@ try {
   if (capture) mkdirSync(capture, { recursive: true });
   const errors = [];
   const failures = [];
+  const backends = new Set();
   for (const [name, course, s, lateral, camera, sky, width, height] of scenes) {
     // A fresh browser per scene: the software GPU process does not hand memory
     // back between pages and crashes a few scenes into a long session.
@@ -100,14 +102,17 @@ try {
       await route.fulfill({ response, body: await response.text() + patch });
     });
     await page.goto(server.resolvedUrls.local[0]);
-    await page.waitForFunction(() => typeof window.glScene === 'function');
+    // The GPU renderer starts asynchronously. Poll on a timer: the patch stops requestAnimationFrame.
+    await page.waitForFunction(() => typeof window.glScene === 'function' && window.glStats()?.backend !== 'starting', null, { polling: 100 });
     const kind = await page.evaluate(args => window.glScene(...args), [course, s, lateral, camera, sky]);
     assert.equal(kind, 'webgl', 'the WebGL renderer should be active');
     // Panorama textures load asynchronously: render again once they are in.
     await page.waitForTimeout(400);
     await page.evaluate(args => window.glScene(...args), [course, s, lateral, camera, sky]);
     const png = await page.locator('#game-canvas').screenshot({ type: 'png' });
-    if (process.env.STATS) console.log(name, JSON.stringify(await page.evaluate(() => window.glStats())));
+    const stats = await page.evaluate(() => window.glStats());
+    backends.add(stats.backend);
+    if (process.env.STATS) console.log(name, JSON.stringify(stats));
     if (capture) writeFileSync(join(capture, name + '.png'), png);
     // Goldens are stored at half size to keep the repository small.
     const half = Buffer.from(await page.evaluate(async src => {
@@ -144,7 +149,7 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(failures, []);
-  console.log(`${scenes.length} WebGL scenes ${update ? 'written' : captureOnly ? 'captured' : 'match their goldens'}`);
+  console.log(`${scenes.length} scenes (${[...backends].join(', ')}) ${update ? 'written' : captureOnly ? 'captured' : 'match their goldens'}`);
 } finally {
   await browser?.close();
   await server.close();

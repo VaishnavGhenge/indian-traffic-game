@@ -4,7 +4,7 @@ import type { TopDownSim } from './TopDownSim';
 import { TopDownRenderer } from './TopDownRenderer';
 import { GLRaceRenderer } from './gl/GLRaceRenderer';
 
-/** What the game loop needs from a renderer. Both the WebGL and Canvas renderers provide it. */
+/** What the game loop needs from a renderer. Both the 3D (GPU) and Canvas renderers provide it. */
 export interface RaceRenderer {
   opening: number;
   finishAt: number;
@@ -37,14 +37,20 @@ export function saveRendererChoice(choice: RendererChoice) {
   try { localStorage.setItem(STORAGE_KEY, choice); } catch { /* Session only. */ }
 }
 
-/** Which renderer is actually drawing: WebGL can be chosen but unavailable. */
+/**
+ * Which renderer is actually drawing: 3D can be chosen but unavailable. The GPU
+ * renderer starts asynchronously, so this can turn from 'webgl' to 'canvas'
+ * shortly after startup if neither WebGPU nor WebGL 2 comes up.
+ */
 export function activeRenderer(renderer: RaceRenderer): RendererChoice {
-  return renderer instanceof GLRaceRenderer ? 'webgl' : 'canvas';
+  return renderer instanceof GLRaceRenderer && renderer.gpuActive ? 'webgl' : 'canvas';
 }
 
 /**
- * The 3D WebGL renderer unless the player picked the 80s arcade (Canvas 2D)
- * one. Canvas is also the automatic fallback on browsers without WebGL 2.
+ * The 3D renderer (WebGPU, or WebGL 2 where WebGPU is missing) unless the player
+ * picked the 80s arcade (Canvas 2D) one. Canvas is also the fallback when
+ * neither GPU API is available. The 'webgl' choice name predates WebGPU and is
+ * kept so saved settings and `?renderer=webgl` links still work.
  */
 export function createRaceRenderer(canvas: HTMLCanvasElement): RaceRenderer {
   if (preferredRenderer() === 'webgl' && GLRaceRenderer.supported()) {
