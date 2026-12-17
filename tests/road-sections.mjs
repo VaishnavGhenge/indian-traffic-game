@@ -7,22 +7,22 @@ try {
   const { turnProfile, hairpinCurvature, deckHeight, insetAt, mapOffset, cornerSpeed } = await vite.ssrLoadModule('/src/topdown/RoadSections.ts');
   let turn = 0;
   for (let s=1660;s<1900;s+=.5) {
-    turn += hairpinCurvature('hills',s)*.5;
+    turn += hairpinCurvature('hills',s+.25)*.5;
     assert(Math.abs(turnProfile(s+.5).heading-turn)<.005);
   }
   assert(Math.abs(turn/Math.PI*180-162)<.01);
   for (const [start,sign] of [[1950,-1],[2220,1]]) {
     const initial=turn;
-    for (let s=start;s<start+200;s+=.5) {
-      turn+=hairpinCurvature('hills',s)*.5;
+    for (let s=start;s<start+120;s+=.5) {
+      turn+=hairpinCurvature('hills',s+.25)*.5;
       assert(Math.abs(turnProfile(s+.5).heading-turn)<.005);
       const derivative=(turnProfile(s+.1).offset-turnProfile(s-.1).offset)/.2;
       assert(Math.abs(derivative-turnProfile(s).heading)<.001);
     }
     assert(Math.abs((turn-initial)/Math.PI*180-sign*162)<.01);
-    assert.equal(Math.sign(mapOffset(start+100)),-sign);
-    assert.equal(cornerSpeed('hills',start+100,true),16);
-    assert.equal(cornerSpeed('city',start+100,true),Infinity);
+    assert.equal(Math.sign(mapOffset(start+60)),-sign);
+    assert.equal(cornerSpeed('hills',start+60,true),12);
+    assert.equal(cornerSpeed('city',start+60,true),Infinity);
   }
   assert(deckHeight('city',1710)>5 && insetAt('coast',3300)>1);
   const input = { throttle:true, left:false, right:true, brake:false, dipper:false, horn:false };

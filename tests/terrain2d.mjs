@@ -29,7 +29,7 @@ try {
       requestAnimationFrame(()=>window.requestAnimationFrame=()=>0);
     `});
   });
-  await page.goto(server.resolvedUrls.local[0]);
+  await page.goto(server.resolvedUrls.local[0] + '?renderer=canvas');
   await page.waitForTimeout(400);
   for(const [width,height] of [[390,844],[667,320],[1280,720]]) {
     await page.setViewportSize({width,height});

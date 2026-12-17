@@ -12,6 +12,7 @@
     "lan": "npm run build && vite preview --host 0.0.0.0"
   },
   "devDependencies": {
+    "@types/three": "^0.180.0",
     "@types/ws": "^8.18.2",
     "esbuild": "^0.25.12",
     "playwright-core": "^1.65.2",
@@ -19,5 +20,8 @@
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "ws": "^8.23.1"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
   }
 }

@@ -233,6 +233,13 @@
                     <button class="seg-btn" type="button" data-camera="fpv" aria-pressed="false">First Person<small>Driver's seat</small></button>
                   </div>
                 </div>
+                <div class="board-options view-mode graphics-mode">
+                  <div id="graphics-label" class="section-label">Graphics</div>
+                  <div class="segmented-row camera-row" id="graphics-buttons" role="group" aria-labelledby="graphics-label">
+                    <button class="seg-btn" type="button" data-renderer="webgl" aria-pressed="false">3D<small>Real depth and shadows</small></button>
+                    <button class="seg-btn" type="button" data-renderer="canvas" aria-pressed="false">Arcade<small>80s 2.5D</small></button>
+                  </div>
+                </div>
                 <footer class="board-footer">
                   <label data-solo-only class="ghost-toggle"><input id="ghost" type="checkbox" checked /><span>Best ghost<small id="ghost-hint">Finish to unlock</small></span></label>
                   <div class="pause-toggles">

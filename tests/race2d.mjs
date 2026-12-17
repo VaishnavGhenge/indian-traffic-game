@@ -42,7 +42,7 @@ try {
       `,
     });
   });
-  await p.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' });
+  await p.goto(server.resolvedUrls.local[0] + '?renderer=canvas', { waitUntil: 'domcontentloaded' });
   await p.tap('#start-btn');
   await p.tap('[data-drive=horn]');
   assert.ok(await p.evaluate(()=>window.readControls().horn));
@@ -168,7 +168,7 @@ try {
       };
     `});
   });
-  await desktop.goto(server.resolvedUrls.local[0]);
+  await desktop.goto(server.resolvedUrls.local[0] + '?renderer=canvas');
   await desktop.click('#start-btn');
   await desktop.evaluate(()=>{
     window.queueDriver(false);
