@@ -1,0 +1,24 @@
+{
+  "logMin": -7,
+  "logMax": 17,
+  "maps": {
+    "clear": {
+      "id": "kloofendal_43d_clear_puresky",
+      "width": 2048,
+      "height": 1024,
+      "use": "daytime clear sky, sun at 43 degrees",
+      "rgb": "clear_rgb.webp",
+      "m": "clear_m.webp",
+      "peak": 114176
+    },
+    "overcast": {
+      "id": "kloofendal_overcast_puresky",
+      "width": 2048,
+      "height": 1024,
+      "use": "overcast sky",
+      "rgb": "overcast_rgb.webp",
+      "m": "overcast_m.webp",
+      "peak": 6.7
+    }
+  }
+}

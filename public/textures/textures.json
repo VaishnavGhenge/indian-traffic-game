@@ -1,0 +1,146 @@
+{
+  "asphalt": {
+    "id": "asphalt_02",
+    "sizeMetres": [
+      3,
+      3
+    ],
+    "use": "road surface: grey, worn, with sealed cracks",
+    "pixels": {
+      "albedo": 2048,
+      "normal": 1024,
+      "orm": 1024
+    },
+    "maps": {
+      "albedo": "asphalt_albedo.webp",
+      "normal": "asphalt_normal.webp",
+      "orm": "asphalt_orm.webp"
+    }
+  },
+  "concrete": {
+    "id": "concrete_wall_008",
+    "sizeMetres": [
+      2.71,
+      2.71
+    ],
+    "use": "barriers, flyover decks, tunnel walls (cast, with form-tie holes)",
+    "pixels": {
+      "albedo": 1024,
+      "normal": 1024,
+      "orm": 1024
+    },
+    "maps": {
+      "albedo": "concrete_albedo.webp",
+      "normal": "concrete_normal.webp",
+      "orm": "concrete_orm.webp"
+    }
+  },
+  "rock": {
+    "id": "rock_face_03",
+    "sizeMetres": [
+      2.7,
+      2.7
+    ],
+    "use": "hill cuts and cliff faces",
+    "pixels": {
+      "albedo": 1024,
+      "normal": 1024,
+      "orm": 1024
+    },
+    "maps": {
+      "albedo": "rock_albedo.webp",
+      "normal": "rock_normal.webp",
+      "orm": "rock_orm.webp"
+    }
+  },
+  "grass_dry": {
+    "id": "leafy_grass",
+    "sizeMetres": [
+      2,
+      2
+    ],
+    "use": "dry grass verge and open ground",
+    "pixels": {
+      "albedo": 1024,
+      "normal": 1024,
+      "orm": 1024
+    },
+    "maps": {
+      "albedo": "grass_dry_albedo.webp",
+      "normal": "grass_dry_normal.webp",
+      "orm": "grass_dry_orm.webp"
+    }
+  },
+  "dirt": {
+    "id": "brown_mud_dry",
+    "sizeMetres": [
+      1.3,
+      1.3
+    ],
+    "use": "dry dirt shoulders and dhaba yards",
+    "pixels": {
+      "albedo": 1024,
+      "normal": 1024,
+      "orm": 1024
+    },
+    "maps": {
+      "albedo": "dirt_albedo.webp",
+      "normal": "dirt_normal.webp",
+      "orm": "dirt_orm.webp"
+    }
+  },
+  "laterite": {
+    "id": "red_laterite_soil_stones",
+    "sizeMetres": [
+      2,
+      2
+    ],
+    "use": "red laterite soil (coast)",
+    "pixels": {
+      "albedo": 1024,
+      "normal": 1024,
+      "orm": 1024
+    },
+    "maps": {
+      "albedo": "laterite_albedo.webp",
+      "normal": "laterite_normal.webp",
+      "orm": "laterite_orm.webp"
+    }
+  },
+  "plaster": {
+    "id": "painted_plaster_wall",
+    "sizeMetres": [
+      2,
+      2
+    ],
+    "use": "painted plaster walls (light, tintable)",
+    "pixels": {
+      "albedo": 1024,
+      "normal": 1024,
+      "orm": 1024
+    },
+    "maps": {
+      "albedo": "plaster_albedo.webp",
+      "normal": "plaster_normal.webp",
+      "orm": "plaster_orm.webp"
+    }
+  },
+  "brick": {
+    "id": "red_brick_03",
+    "sizeMetres": [
+      1,
+      1
+    ],
+    "use": "exposed red brick walls",
+    "pixels": {
+      "albedo": 1024,
+      "normal": 1024,
+      "orm": 1024
+    },
+    "maps": {
+      "albedo": "brick_albedo.webp",
+      "normal": "brick_normal.webp",
+      "orm": "brick_orm.webp"
+    }
+  }
+}
