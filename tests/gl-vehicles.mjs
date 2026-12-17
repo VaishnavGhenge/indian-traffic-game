@@ -75,6 +75,13 @@ try {
     const size = { length: max.z - min.z, width: max.x - min.x, height: max.y };
     for (const [axis, got] of Object.entries(size)) {
       const want = spec[axis];
+      if (axis === 'height' && spec.isTwoWheeler) {
+        // Two-wheeler specs give the machine's height, but the model carries an upright seated
+        // rider (about a 1.7 m adult) whose helmet sits well above it. Allow the rider on top,
+        // up to 1.75 m, while still requiring at least the spec height.
+        assert.ok(got >= want * (1 - tol) && got <= 1.75, `${kind}: height ${got.toFixed(3)} outside spec ${want} to 1.75 m with rider`);
+        continue;
+      }
       assert.ok(Math.abs(got - want) <= want * tol, `${kind}: ${axis} ${got.toFixed(3)} vs spec ${want} (±${tol * 100}%)`);
     }
     // Centred footprint: front and rear extents roughly symmetric about the origin.

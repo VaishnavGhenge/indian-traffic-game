@@ -101,11 +101,30 @@ class Kit {
     this.geo(new THREE.BoxGeometry(w, len, d), m, align(a, b));
   }
 
-  /** Cylinder or frustum from a (radius r0) to b (radius r1). */
-  limb(m: Mat, a: V3, b: V3, r0: number, r1 = r0, seg = 6): void {
+  /** Cylinder or frustum from a (radius r0) to b (radius r1); `open` drops both end caps. */
+  limb(m: Mat, a: V3, b: V3, r0: number, r1 = r0, seg = 6, open = false): void {
     const len = a.distanceTo(b);
     if (len < 1e-6) return;
-    this.geo(new THREE.CylinderGeometry(r1, r0, len, seg, 1), m, align(a, b));
+    this.geo(new THREE.CylinderGeometry(r1, r0, len, seg, 1, open), m, align(a, b));
+  }
+
+  /** Tapered box from a to b: w0 across (towards world X where possible) by d0 at a, w1 by d1 at b. */
+  block(m: Mat, a: V3, b: V3, w0: number, d0: number, w1 = w0, d1 = d0): void {
+    const y = b.clone().sub(a).normalize();
+    const x = Math.abs(y.x) > .9 ? v(0, 0, 1) : v(1, 0, 0);
+    x.addScaledVector(y, -x.dot(y)).normalize();
+    const z = new THREE.Vector3().crossVectors(x, y);
+    const ring = (c: V3, w: number, d: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+      .map(([i, j]) => c.clone().addScaledVector(x, i * w / 2).addScaledVector(z, j * d / 2));
+    const A = ring(a, w0, d0), B = ring(b, w1, d1);
+    const mid = a.clone().add(b).multiplyScalar(.5);
+    const face = (p: V3[]) => {
+      const c = p.reduce((s, q) => s.add(q), v(0, 0, 0)).multiplyScalar(1 / 4);
+      this.quad(p[0], p[1], p[2], p[3], m, c.sub(mid));
+    };
+    face(A);
+    face(B);
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; face([A[i], A[j], B[j], B[i]]); }
   }
 
   ball(m: Mat, c: V3, r: number, ws: number, hs: number): void {
@@ -205,6 +224,17 @@ function align(a: V3, b: V3): THREE.Matrix4 {
   const z = new THREE.Vector3().crossVectors(x, y);
   const mid = a.clone().add(b).multiplyScalar(.5);
   return new THREE.Matrix4().makeBasis(x, y, z).setPosition(mid);
+}
+
+/** Middle joint (knee, elbow) of a two-bone limb from a to c with bone lengths l1, l2, bending towards `pole`. */
+function joint(a: V3, c: V3, l1: number, l2: number, pole: V3): V3 {
+  const dir = c.clone().sub(a);
+  const d = Math.min(dir.length(), l1 + l2 - 1e-3);
+  dir.normalize();
+  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+  const side = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize();
+  return a.clone().addScaledVector(dir, along).addScaledVector(side, h);
 }
 
 /**
@@ -326,28 +356,54 @@ function buildCar(kind: TDVehicleKind): VehicleModel {
 // ---------------------------------------------------------------------------------------------
 // Two-wheelers
 
-interface RiderPose {
-  hip: V3; shoulder: V3; head: V3; headR: number;
-  knee: V3; foot: V3; grip: V3;
-}
+/**
+ * Seated rider, sized as a 1.7 m adult. Side-specific points are given for the right side (+X)
+ * and mirrored. `hip` is the centre between the hip joints, `lean` the torso angle forward of
+ * vertical in degrees, `foot` the ball of the right foot on the peg or floorboard.
+ */
+interface RiderPose { hip: V3; lean: number; grip: V3; foot: V3 }
 
-/** Seated rider; side-specific points are given for the right side (+X) and mirrored. */
 function rider(k: Kit, p: RiderPose): void {
   const mx = (q: V3, s: number) => v(q.x * s, q.y, q.z);
-  k.beam(SLOT.jacket, p.hip, p.shoulder, .31, .2);
-  k.ball(SLOT.helmet, p.head, p.headR, 8, 6);
-  const r = p.headR;
-  k.slab(GLASS_DARK, -.7 * r, .7 * r, p.head.y - .28 * r, p.head.y + .3 * r, p.head.z - 1.06 * r, p.head.z - .45 * r);
+  const lean = THREE.MathUtils.degToRad(p.lean);
+  const up = v(0, Math.cos(lean), -Math.sin(lean));
+  const neck = v(0, Math.cos(lean * .4), -Math.sin(lean * .4));
+  const sh = p.hip.clone().addScaledVector(up, .5);
+  const head = sh.clone().addScaledVector(neck, .19);
+  const hr = .135;
+  // Seat of the trousers, torso (waist to shoulders, widening), neck and helmet.
+  k.block(JEANS, p.hip.clone().add(v(0, -.09, .03)), p.hip.clone().add(v(0, .07, .01)), .34, .27);
+  k.block(SLOT.jacket, p.hip.clone().addScaledVector(up, -.02), sh.clone().addScaledVector(up, .07), .33, .2, .42, .23);
+  k.block(SKIN, sh, head, .1, .1, .09, .09);
+  k.ball(SLOT.helmet, head, hr, 8, 6);
+  k.slab(GLASS_DARK, -.72 * hr, .72 * hr, head.y - .35 * hr, head.y + .3 * hr, head.z - 1.05 * hr, head.z - .4 * hr);
   for (const s of [-1, 1]) {
-    const hip = v(s * .1, p.hip.y, p.hip.z), knee = mx(p.knee, s), foot = mx(p.foot, s), grip = mx(p.grip, s);
-    const sh = v(s * .16, p.shoulder.y - .03, p.shoulder.z);
-    const elbow = sh.clone().lerp(grip, .5).add(v(s * .03, -.09, .04));
-    k.limb(JEANS, hip, knee, .075, .065, 5);
-    k.limb(JEANS, knee, v(foot.x, foot.y + .04, foot.z), .06, .05, 5);
-    k.slab(BOOT, foot.x - .05, foot.x + .05, foot.y - .05, foot.y + .07, foot.z - .13, foot.z + .05);
-    k.limb(SLOT.jacket, sh, elbow, .055, .05, 5);
-    k.limb(SLOT.jacket, elbow, grip, .048, .042, 5);
-    k.slab(GLOVE, grip.x - .035, grip.x + .035, grip.y - .04, grip.y + .04, grip.z - .05, grip.z + .05);
+    // Arms: shoulder to grip, elbows bent down and slightly out.
+    const shoulder = sh.clone().add(v(s * .19, -.05, .02)), grip = mx(p.grip, s);
+    const elbow = joint(shoulder, grip, .29, .3, v(s * .55, -.75, .3));
+    // Keep elbows inside the handlebar width so the rider stays within the vehicle footprint.
+    elbow.x = s * Math.min(Math.abs(elbow.x), Math.abs(grip.x) + .01);
+    k.limb(SLOT.jacket, shoulder, elbow, .058, .05, 5);
+    k.limb(SLOT.jacket, elbow, grip, .05, .042, 5, true);
+    k.slab(GLOVE, grip.x - .035, grip.x + .035, grip.y - .045, grip.y + .04, grip.z - .05, grip.z + .05);
+    // Legs: hip to ankle, knees forward and a little out around the tank.
+    const hip = v(s * .1, p.hip.y, p.hip.z), foot = mx(p.foot, s);
+    const ankle = foot.clone().add(v(0, .085, .06));
+    const knee = joint(hip, ankle, .44, .43, v(s * .12, .45, -1));
+    k.limb(JEANS, hip, knee, .085, .068, 5);
+    k.limb(JEANS, knee, ankle, .062, .05, 5, true);
+    k.slab(BOOT, foot.x - .05, foot.x + .05, foot.y, foot.y + .1, foot.z - .13, foot.z + .09);
+  }
+}
+
+/** Handlebar with grips and mirrors, centred at (barY, barZ). */
+function handlebar(k: Kit, W: number, barY: number, barZ: number): void {
+  const end = W / 2 - .01;
+  k.beam('#252e3a', v(-end + .1, barY, barZ), v(end - .1, barY, barZ), .03);
+  for (const s of [-1, 1]) {
+    k.slab('#15181d', s * (end - .11), s * end, barY - .024, barY + .024, barZ - .024, barZ + .024);
+    k.beam(FRAME, v(s * .19, barY, barZ), v(s * (W / 2 - .1), barY + .2, barZ + .02), .018);
+    k.slab(FRAME, s * (W / 2 - .15), s * (W / 2 - .05), barY + .19, barY + .25, barZ, barZ + .03);
   }
 }
 
@@ -355,71 +411,91 @@ function buildTwoWheeler(kind: TDVehicleKind): VehicleModel {
   const spec = TD_VEHICLE_SPECS[kind];
   const k = new Kit();
   const sport = kind === 'pulsar', scooter = kind === 'activa';
-  const half = spec.wheelbase / 2, W = spec.width, H = spec.height;
+  const half = spec.wheelbase / 2, W = spec.width;
   const r = scooter ? .245 : sport ? .31 : .3;
   const twF = scooter ? .11 : .1, twR = scooter ? .12 : sport ? .15 : .11;
   const zF = -half, zR = half;
-  const barZ = scooter ? -.45 : zF + .24, barY = scooter ? .99 : sport ? .96 : 1.0;
-  const gripX = W / 2 - .09;
-
-  // Handlebar and mirrors.
-  k.beam('#252e3a', v(-(W / 2 - .01), barY, barZ), v(W / 2 - .01, barY, barZ), .03);
-  for (const s of [-1, 1]) {
-    k.beam(FRAME, v(s * .2, barY, barZ), v(s * (W / 2 - .08), barY + .16, barZ + .02), .018);
-    k.slab(FRAME, s * (W / 2 - .1), s * (W / 2 - .005), barY + .15, barY + .205, barZ, barZ + .03);
-  }
+  const barZ = scooter ? -.42 : sport ? zF + .34 : zF + .33;
+  const barY = scooter ? .99 : sport ? .98 : 1.02;
+  const gripX = W / 2 - .07;
+  handlebar(k, W, barY, barZ);
 
   if (scooter) {
-    k.limb('#2a313b', v(-.055, r, zF), v(-.05, .62, zF + .14), .022, .022, 5);
-    k.limb('#2a313b', v(.055, r, zF), v(.05, .62, zF + .14), .022, .022, 5);
+    // Front fork, mudguard and leg shield (apron), wider at knee height.
+    for (const s of [-1, 1]) k.limb('#2a313b', v(s * .055, r, zF), v(s * .05, .6, zF + .14), .022, .022, 5);
     k.arc(SLOT.paint, zF, r, r + .02, r + .06, 25, 160, 4, .065);
-    // Leg shield, floorboard, rear body and seat.
-    k.prism(SLOT.paint, [[-.36, .28], [-.52, .58], [-.62, .98], [-.52, 1.02], [-.4, .9], [-.28, .4], [-.28, .28]], taper(.28, .16, 1.0, .22));
-    k.slab('#1f242c', -.17, .17, .26, .33, -.32, .02);
-    k.prism(SLOT.paint, [[-.02, .28], [.03, .68], [.2, .72], [.88, .75], [.93, .68], [.88, .54], [.38, .53], [.36, .28]], taper(.28, .15, .75, .2));
-    k.prism('#11161e', [[.02, .72], [.06, .8], [.66, .82], [.8, .78], [.78, .74]], .16);
-    // Handlebar cowl with headlamp.
-    k.prism(SLOT.paint, [[-.4, .92], [-.56, .94], [-.58, 1.02], [-.5, 1.08], [-.4, 1.06]], .2);
-    k.slab(SLOT.head, -.08, .08, .97, 1.03, -.6, -.54);
-    k.limb('#2a313b', v(.13, .28, .3), v(.15, .33, .86), .05, .05, 6);
-    k.slab('#3b434e', -.17, -.07, .2, .4, .15, .6);
-    k.slab(PLATE, -.09, .09, .52, .6, .91, .94);
+    const apronHw = taper(.26, .15, 1.02, .26);
+    k.prism(SLOT.paint, [[-.34, .26], [-.42, .26], [-.42, .5], [-.56, .6], [-.78, .62], [-.74, .8],
+      [-.62, 1.0], [-.5, 1.02], [-.43, .92], [-.36, .55]], apronHw);
+    k.beam(CHROME, v(0, .64, -.785), v(0, .9, -.705), .06, .02);
+    // Flat floorboard with a ribbed mat, painted skirt below.
+    k.slab(SLOT.paint, -.18, .18, .17, .27, -.42, .1);
+    k.slab('#1f242c', -.17, .17, .27, .3, -.37, .04);
+    for (const z of [-.3, -.2, -.1, 0]) k.slab('#2f3640', -.15, .15, .3, .31, z, z + .04);
+    // Rounded rear body over the engine, seat on top.
+    k.prism(SLOT.paint, [[-.02, .27], [0, .55], [.06, .71], [.3, .74], [.78, .75], [.89, .72], [.94, .64],
+      [.91, .55], [.8, .5], [.6, .48], [.42, .47], [.36, .27]], taper(.27, .15, .75, .21));
+    k.side('#d1d5db', -1, .2, .7, .56, .6, taper(.27, .15, .75, .21), .004);
+    k.side('#d1d5db', 1, .2, .7, .56, .6, taper(.27, .15, .75, .21), .004);
+    k.prism('#11161e', [[.0, .72], [.03, .77], [.3, .78], [.7, .8], [.82, .78], [.8, .73]], .16);
+    // Handlebar cowl with headlamp and speedo.
+    k.prism(SLOT.paint, [[-.36, .93], [-.52, .94], [-.57, 1.01], [-.5, 1.08], [-.36, 1.06]], .2);
+    k.slab('#1b2530', -.09, .09, 1.06, 1.085, -.48, -.38);
+    k.slab(SLOT.head, -.08, .08, .96, 1.03, -.59, -.54);
+    // CVT and engine on the left, silencer on the right.
+    k.slab('#3b434e', -.2, -.08, .14, .4, .1, .68);
+    k.limb('#2a313b', v(.13, .25, .3), v(.15, .31, .86), .052, .052, 6);
+    k.limb(CHROME, v(.15, .31, .84), v(.152, .315, .9), .03, .03, 5);
+    // Rear lamps, plate and indicators.
+    k.slab(SLOT.brake, -.1, .1, .62, .7, .9, .955);
+    k.slab(PLATE, -.09, .09, .43, .51, .88, .91);
     for (const s of [-1, 1]) {
-      k.slab(blink(s), s * .1, s * .16, .76, .82, -.6, -.54);
-      k.slab(blink(s), s * .12, s * .17, .64, .69, .86, .93);
+      k.slab(blink(s), s * .12, s * .18, .74, .8, -.77, -.72);
+      k.slab(blink(s), s * .12, s * .18, .64, .7, .85, .93);
     }
-    k.slab(SLOT.brake, -.09, .09, .66, .72, .88, .95);
-    rider(k, {
-      hip: v(0, .83, .26), shoulder: v(0, .99, .06), head: v(0, H - .125, -.01), headR: .125,
-      knee: v(.16, .66, -.12), foot: v(.12, .37, -.22), grip: v(gripX, barY, barZ),
-    });
+    rider(k, { hip: v(0, .85, .17), lean: 16, grip: v(gripX, barY, barZ), foot: v(.13, .31, -.2) });
   } else {
-    // Telescopic fork, mudguard and headlamp cowl.
-    for (const s of [-1, 1]) k.limb(CHROME, v(s * .075, r, zF), v(s * .08, .9, zF + .2), .022, .022, 5);
-    k.arc(SLOT.paint, zF, r, r + .03, r + .07, 40, 165, 4, .055);
-    if (sport) {
-      k.prism(SLOT.paint, [[zF + .2, .74], [zF - .02, .78], [zF - .06, .9], [zF + .02, 1.06], [zF + .2, 1.02]], .13);
-      k.beam('#253d52', v(0, 1.04, zF + .03), v(0, 1.16, zF + .12), .2, .015);
-    } else {
-      k.prism(SLOT.paint, [[zF + .2, .78], [zF + .02, .8], [zF - .02, .92], [zF + .06, 1.04], [zF + .22, 1.02]], .11);
+    const tankHw = taper(.72, .1, sport ? 1.04 : .98, sport ? .17 : .155);
+    // Telescopic fork with covers, front mudguard.
+    for (const s of [-1, 1]) {
+      k.beam(CHROME, v(s * .07, r, zF), v(s * .075, .9, zF + .24), .04);
+      k.beam('#1c222b', v(s * .074, .7, zF + .16), v(s * .076, .93, zF + .25), .065);
     }
-    k.slab(SLOT.head, -.075, .075, .84, .96, zF - .075, zF + .02);
-    // Tank, frame, engine and swingarm.
-    k.prism(SLOT.paint, sport
-      ? [[-.46, .84], [-.42, .98], [-.2, 1.02], [.02, .92], [.06, .8], [-.1, .7], [-.35, .72]]
-      : [[-.44, .84], [-.4, .95], [-.2, .98], [.0, .9], [.04, .8], [-.1, .72], [-.34, .74]],
-    taper(.7, .1, 1.0, .155));
-    k.beam(FRAME, v(0, .88, zF + .24), v(0, .36, -.25), .07);
-    k.slab('#3b434e', -.12, .12, .3, .6, -.34, .12);
-    k.slab('#59626d', -.1, .1, .5, .7, -.4, -.18);
-    for (const s of [-1, 1]) k.beam(FRAME, v(s * .09, r, zR), v(s * .09, .42, .1), .04, .06);
-    const tail: P2[] = sport
-      ? [[-.02, .66], [.02, .82], [.42, .82], [.95, .9], [1.0, .86], [.62, .74], [.25, .62]]
-      : [[-.02, .64], [.02, .8], [.86, .8], [.92, .76], [.55, .66], [.25, .6]];
-    k.prism(SLOT.paint, tail, sport ? taper(.62, .07, .9, .12) : .11);
+    k.arc(SLOT.paint, zF, r, r + .03, r + .065, 35, 165, 4, .055);
     if (sport) {
-      k.prism('#11161e', [[0, .79], [.05, .86], [.38, .86], [.42, .82]], .14);
-      k.prism('#11161e', [[.42, .82], [.45, .89], [.66, .9], [.7, .85]], .12);
+      // Bikini fairing, tinted visor, twin headlamps and a front disc.
+      k.prism(SLOT.paint, [[zF + .24, .78], [zF + .02, .8], [zF - .06, .92], [zF, 1.06], [zF + .2, 1.05], [zF + .26, .92]],
+        taper(.78, .1, 1.06, .16));
+      k.beam('#253d52', v(0, 1.04, zF + .03), v(0, 1.16, zF + .13), .2, .015);
+      for (const s of [-1, 1]) k.slab(SLOT.head, s * .015, s * .085, .87, .94, zF - .05, zF + .01);
+      k.disc('#9ca3af', v(-(twF / 2 + .012), r, zF), v(-1, 0, 0), .15, 10);
+    } else {
+      // Round headlamp in a nacelle.
+      k.limb('#1c222b', v(0, .9, zF + .2), v(0, .9, zF + .05), .11, .12, 8);
+      k.disc(SLOT.head, v(0, .9, zF + .045), v(0, 0, -1), .095, 8);
+    }
+    // Fuel tank with a decal stripe; shrouds on the sport bike.
+    k.prism(SLOT.paint, sport
+      ? [[-.44, .88], [-.4, 1.02], [-.18, 1.04], [.04, .94], [.08, .82], [-.08, .72], [-.36, .74]]
+      : [[-.42, .88], [-.37, .96], [-.14, .98], [.04, .9], [.06, .8], [-.06, .72], [-.34, .74]], tankHw);
+    for (const s of [-1, 1]) k.side(sport ? '#e4e4e7' : '#cbd5e1', s, -.3, -.06, .85, .88, tankHw, .004);
+    if (sport) k.prism(SLOT.paint, [[-.47, .9], [-.45, .62], [-.28, .56], [-.12, .72], [-.22, .86]], .175);
+    // Frame, engine with cylinder, swingarm and chain case.
+    k.beam(FRAME, v(0, .86, zF + .3), v(0, .4, -.3), .06);
+    k.slab(sport ? '#2b3038' : '#59626d', -.12, .12, .27, .54, -.32, .1);
+    k.block(sport ? '#59626d' : '#7b8591', v(0, .46, -.24), v(0, .7, -.36), .17, .17);
+    k.block('#3b434e', v(0, .7, -.36), v(0, .76, -.39), .15, .15);
+    for (const s of [-1, 1]) k.beam(FRAME, v(s * .09, r, zR), v(s * .09, .42, .1), .04, .06);
+    k.beam('#1c222b', v(-.125, .42, .08), v(-.125, r, zR + .04), .03, .1);
+    // Footpegs.
+    const peg = sport ? v(.19, .37, .12) : v(.2, .33, .04);
+    k.beam('#1c222b', v(-.25, peg.y - .02, peg.z), v(.25, peg.y - .02, peg.z), .03);
+    // Seat, side panels and tail.
+    if (sport) {
+      k.prism('#11161e', [[.04, .8], [.08, .86], [.4, .85], [.44, .8]], .14);
+      k.prism('#11161e', [[.42, .85], [.46, .9], [.66, .92], [.7, .87]], .12);
+      k.prism(SLOT.paint, [[-.02, .66], [.02, .82], [.42, .82], [.95, .9], [1.0, .86], [.62, .74], [.25, .62]],
+        taper(.62, .07, .9, .13));
       k.arc(FRAME, zR, r, r + .02, r + .05, 60, 120, 2, .08);
       k.limb('#1c222b', v(.14, .3, -.05), v(.18, .56, zR + .08), .05, .05, 6);
       k.limb(CHROME, v(.18, .56, zR + .02), v(.185, .58, zR + .13), .042, .042, 6);
@@ -428,20 +504,26 @@ function buildTwoWheeler(kind: TDVehicleKind): VehicleModel {
       k.slab(PLATE, -.09, .09, .5, .6, 1.0, 1.02);
       for (const s of [-1, 1]) k.slab(blink(s), s * .12, s * .17, .79, .84, .9, .96);
     } else {
-      k.prism('#11161e', [[-.02, .8], [.02, .86], [.64, .87], [.68, .8]], .13);
+      k.prism('#11161e', [[0, .78], [.04, .83], [.6, .85], [.72, .82], [.7, .77]], .13);
+      k.prism(SLOT.paint, [[.02, .5], [.04, .78], [.44, .78], [.34, .56]], .12);
+      for (const s of [-1, 1]) k.side('#cbd5e1', s, .08, .34, .64, .67, .12, .004);
+      k.prism(SLOT.paint, [[.4, .66], [.46, .78], [.84, .8], [.94, .76], [.62, .68]], .1);
       k.arc(FRAME, zR, r, r + .02, r + .06, 10, 120, 4, .07);
-      for (const s of [-1, 1]) k.beam(CHROME, v(s * .1, r + .05, zR - .08), v(s * .1, .78, .44), .03);
-      k.limb(CHROME, v(.14, .3, -.15), v(.16, .36, zR + .12), .045, .045, 6);
-      k.slab(SLOT.brake, -.08, .08, .72, .79, .88, .95);
-      k.slab(PLATE, -.09, .09, .58, .68, .93, .96);
-      for (const s of [-1, 1]) k.slab(blink(s), s * .12, s * .17, .7, .75, .84, .9);
+      for (const s of [-1, 1]) {
+        k.beam(CHROME, v(s * .1, r + .05, zR - .06), v(s * .1, .78, .46), .03);
+        k.beam(CHROME, v(s * .13, .83, .5), v(s * .1, .84, .84), .022);
+      }
+      k.beam(CHROME, v(-.1, .84, .84), v(.1, .84, .84), .022);
+      k.beam(CHROME, v(.06, .44, -.34), v(.13, .25, -.1), .05);
+      k.limb(CHROME, v(.13, .25, -.12), v(.15, .37, zR + .14), .05, .05, 6);
+      k.slab(SLOT.brake, -.07, .07, .74, .8, .88, .96);
+      k.slab(PLATE, -.09, .09, .56, .66, .93, .96);
+      for (const s of [-1, 1]) k.slab(blink(s), s * .12, s * .17, .72, .77, .84, .9);
     }
-    for (const s of [-1, 1]) k.slab(blink(s), s * .1, s * .15, .82, .86, zF - .03, zF + .04);
+    for (const s of [-1, 1]) k.slab(blink(s), s * .1, s * .15, .84, .88, zF + .02, zF + .08);
     rider(k, sport
-      ? { hip: v(0, .88, .26), shoulder: v(0, 1.04, -.06), head: v(0, H - .135, -.16), headR: .135,
-        knee: v(.17, .7, -.1), foot: v(.15, .38, .14), grip: v(gripX, barY, barZ) }
-      : { hip: v(0, .86, .28), shoulder: v(0, 1.0, .06), head: v(0, H - .13, -.02), headR: .13,
-        knee: v(.18, .68, -.1), foot: v(.15, .34, .02), grip: v(gripX, barY, barZ) });
+      ? { hip: v(0, .89, .23), lean: 30, grip: v(gripX, barY, barZ), foot: peg }
+      : { hip: v(0, .9, .2), lean: 20, grip: v(gripX, barY, barZ), foot: peg });
   }
 
   const wheels: WheelSpot[] = [
@@ -622,7 +704,7 @@ function buildBus(kind: TDVehicleKind): VehicleModel {
 // Trucks
 
 /** Semi-forward cab shared by the cargo truck and the mixer. */
-function heavyCab(k: Kit, m: Mat, accent: string, z0: number, z1: number, roofY: number,
+function heavyCab(k: Kit, m: Mat, accent: Mat, z0: number, z1: number, roofY: number,
   zc: number, r: number, ra: number, hwC: number, W: number): void {
   const base = .55;
   k.prism(m, [[z0, base], [z0, 1.5], [z0 + .26, 2.45], [z0 + .42, roofY], [z1, roofY], [z1, base], ...arch(zc, r, ra, base)], hwC);
@@ -715,34 +797,103 @@ function buildTruck(): VehicleModel {
 function buildMixer(): VehicleModel {
   const spec = TD_VEHICLE_SPECS.cement_mixer;
   const k = new Kit();
-  const hl = spec.length / 2, W = spec.width, hw = W / 2, H = spec.height;
+  const hl = spec.length / 2, W = spec.width, hw = W / 2;
   const r = .52, ra = .6, zF = -hl + 1.25, zR1 = .95, zR2 = 2.3;
   const twF = .3, twR = .56, xF = hw - .05 - twF / 2, xR = hw - .05 - twR / 2;
+  const STEEL = '#2d3540', DRUM_STRIPE = '#f8fafc';
 
-  heavyCab(k, SLOT.paint, '#f1f5f9', -hl, -2.0, 2.72, zF, r, ra, hw - .07, W);
+  // White cab with paint-coloured accents, as on most RMC fleet mixers.
+  const cabZ1 = -2.15, cabHw = hw - .07;
+  heavyCab(k, '#eef1f4', SLOT.paint, -hl, cabZ1, 2.8, zF, r, ra, cabHw, W);
   archFill(k, zF, r, ra, .55, xF - twF / 2 - .01);
-  k.slab('#232a33', -.48, .48, .6, 1.12, -hl + .15, hl - .15);
-  k.slab('#2d3540', -.6, .6, 1.12, 1.24, -1.85, 3.5);
-  k.slab('#59626d', -1.15, -.65, .6, 1.0, -1.6, -.8);
-  for (const s of [-1, 1]) k.slab('#2d3540', s * .6, s * (hw - .04), 1.12, 1.18, zR1 - .62, zR2 + .62);
-  k.limb('#cbd5e1', v(-.7, 1.62, -1.78), v(.7, 1.62, -1.78), .17, .17, 8);
+  for (const s of [-1, 1]) k.side(SLOT.paint, s, -hl + .1, cabZ1, 1.28, 1.4, cabHw, .012);
 
-  // Drum: two frustums on a tilted axis, white bands, dark opening at the rear.
-  const F = v(0, 2.08, -1.6), R = v(0, 2.76, 3.2), tMax = .35;
-  const P = (t: number) => F.clone().lerp(R, t);
-  const rad = (t: number) => t < tMax ? lerp(.62, 1.12, t / tMax) : lerp(1.12, .56, (t - tMax) / (1 - tMax));
-  k.limb(SLOT.paint, P(0), P(tMax), rad(0), rad(tMax), 12);
-  k.limb(SLOT.paint, P(tMax), P(1), rad(tMax), rad(1), 12);
-  for (const [t0, t1] of [[.12, .2], [.5, .58], [.76, .84]]) k.limb('#f8fafc', P(t0), P(t1), rad(t0) + .025, rad(t1) + .025, 12);
-  const axis = R.clone().sub(F).normalize();
-  k.disc('#39424d', R.clone().addScaledVector(axis, .012), axis, .42, 12);
-  k.slab('#2d3540', -.42, .42, 1.24, 1.62, -1.55, -1.2);
+  // Chassis rails, mixer subframe and side gear between the axles.
   for (const s of [-1, 1]) {
-    k.beam('#2d3540', v(s * .55, 1.24, 2.4), v(s * .4, 2.35, 3.05), .12);
-    k.beam('#2d3540', v(s * .55, 1.24, 3.45), v(s * .3, 2.98, 3.5), .1);
+    k.slab('#1b2028', s * .3, s * .46, .62, .95, -hl + .2, hl - .1);
+    k.slab(STEEL, s * .34, s * .56, .95, 1.08, -1.95, 3.85);
+    for (const y of [.5, .78]) k.slab('#b8c0c8', s * (hw - .13), s * (hw - .09), y, y + .07, cabZ1 + .1, zR1 - .7);
   }
-  k.limb('#4a5560', v(0, 3.0, 3.48), v(0, 3.32, 3.54), .14, .3, 8);
-  k.beam('#4a5560', v(0, 2.6, 3.5), v(0, 1.8, 3.92), .28, .05);
+  k.limb('#9aa3ad', v(-.92, .78, -1.85), v(-.92, .78, -.85), .24, .24, 8);
+  k.slab('#2a313b', .6, 1.02, .52, .92, -1.7, -1.05);
+
+  // Water tank across the frame behind the cab.
+  k.limb('#d9dee3', v(-.86, 1.5, -1.86), v(.86, 1.5, -1.86), .27, .27, 10);
+  for (const s of [-1, 1]) k.slab(STEEL, s * .3, s * .5, 1.08, 1.3, -2.0, -1.72);
+
+  // Drum: egg-shaped lathe on an axis tilted 13 degrees, opening raised at the rear.
+  const F = v(0, 1.97, -1.2), tilt = THREE.MathUtils.degToRad(13), span = 4.55;
+  const ax = v(0, Math.sin(tilt), Math.cos(tilt));
+  const R = F.clone().addScaledVector(ax, span / Math.cos(tilt));
+  const len = F.distanceTo(R);
+  const C = (t: number) => F.clone().addScaledVector(ax, t * len);
+  const prof: [number, number][] = [[0, .5], [.05, .8], [.13, .98], [.24, 1.06], [.36, 1.05], [.48, .98],
+    [.6, .87], [.72, .73], [.83, .6], [.92, .46], [1, .48]];
+  const seg = 12, ex = v(1, 0, 0), ey = new THREE.Vector3().crossVectors(ax, ex);
+  const ring = prof.map(([t, rr]) => Array.from({ length: seg }, (_, j) => {
+    const a = (j / seg) * Math.PI * 2;
+    return C(t).addScaledVector(ex, rr * Math.cos(a)).addScaledVector(ey, rr * Math.sin(a));
+  }));
+  const radial = (p: V3) => { const q = p.clone().sub(F); return q.addScaledVector(ax, -q.dot(ax)); };
+  const centroid = (a: V3, b: V3, c: V3) => a.clone().add(b).add(c).multiplyScalar(1 / 3);
+  // Quads split along the (i, j) to (i+1, j+1) diagonal, so a stripe of whole triangles between
+  // two diagonals forms a clean helix: two white bands wind round the drum.
+  const stripe = (n: number, i: number) => i > 0 && i < prof.length - 2 && ((n % 6) + 6) % 6 < 2;
+  for (let i = 0; i + 1 < prof.length; i++) {
+    for (let j = 0; j < seg; j++) {
+      const j1 = (j + 1) % seg;
+      const p00 = ring[i][j], p10 = ring[i + 1][j], p11 = ring[i + 1][j1], p01 = ring[i][j1];
+      k.tri(p00, p10, p11, stripe(j - i - 1, i) ? DRUM_STRIPE : SLOT.paint, radial(centroid(p00, p10, p11)));
+      k.tri(p00, p11, p01, stripe(j - i, i) ? DRUM_STRIPE : SLOT.paint, radial(centroid(p00, p11, p01)));
+    }
+  }
+  const nose = C(0).addScaledVector(ax, -.16), mouth = C(1).addScaledVector(ax, -.12);
+  for (let j = 0; j < seg; j++) {
+    const j1 = (j + 1) % seg, last = ring[prof.length - 1];
+    k.tri(ring[0][j], ring[0][j1], nose, SLOT.paint, ax.clone().negate());
+    k.tri(last[j], last[j1], mouth, '#1b1f26', ax);
+  }
+  // Track ring and the rear rollers it runs on.
+  const tTrack = .78, rTrack = .67;
+  k.limb('#39424d', C(tTrack - .015), C(tTrack + .015), rTrack + .022, rTrack + .018, 12);
+  for (const s of [-1, 1]) {
+    const roll = C(tTrack).addScaledVector(ex, s * (rTrack + .08) * .76).addScaledVector(ey, -(rTrack + .08) * .65);
+    k.limb('#1b1f26', roll.clone().addScaledVector(ax, -.09), roll.clone().addScaledVector(ax, .09), .1, .1, 8);
+    // Rear support legs from the subframe up to each roller.
+    k.beam(STEEL, v(s * .48, 1.06, roll.z - .55), roll, .12);
+    k.beam(STEEL, v(s * .48, 1.06, roll.z + .55), roll, .12);
+  }
+  // Front pedestal with the drum's drive gearbox on top.
+  k.prism(STEEL, [[-1.62, 1.05], [-.85, 1.05], [-1.12, 1.68], [-1.5, 1.68]], taper(1.05, .55, 1.68, .32));
+  k.limb('#39424d', C(0).addScaledVector(ax, -.12), C(0).addScaledVector(ax, -.45), .3, .26, 8);
+
+  // Rear frame carrying the hopper, feed hopper above the opening, discharge chute below it.
+  const top = 3.06;
+  for (const s of [-1, 1]) k.beam(STEEL, v(s * .5, 1.06, 3.8), v(s * .4, top, 3.48), .1);
+  k.beam(STEEL, v(-.46, top, 3.48), v(.46, top, 3.48), .1);
+  k.block('#4a5560', v(0, top - .1, 3.5), v(0, 3.46, 3.56), .38, .34, .86, .7);
+  k.slab('#1b1f26', -.37, .37, 3.46, 3.465, 3.27, 3.85);
+  k.block('#5b6672', v(0, 2.74, 3.52), v(0, 2.22, 3.96), .42, .05);
+  for (const s of [-1, 1]) k.block('#4a5560', v(s * .21, 2.74, 3.53), v(s * .21, 2.22, 3.97), .03, .14);
+  // Folded extension chute stowed on the right side of the rear frame.
+  k.block('#5b6672', v(.68, 1.3, 3.55), v(.7, 2.35, 3.38), .05, .36);
+
+  // Ladder up the rear left to a small platform beside the hopper.
+  const lad0 = v(-.78, .72, 3.98), lad1 = v(-.7, 3.02, 3.66);
+  for (const dx of [-.17, .17]) k.beam('#9aa3ad', lad0.clone().add(v(dx, 0, 0)), lad1.clone().add(v(dx, 0, 0)), .04);
+  for (let i = 1; i < 8; i++) {
+    const p = lad0.clone().lerp(lad1, i / 8);
+    k.beam('#9aa3ad', p.clone().add(v(-.17, 0, 0)), p.clone().add(v(.17, 0, 0)), .03);
+  }
+  k.slab('#4a5560', -1.0, -.45, top - .04, top, 3.25, 3.7);
+  k.beam('#9aa3ad', v(-.98, top, 3.28), v(-.98, 3.42, 3.3), .035);
+  k.beam('#9aa3ad', v(-.98, 3.42, 3.3), v(-.98, 3.42, 3.68), .035);
+
+  // Mudguards over the rear tandem.
+  for (const s of [-1, 1]) {
+    k.prism('#15181d', [[zR1 - .74, .86], [zR1 - .6, 1.2], [zR2 + .6, 1.2], [zR2 + .74, .86], [zR2 + .68, .84],
+      [zR2 + .55, 1.14], [zR1 - .55, 1.14], [zR1 - .68, .84]], .31, s * xR);
+  }
   heavyRear(k, hl, hw, zR2 + r + .1, .6);
 
   const wheels: WheelSpot[] = [];

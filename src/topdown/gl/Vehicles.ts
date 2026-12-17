@@ -158,6 +158,7 @@ export class VehicleLayer {
   private ghostMat = slotMaterial(true);
   private depthMat = new THREE.MeshBasicMaterial({ colorWrite: false });
   private wheels: THREE.InstancedMesh;
+  private static readonly MAX_WHEELS = 1024;
   private wheelCount = 0;
   private shadows: THREE.InstancedMesh;
   private shadowCount = 0;
@@ -182,7 +183,7 @@ export class VehicleLayer {
   constructor() {
     const wheelGeo = buildWheelGeometry();
     const wheelMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    this.wheels = new THREE.InstancedMesh(wheelGeo, wheelMat, 1024);
+    this.wheels = new THREE.InstancedMesh(wheelGeo, wheelMat, VehicleLayer.MAX_WHEELS);
     this.wheels.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.wheels.frustumCulled = false;
     this.wheels.setColorAt(0, new THREE.Color(1, 1, 1));
@@ -238,7 +239,8 @@ export class VehicleLayer {
 
     // Wheels: steer the front ones, spin all of them.
     for (const spot of model.wheels) {
-      if (this.wheelCount >= this.wheels.count) break;
+      // Capacity, not wheels.count: end() shrinks count to what was drawn.
+      if (this.wheelCount >= VehicleLayer.MAX_WHEELS) break;
       const spin = v.wheelPhase * .34 / spot.radius;
       this.w.makeTranslation(spot.x, spot.y, spot.z);
       if (spot.steer) this.w.multiply(this.r.makeRotationY(-v.steer));

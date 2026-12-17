@@ -12,6 +12,7 @@ import {
 } from '../TopDownTypes';
 import { Environment } from './Environment';
 import { VehicleLayer, type VehicleDraw } from './Vehicles';
+import { buildVehicleModel } from './VehicleModels';
 import { createWorldMaterials, World, type WorldMaterials } from './World';
 
 const FP_EYE: Partial<Record<TDVehicleKind, number>> = { swift: 1.14, i20: 1.08, creta: 1.3, fortuner: 1.48 };
@@ -255,7 +256,7 @@ export class GLRaceRenderer {
       d.beamRange = 12;
       this.vehicles.add(frame, d, nowMs);
       if (this.showNames && pose !== focus && pose.s - focus.s < (fpv ? 70 : 50) && pose.s > focus.s - 20) {
-        const top = frame.point(pose.s, pose.lateral, TD_VEHICLE_SPECS[kind].height + .5, this.p);
+        const top = frame.point(pose.s, pose.lateral, modelHeight(kind) + .5, this.p);
         this.vehicles.anchors.push({ x: top[0], y: top[1], z: top[2], tag: r.number === 0 ? 'PB' : r.name || 'P' + r.number, color: tint });
       }
     }
@@ -603,4 +604,20 @@ export class GLRaceRenderer {
   /** Lane centres, exposed for tests that place cars. */
   static lanes = TD_FORWARD_LANES;
   static courseLength(course: Course) { return courses[course].length; }
+}
+
+const heights = new Map<TDVehicleKind, number>();
+/**
+ * Height of the 3D model, rider included. The spec height is lower for
+ * two-wheelers because the Canvas renderer draws the rider separately.
+ */
+function modelHeight(kind: TDVehicleKind) {
+  let h = heights.get(kind);
+  if (h === undefined) {
+    const g = buildVehicleModel(kind).geometry;
+    if (!g.boundingBox) g.computeBoundingBox();
+    h = g.boundingBox!.max.y;
+    heights.set(kind, h);
+  }
+  return h;
 }
