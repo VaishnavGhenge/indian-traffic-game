@@ -23,15 +23,31 @@ export interface RaceRenderer {
 }
 
 export type RendererChoice = 'webgl' | 'canvas';
+const STORAGE_KEY = 'rush-renderer';
+
+/** The player's saved graphics choice; `?renderer=` in the URL overrides it for one visit. */
+export function preferredRenderer(): RendererChoice {
+  let choice: string | null = null;
+  try { choice = new URLSearchParams(location.search).get('renderer'); } catch { /* No location in tests. */ }
+  try { choice ??= localStorage.getItem(STORAGE_KEY); } catch { /* Storage blocked: use the default. */ }
+  return choice === 'canvas' ? 'canvas' : 'webgl';
+}
+
+export function saveRendererChoice(choice: RendererChoice) {
+  try { localStorage.setItem(STORAGE_KEY, choice); } catch { /* Session only. */ }
+}
+
+/** Which renderer is actually drawing: WebGL can be chosen but unavailable. */
+export function activeRenderer(renderer: RaceRenderer): RendererChoice {
+  return renderer instanceof GLRaceRenderer ? 'webgl' : 'canvas';
+}
 
 /**
- * WebGL by default. `?renderer=canvas` forces the Canvas 2D renderer, and it
- * is also the automatic fallback on browsers without WebGL 2.
+ * The 3D WebGL renderer unless the player picked the 80s arcade (Canvas 2D)
+ * one. Canvas is also the automatic fallback on browsers without WebGL 2.
  */
 export function createRaceRenderer(canvas: HTMLCanvasElement): RaceRenderer {
-  let forced: string | null = null;
-  try { forced = new URLSearchParams(location.search).get('renderer'); } catch { /* No location in tests. */ }
-  if (forced !== 'canvas' && GLRaceRenderer.supported()) {
+  if (preferredRenderer() === 'webgl' && GLRaceRenderer.supported()) {
     try {
       return new GLRaceRenderer(canvas);
     } catch (error) {

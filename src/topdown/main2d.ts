@@ -34,7 +34,8 @@ import type { TDAgent, TDInput } from './TopDownSim';
 import { ClipRecorder, downloadClip, photoFinish, photoTime, type PhotoFinish } from './Highlights';
 import { RaceReplay } from './RaceReplay';
 import { Drive2DSim, type NetworkPeerBody } from './Drive2DSim';
-import { createRaceRenderer } from './RaceRenderer';
+import { activeRenderer, createRaceRenderer, saveRendererChoice, type RendererChoice } from './RaceRenderer';
+import { GLRaceRenderer } from './gl/GLRaceRenderer';
 import {
   TD_DIFFICULTIES,
   TD_LANDMARKS,
@@ -195,6 +196,30 @@ camToggleBtn.addEventListener('click', () => {
 });
 pauseFpvCheck.addEventListener('change', () => {
   setCameraView(pauseFpvCheck.checked ? 'fpv' : 'chase', true, false);
+});
+
+// Graphics: the 3D WebGL renderer or the 80s arcade Canvas one. A canvas that has
+// handed out a WebGL context cannot give a 2D one, so switching saves and reloads.
+const graphicsBtns = document.querySelectorAll<HTMLButtonElement>('#graphics-buttons .seg-btn');
+const graphicsNow = activeRenderer(overhead);
+graphicsBtns.forEach(btn => {
+  const choice = btn.dataset.renderer as RendererChoice;
+  const on = choice === graphicsNow;
+  btn.classList.toggle('active', on);
+  btn.setAttribute('aria-pressed', String(on));
+  if (choice === 'webgl' && !GLRaceRenderer.supported()) {
+    btn.disabled = true;
+    btn.title = 'This browser does not support WebGL 2';
+  }
+  btn.addEventListener('click', () => {
+    if (choice === graphicsNow) return;
+    if (session) { showToast('Leave the room to change graphics'); return; }
+    saveRendererChoice(choice);
+    const url = new URL(location.href);
+    url.searchParams.delete('renderer');
+    // replace() to a URL that differs only by #hash would not reload.
+    if (url.href === location.href) location.reload(); else location.replace(url);
+  });
 });
 let director = new RaceDirector();
 let finishReplay = false;
