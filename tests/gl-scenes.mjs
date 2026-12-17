@@ -106,9 +106,13 @@ try {
     await page.waitForFunction(() => typeof window.glScene === 'function' && window.glStats()?.backend !== 'starting', null, { polling: 100 });
     const kind = await page.evaluate(args => window.glScene(...args), [course, s, lateral, camera, sky]);
     assert.equal(kind, 'webgl', 'the WebGL renderer should be active');
-    // Panorama textures and vehicle models load asynchronously: render again once they are in.
+    // Panoramas, vehicle models, ground textures, HDRI skies and props load asynchronously: render again once they are in.
     await page.waitForTimeout(400);
-    await page.waitForFunction(() => window.glStats().models?.state === 'done', null, { polling: 100, timeout: 60000 });
+    await page.waitForFunction(() => window.glStats().models?.state === 'done' && window.glStats().assets?.state === 'done', null,
+      { polling: 100, timeout: 120000 });
+    const art = await page.evaluate(() => window.glStats().assets);
+    assert.equal(art.sky, 'done', `${name}: HDRI skies did not load`);
+    assert.deepEqual([art.propsFailed, art.texturesFailed], [[], []], `${name}: environment art failed to load`);
     await page.evaluate(args => window.glScene(...args), [course, s, lateral, camera, sky]);
     const png = await page.locator('#game-canvas').screenshot({ type: 'png' });
     const stats = await page.evaluate(() => window.glStats());

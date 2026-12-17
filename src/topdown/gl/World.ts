@@ -6,10 +6,34 @@ import {
   TD_MULA_END, TD_MULA_START, TD_SERVICE_MERGES, TD_SERVICE_OUTER, TD_SPEED_CAM_S,
 } from '../TopDownTypes';
 import { Buckets, Geom } from './Geom';
+import { labelMaterial, propGlow, type PropAsset, type PropName, type PropPart } from './PropAssets';
 import { hillsMacro, RoadFrame, S_MIN } from './RoadFrame';
 import * as Tex from './Textures';
+import type { WorldMaterials } from './WorldMaterials';
+
+export { createWorldMaterials, type WorldMaterials } from './WorldMaterials';
 
 const CHUNK = 200;
+/** Prop instances are grouped per 160 m of road for frustum culling. */
+const PROP_CHUNK = 160;
+/** Lamp heads in the street lamp's own space (its extras.lights), used until the model loads. */
+const LAMP_LIGHTS = [[0, 9.315, -2.24], [0, 9.315, 2.24]] as const;
+const KM_CAP = new THREE.Color('#f2b705');
+const MIRROR_X = new THREE.Matrix4().makeScale(-1, 1, 1);
+/** Props past these distances are not drawn: small ones, and buildings, billboards and gantries. */
+const PROP_REACH = 300;
+const BIG_PROP_REACH = 600;
+const BIG_PROPS = new Set<PropName>(['building_a', 'building_b', 'building_c', 'billboard', 'gantry_sign']);
+/** Further than this from the eye a prop cannot shade the sun's shadow square (see Environment). */
+const SHADOW_REACH = 130;
+const JERSEY_TILE = 3;
+const RAIL_TILE = 4;
+/** Distance between the gantry's column centres. */
+const GANTRY_SPAN = 15.2;
+const _q = new THREE.Quaternion();
+const _v = new THREE.Vector3();
+const _s = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
 const v3 = (p: ArrayLike<number>) => new THREE.Vector3(p[0], p[1], p[2]);
 const chunkOf = (s: number) => Math.floor((s - S_MIN) / CHUNK);
 const smooth = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
@@ -35,44 +59,6 @@ function fbm(x: number, z: number) {
   return noise2(x, z) * .55 + noise2(x * 2.1 + 17, z * 2.1 - 9) * .3 + noise2(x * 4.3 - 5, z * 4.3 + 3) * .15;
 }
 
-export interface WorldMaterials {
-  road: THREE.MeshLambertMaterial;
-  /** Asphalt inside bores: unlit, because tunnel lamps light it evenly whatever the sun does. */
-  tunnelRoad: THREE.MeshBasicMaterial;
-  tunnelInner: THREE.MeshBasicMaterial;
-  service: THREE.MeshLambertMaterial;
-  kerb: THREE.MeshLambertMaterial;
-  solid: THREE.MeshLambertMaterial;
-  terrain: THREE.MeshLambertMaterial;
-  facade: THREE.MeshLambertMaterial;
-  glow: THREE.MeshBasicMaterial;
-  water: THREE.MeshLambertMaterial;
-  decal: THREE.MeshBasicMaterial;
-}
-
-export function createWorldMaterials(aniso: number): WorldMaterials {
-  const lambert = (o: THREE.MeshLambertMaterialParameters = {}) =>
-    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...o });
-  const [facade, lit] = Tex.facadeTextures(aniso);
-  const asphalt = Tex.carriagewayTexture(aniso);
-  return {
-    road: lambert({ map: asphalt }),
-    tunnelRoad: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, map: asphalt }),
-    tunnelInner: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
-    service: lambert({ map: Tex.serviceTexture(aniso) }),
-    kerb: lambert({ map: Tex.kerbTexture(aniso) }),
-    solid: lambert(),
-    terrain: new THREE.MeshLambertMaterial({ vertexColors: true, map: Tex.groundTexture(aniso) }),
-    facade: lambert({ map: facade, emissiveMap: lit, emissive: new THREE.Color(0, 0, 0) }),
-    glow: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
-    water: new THREE.MeshLambertMaterial({ color: '#3f6f7c', transparent: true, opacity: .92, depthWrite: true }),
-    // Flat decals sit on the road; polygon offset keeps them in front of the asphalt at any distance.
-    decal: new THREE.MeshBasicMaterial({
-      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
-    }),
-  };
-}
-
 interface Nearest { s: number; lat: number; d: number }
 
 /**
@@ -92,6 +78,15 @@ export class World {
   readonly tunnelLights: THREE.Mesh[] = [];
   private speedCamLamp?: THREE.Mesh;
   private disposables: { dispose(): void }[] = [];
+  /** Where each glTF prop goes; filled while building, instanced by useProps(). */
+  private placements = new Map<PropName, Placed[]>();
+  /** Procedural stand-ins, removed when the prop's model arrives. */
+  private fallbacks = new Map<PropName, THREE.Object3D[]>();
+  private singles: Single[] = [];
+  private buildingSpots: BuildingSpot[] = [];
+  private propChunks: PropChunk[] = [];
+  private propsUsed = false;
+  private assets?: ReadonlyMap<PropName, PropAsset>;
   private p = [0, 0, 0];
   private q = [0, 0, 0];
 
@@ -128,9 +123,10 @@ export class World {
    */
   private setShadows() {
     const m = this.mats;
-    const ground = new Set<THREE.Material>([m.road, m.service, m.kerb, m.terrain, ...this.coarseMats]);
+    const c = this.course;
+    const ground = new Set<THREE.Material>([m.road, m.service, m.kerb, m.verge, m.terrain(c, true), m.terrain(c, false)]);
     // The bore casts so the sun cannot reach the road under it.
-    const casters = new Set<THREE.Material>([m.solid, m.facade, m.tunnelInner]);
+    const casters = new Set<THREE.Material>([m.solid, m.facade, m.facadeBrick, m.tunnelInner]);
     this.group.traverse(o => {
       if (!(o instanceof THREE.Mesh)) return;
       const mat = Array.isArray(o.material) ? o.material[0] : o.material;
@@ -259,7 +255,7 @@ export class World {
         }
         this.ribbon(b.get(c, 'solid'), a, z, () => -TD_MEDIAN_HALF, () => -TD_MEDIAN_HALF + .35, { lift: .24, color: '#8a7f6d' });
         this.ribbon(b.get(c, 'solid'), a, z, () => TD_MEDIAN_HALF - .35, () => TD_MEDIAN_HALF, { lift: .24, color: '#8a7f6d' });
-        this.ribbon(b.get(c, 'solid'), a, z, () => -TD_MEDIAN_HALF + .35, () => TD_MEDIAN_HALF - .35, { lift: .3, color: '#3d5a31' });
+        this.ribbon(b.get(c, 'verge'), a, z, () => -TD_MEDIAN_HALF + .35, () => TD_MEDIAN_HALF - .35, { lift: .3, color: '#4d6a3a' });
         for (const side of [-1, 1]) this.wall(b.get(c, 'solid'), a, z, () => side * (TD_MEDIAN_HALF - .35), .24, .3, '#6b5f4c');
       }
     }
@@ -285,11 +281,14 @@ export class World {
     const f = this.frame;
     const merge = (s: number) => TD_SERVICE_MERGES.some(m => s >= m.start && s <= m.end);
     const wallOk = (s: number) => f.hasService(s) && !f.tunnelAt(s);
+    // Jersey barriers between the carriageways and the service roads.
     for (const [x, y] of this.ranges(S_MIN, f.sMax, s => wallOk(s) && !merge(s))) {
-      for (const [c, a, z] of this.spans(x, y)) this.rail(b.get(c, 'solid'), a, z, () => TD_DIVIDER_X, .64, 0, .9, '#cfccc2', '#e2dfd5', false);
+      for (const [c, a, z] of this.spans(x, y)) this.rail(b.get(c, 'solid@jersey_barrier'), a, z, () => TD_DIVIDER_X, .64, 0, .9, '#cfccc2', '#e2dfd5', false);
+      this.tile('jersey_barrier', JERSEY_TILE, x, y, () => TD_DIVIDER_X, 1, { deck: false });
     }
     for (const [x, y] of this.ranges(S_MIN, f.sMax, s => wallOk(s) && f.twoWay(s))) {
-      for (const [c, a, z] of this.spans(x, y)) this.rail(b.get(c, 'solid'), a, z, () => -TD_DIVIDER_X, .64, 0, .9, '#cfccc2', '#e2dfd5', false);
+      for (const [c, a, z] of this.spans(x, y)) this.rail(b.get(c, 'solid@jersey_barrier'), a, z, () => -TD_DIVIDER_X, .64, 0, .9, '#cfccc2', '#e2dfd5', false);
+      this.tile('jersey_barrier', JERSEY_TILE, x, y, () => -TD_DIVIDER_X, -1, { deck: false });
     }
     // Merge gaps: an apron normally, a wall when the service road is closed.
     const wallGeom = new Geom();
@@ -297,9 +296,14 @@ export class World {
       if (m.start > f.sMax) continue;
       for (const [x, y] of this.ranges(m.start, Math.min(m.end, f.sMax), wallOk)) {
         this.rail(wallGeom, x, y, () => TD_DIVIDER_X, .64, 0, .9, '#cfccc2', '#e2dfd5', false);
+        this.tile('jersey_barrier', JERSEY_TILE, x, y, () => TD_DIVIDER_X, 1, { deck: false, parent: this.mergeWalls });
       }
     }
-    if (!wallGeom.empty) this.mergeWalls.add(this.mesh(wallGeom, this.mats.solid));
+    if (!wallGeom.empty) {
+      const mesh = this.mesh(wallGeom, this.mats.solid);
+      this.mergeWalls.add(mesh);
+      this.addFallback('jersey_barrier', mesh);
+    }
   }
 
   setServiceClosed(closed: boolean) { this.mergeWalls.visible = closed; }
@@ -395,7 +399,7 @@ export class World {
         this.ribbon(bore, a, e, s => Math.min(outer(s), inner()), s => Math.max(outer(s), inner()), { lift: TUNNEL_H, color: '#2b3441' });
       }
       // Fill between the bores and above them up to the mound.
-      this.ribbon(g, a, e, () => boxL, () => right, { lift: top, color: this.course === 'city' ? '#6f8a4f' : '#5b6e44' });
+      this.ribbon(b.get(c, 'verge'), a, e, () => boxL, () => right, { lift: top, color: this.course === 'city' ? '#7f9a5c' : '#6b7e50' });
       this.wall(g, a, e, () => boxL, 0, top, '#8d8a82');
       this.wall(g, a, e, () => right, 0, top, '#8d8a82');
       // Ceiling luminaires every 10 m.
@@ -446,11 +450,16 @@ export class World {
   }
 
   private buildHairpin(b: Buckets, z: Section) {
-    // Chevron boards on the outside of the turn.
+    // Chevron boards on the outside of the turn, pointing the way it bends, and a curve warning before it.
+    // The models point right; direction -1 bends left.
     const f = this.frame;
+    const mirror = z.direction === -1;
+    const warn = z.start - 80;
+    this.place('curve_sign', { s: warn, m: this.facing(warn, TD_SERVICE_OUTER - 1.4, Math.PI), mirror });
     for (let s = z.start - 30; s < z.end; s += 10) {
       const lat = z.direction === -1 ? -1.0 : TD_SERVICE_OUTER - .9;
-      const g = b.get(chunkOf(s), 'solid');
+      this.place('chevron_sign', { s, m: this.facing(s, lat, Math.PI), mirror });
+      const g = b.get(chunkOf(s), 'solid@chevron_sign');
       const base = this.pt(s, lat, 0, false);
       const rot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -f.heading(s));
       g.box(new THREE.Matrix4().compose(v3(base), rot, new THREE.Vector3(.14, 1.3, .14)), '#3a454d');
@@ -472,8 +481,10 @@ export class World {
         return this.rawGround(p[0], p[2], s, lat(s) + side * 8) < f.ground(s) - 1.5;
       };
       for (const [x, y] of this.ranges(1500, Math.min(2700, f.sMax), drops)) {
+        // The rail faces the road: on the right edge the road lies to its left.
+        this.tile('guard_rail', RAIL_TILE, x, y, lat, -side, { deck: false });
         for (const [c, a, e] of this.spans(x, y)) {
-          const g = b.get(c, 'solid');
+          const g = b.get(c, 'solid@guard_rail');
           this.wall(g, a, e, lat, .55, .9, '#c7ccc7', false);
           this.wall(g, a, e, lat, .7, .76, '#6d787d', false);
           for (let s = Math.ceil(a / 4) * 4; s < e; s += 4) {
@@ -564,6 +575,10 @@ export class World {
     }
   }
 
+  /**
+   * Towers stay procedural (plaster or brick facades); everything up to about
+   * 15 m uses the Blender buildings, placed after the terrain exists (see placeBuildings).
+   */
   private buildBuildings(b: Buckets) {
     if (this.course === 'hills') return;
     const f = this.frame;
@@ -581,12 +596,19 @@ export class World {
         const width = 14 + hash(Math.round(s) * 5 + side * 3) * 10;
         const height = city ? 10 + Math.pow(hash(Math.round(s) * 11 + side), 1.6) * 38 : 6 + hash(Math.round(s) + side) * 8;
         const lat = side * (44 + depth / 2 + hash(Math.round(s) * 17 + side) * 26);
+        const color = palette[Math.floor(hash(Math.round(s) * 19 + side) * palette.length)];
+        if (height <= 15) {
+          const k = hash(Math.round(s) * 23 + side);
+          const name: PropName = !city && k < .2 ? 'dhaba' : k < .45 ? 'building_a' : k < .75 ? 'building_b' : 'building_c';
+          this.buildingSpots.push({ s, lat: side * (44 + 6 + hash(Math.round(s) * 17 + side) * 26), side, name, color, box: { depth, width, height } });
+          continue;
+        }
         const p = this.pt(s, lat, 0, false);
         const ground = f.ground(s);
         const rot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -f.heading(s));
         const m = new THREE.Matrix4().compose(new THREE.Vector3(p[0], ground - 1, p[2]), rot, new THREE.Vector3(depth, height + 1, width));
-        const color = palette[Math.floor(hash(Math.round(s) * 19 + side) * palette.length)];
-        b.get(chunkOf(s), 'facade').box(m, color, [depth / 12, (height + 1) / 14, width / 12]);
+        const brick = city && hash(Math.round(s) * 29 + side) < .3;
+        b.get(chunkOf(s), brick ? 'facadeBrick' : 'facade').box(m, brick ? '#ffffff' : color, [depth / 12, (height + 1) / 14, width / 12]);
       }
     }
   }
@@ -690,6 +712,8 @@ export class World {
       const edges = new Float32Array(nx * nz).fill(Infinity);
       const inside = new Uint8Array(nx * nz);
       const colors = new Float32Array(nx * nz * 3);
+      // Splat weights per vertex: x rock, y soil (see WorldMaterials' terrain).
+      const splats = new Float32Array(nx * nz * 2);
       for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
         const x = x0 + i * st, z = z0 + j * st;
         const k = j * nx + i;
@@ -709,6 +733,10 @@ export class World {
         if (this.course !== 'coast') col.lerp(tint.set(base[2]), smooth((mix - .6) / .2) * .6);
         if (r.h < -2.5) col.lerp(tint.set('#6e6450'), .6);
         colors[k * 3] = col.r; colors[k * 3 + 1] = col.g; colors[k * 3 + 2] = col.b;
+        // Worn soil along the road edge and in patches: dirt inland, laterite on the coast.
+        const shoulder = smooth((9 - r.edge) / 6) * .8;
+        const patch = smooth((fbm(x / 45 + 7, z / 45 - 3) - (this.course === 'coast' ? .54 : .58)) / .12) * (this.course === 'coast' ? .8 : .65);
+        splats[k * 2 + 1] = Math.max(shoulder, patch) * (r.h < -2.5 ? .3 : 1);
       }
       // Rock on steep slopes.
       for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) {
@@ -719,12 +747,13 @@ export class World {
         if (steep > 0) {
           col.setRGB(colors[k * 3], colors[k * 3 + 1], colors[k * 3 + 2]).lerp(tint.set(this.course === 'coast' ? '#9c8466' : '#5d5650'), steep);
           colors[k * 3] = col.r; colors[k * 3 + 1] = col.g; colors[k * 3 + 2] = col.b;
+          splats[k * 2] = steep;
         }
       }
-      const material = level === fine ? this.mats.terrain : this.coarseTerrain();
+      const material = this.mats.terrain(this.course, level === fine);
       const T = level === fine ? 50 : 20;
       for (let tj = 0; tj < nz - 1; tj += T) for (let ti = 0; ti < nx - 1; ti += T) {
-        const pos: number[] = [], cols: number[] = [], uvs: number[] = [], idx: number[] = [];
+        const pos: number[] = [], cols: number[] = [], spl: number[] = [], idx: number[] = [];
         const map = new Map<number, number>();
         const vert = (i: number, j: number) => {
           const k = j * nx + i;
@@ -735,7 +764,7 @@ export class World {
             const x = x0 + i * st, z = z0 + j * st;
             pos.push(x, heights[k], z);
             cols.push(colors[k * 3], colors[k * 3 + 1], colors[k * 3 + 2]);
-            uvs.push(x / 8, z / 8);
+            spl.push(splats[k * 2], splats[k * 2 + 1]);
           }
           return v;
         };
@@ -750,7 +779,7 @@ export class World {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-        g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        g.setAttribute('splat', new THREE.Float32BufferAttribute(spl, 2));
         g.setIndex(idx);
         g.computeVertexNormals();
         g.computeBoundingSphere();
@@ -781,17 +810,6 @@ export class World {
 
   terrainSampler: (x: number, z: number) => number | null = () => null;
 
-  private coarseMats: THREE.Material[] = [];
-
-  private coarseTerrain() {
-    const m = this.mats.terrain.clone();
-    this.coarseMats.push(m);
-    m.polygonOffset = true;
-    m.polygonOffsetFactor = 2;
-    m.polygonOffsetUnits = 2;
-    this.disposables.push(m);
-    return m;
-  }
   nearestRoad: (x: number, z: number) => Nearest | null = () => null;
 
   private buildWater() {
@@ -819,24 +837,89 @@ export class World {
 
   // ---------------------------------------------------------------- props
 
+  /** A matrix at (s, lat) on the ground, yawed `yaw` from facing down the road (local -Z forward). */
+  private facing(s: number, lat: number, yaw: number, scale = 1, h?: number) {
+    const f = this.frame;
+    const p = f.point(s, lat, 0, this.p, false);
+    const y = h ?? (this.terrainSampler(p[0], p[2]) ?? p[1]);
+    _q.setFromAxisAngle(_up, -f.heading(s) + yaw);
+    return new THREE.Matrix4().compose(_v.set(p[0], y, p[2]), _q, _s.set(scale, scale, scale));
+  }
+
+  private place(name: PropName, item: Placed) {
+    if (item.mirror) item.m.multiply(MIRROR_X);
+    (this.placements.get(name) ?? this.placements.set(name, []).get(name)!).push(item);
+  }
+
+  private addFallback(name: PropName, obj: THREE.Object3D) {
+    (this.fallbacks.get(name) ?? this.fallbacks.set(name, []).get(name)!).push(obj);
+  }
+
+  /**
+   * Tiles a segment `tile` metres long end to end along lateral line `lat` from
+   * s0 to s1. The line is measured as a polyline, divided into whole tiles, and
+   * each copy spans one chord, stretched by the last fraction of a metre so the
+   * run ends exactly where the line does: copies meet at their end faces on
+   * curves too. `roadSide` is +1 when the road lies at higher lateral than the
+   * line; the tile's front (-Z) is turned towards it.
+   */
+  private tile(name: PropName, tile: number, s0: number, s1: number, lat: (s: number) => number, roadSide: number,
+    opts: { deck?: boolean; parent?: THREE.Group } = {}) {
+    const f = this.frame;
+    const pts: THREE.Vector3[] = [], ss: number[] = [], acc: number[] = [0];
+    const n = Math.max(2, Math.ceil((s1 - s0) / .5) + 1);
+    for (let i = 0; i < n; i++) {
+      const s = s0 + (s1 - s0) * i / (n - 1);
+      pts.push(v3(f.point(s, lat(s), 0, this.p, opts.deck)));
+      ss.push(s);
+      if (i) acc.push(acc[i - 1] + pts[i].distanceTo(pts[i - 1]));
+    }
+    const total = acc[n - 1];
+    const count = Math.max(1, Math.round(total / tile));
+    const at = (d: number): [THREE.Vector3, number] => {
+      let i = 1;
+      while (i < n - 1 && acc[i] < d) i++;
+      const t = (d - acc[i - 1]) / Math.max(1e-9, acc[i] - acc[i - 1]);
+      return [pts[i - 1].clone().lerp(pts[i], t), ss[i - 1] + (ss[i] - ss[i - 1]) * t];
+    };
+    let [a] = at(0);
+    for (let k = 1; k <= count; k++) {
+      const [b, sb] = at(total * k / count);
+      const x = b.clone().sub(a);
+      const len = x.length();
+      x.normalize();
+      const y = _up.clone().addScaledVector(x, -x.y).normalize();
+      const z = new THREE.Vector3().crossVectors(x, y);
+      const psi = f.heading(sb);
+      // -Z must point to the road; otherwise run the tile the other way.
+      if (-(z.x * Math.cos(psi) + z.z * Math.sin(psi)) * roadSide < 0) { x.negate(); z.negate(); }
+      const m = new THREE.Matrix4().makeBasis(x.multiplyScalar(len / tile), y, z).setPosition(a.clone().add(b).multiplyScalar(.5));
+      this.place(name, { s: sb, m, parent: opts.parent });
+      a = b;
+    }
+  }
+
   private buildProps() {
     const f = this.frame;
-    // Trees: three low-poly variants, instanced, each with its own tint.
-    const variants = [treeGeometry(0), treeGeometry(1), palmGeometry()];
-    this.disposables.push(...variants);
-    const lists: Placed[][] = [[], [], []];
-    const count = this.course === 'hills' ? 5200 : this.course === 'coast' ? 1800 : 1600;
+    const route = courses[this.course];
+    const city = this.course === 'city', coast = this.course === 'coast', hills = this.course === 'hills';
+    // Hills keep procedural conifers for most trees: no glTF conifer exists.
+    const conifer = treeGeometry(1), broadleaf = treeGeometry(0), palm = palmGeometry();
+    this.disposables.push(conifer, broadleaf, palm);
+    const conifers: Placed[] = [];
+    const fbTrees = new Map<PropName, Placed[]>();
+    const count = hills ? 5200 : coast ? 1800 : 1600;
     const span = f.sMax - S_MIN;
     const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     let placed = 0;
     for (let i = 0; i < count * 4 && placed < count; i++) {
       const s = S_MIN + hash(i * 3 + 1) * span;
       const side = hash(i * 3 + 2) < .5 ? -1 : 1;
-      const dist = 6 + Math.pow(hash(i * 3 + 3), 1.4) * (this.course === 'hills' ? 230 : 170);
+      const dist = 6 + Math.pow(hash(i * 3 + 3), 1.4) * (hills ? 230 : 170);
       const [l, r] = f.corridor(s);
       const lat = side < 0 ? l - dist : r + dist;
-      if (this.course === 'coast' && lat < -36) continue;
-      if (this.course === 'city' && Math.abs(lat) > 34 && Math.abs(lat) < 120 && hash(i * 7) < .65) continue;
+      if (coast && lat < -36) continue;
+      if (city && Math.abs(lat) > 34 && Math.abs(lat) < 120 && hash(i * 7) < .65) continue;
       const p = f.point(s, lat, 0, this.p, false);
       const near = this.nearestRoad(p[0], p[2]);
       if (!near) continue;
@@ -848,73 +931,242 @@ export class World {
       // Skip steep rock faces.
       const h2 = this.terrainSampler(p[0] + 3, p[2]), h3 = this.terrainSampler(p[0], p[2] + 3);
       if (h2 === null || h3 === null || Math.hypot(h2 - h, h3 - h) / 3 > .9) continue;
-      const v = this.course === 'coast' && Math.abs(lat) < 60 && hash(i * 11) < .5 ? 2 : hash(i * 13) < .5 ? 0 : 1;
-      const scale = (this.course === 'hills' ? 1.1 : .9) * (.7 + hash(i * 17) * .7);
+      const palmy = coast && Math.abs(lat) < 60 && hash(i * 11) < .5;
+      const k = hash(i * 13);
+      // Species: palms by the sea, conifers and neem on the hills, neem, gulmohar and banyan elsewhere.
+      const name: PropName | 'conifer' = palmy ? 'coconut_palm'
+        : hills ? (k < .7 ? 'conifer' : k < .95 ? 'neem_tree' : 'banyan_tree')
+        : k < .45 ? 'neem_tree' : k < .8 ? 'gulmohar_tree' : 'banyan_tree';
+      // Banyans spread 17 m: keep them clear of the road.
+      if (name === 'banyan_tree' && near.lat > nl - 12 && near.lat < nr + 12) continue;
       q.setFromAxisAngle(up, hash(i * 19) * Math.PI * 2);
-      lists[v].push({
-        s: near.s,
-        m: new THREE.Matrix4().compose(new THREE.Vector3(p[0], h - .2, p[2]), q, new THREE.Vector3(scale, scale * (.85 + hash(i * 23) * .4), scale)),
-        c: new THREE.Color().setHSL(.22 + hash(i * 29) * .1, .5 + hash(i * 31) * .25, .58 + hash(i * 37) * .25),
-      });
+      const tint = new THREE.Color().setHSL(.22 + hash(i * 29) * .1, .5 + hash(i * 31) * .25, .58 + hash(i * 37) * .25);
+      if (name === 'conifer') {
+        const scale = 1.1 * (.7 + hash(i * 17) * .7);
+        conifers.push({ s: near.s, m: new THREE.Matrix4().compose(new THREE.Vector3(p[0], h - .2, p[2]), q, new THREE.Vector3(scale, scale * (.85 + hash(i * 23) * .4), scale)), c: tint });
+      } else {
+        const scale = .8 + hash(i * 17) * .4;
+        const m = new THREE.Matrix4().compose(new THREE.Vector3(p[0], h - .1, p[2]), q, new THREE.Vector3(scale, scale * (.9 + hash(i * 23) * .2), scale));
+        // Foliage tint: a little hue and brightness drift around white (the leaf texture carries the colour).
+        const leaf = new THREE.Color().setHSL(.2 + hash(i * 29) * .12, .35 + hash(i * 31) * .3, .72 + hash(i * 37) * .2);
+        leaf.multiplyScalar(1 / Math.max(leaf.r, leaf.g, leaf.b));
+        this.place(name, { s: near.s, m, c: leaf });
+        (fbTrees.get(name) ?? fbTrees.set(name, []).get(name)!).push({ s: near.s, m, c: tint });
+      }
       placed++;
     }
     // Coast promenade palms along the left service road.
-    if (this.course === 'coast') {
+    if (coast) {
       for (let s = 0; s < f.sMax; s += 14) {
         if (!f.hasService(s)) continue;
-        const p = f.point(s, TD_SERVICE_OUTER - 3, 0, this.p, false);
-        q.setFromAxisAngle(up, hash(s) * 6.28);
-        lists[2].push({ s, m: new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), q, new THREE.Vector3(1, 1 + hash(s * 3) * .3, 1)), c: new THREE.Color(1, 1, 1) });
+        const m = this.facing(s, TD_SERVICE_OUTER - 3, hash(s) * 6.28, 1, f.point(s, TD_SERVICE_OUTER - 3, 0, this.p, false)[1]);
+        m.scale(new THREE.Vector3(1, 1 + hash(s * 3) * .15, 1));
+        this.place('coconut_palm', { s, m });
+        (fbTrees.get('coconut_palm') ?? fbTrees.set('coconut_palm', []).get('coconut_palm')!).push({ s, m, c: new THREE.Color(1, 1, 1) });
       }
     }
     const treeMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     this.disposables.push(treeMat);
-    lists.forEach((list, v) => this.instanced(variants[v], treeMat, list));
+    this.instanced(conifer, treeMat, conifers);
+    for (const [name, list] of fbTrees) {
+      for (const mesh of this.instanced(name === 'coconut_palm' ? palm : broadleaf, treeMat, list)) this.addFallback(name, mesh);
+    }
 
-    // Median shrubs every 4 m.
+    // Median shrubs every 4 m, scaled to fit the 2.5 m of planting between the kerbs.
     const shrub = shrubGeometry();
     this.disposables.push(shrub);
     const shrubs: Placed[] = [];
     for (let s = S_MIN; s < f.sMax; s += 4) {
       if (!f.twoWay(s) || f.tunnelAt(s)) continue;
-      const p = f.point(s + hash(s * 5) * 1.5, (hash(s * 7) - .5) * 1.2, .3, this.p);
+      const p = f.point(s + hash(s * 5) * 1.5, (hash(s * 7) - .5) * .5, .3, this.p);
       q.setFromAxisAngle(up, hash(s) * 6.28);
-      const k = .7 + hash(s * 11) * .6;
-      shrubs.push({ s, m: new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), q, new THREE.Vector3(k, k, k)) });
+      const k = .55 + hash(s * 11) * .2;
+      const leaf = new THREE.Color().setHSL(.22 + hash(s * 13) * .08, .4, .8);
+      leaf.multiplyScalar(1 / Math.max(leaf.r, leaf.g, leaf.b));
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), q, new THREE.Vector3(k, k, k));
+      this.place('shrub_clump', { s, m, c: leaf });
+      shrubs.push({ s, m: m.clone().scale(new THREE.Vector3(1.6, 1.6, 1.6)) });
     }
-    this.instanced(shrub, treeMat, shrubs);
+    for (const mesh of this.instanced(shrub, treeMat, shrubs)) this.addFallback('shrub_clump', mesh);
 
-    // Street lamps on the median every 34 m.
+    // Street lamps on the median every 34 m: 9.4 m poles whose twin arms reach 2.24 m over each carriageway.
     const lamp = lampGeometry();
     this.disposables.push(lamp);
     const lamps: Placed[] = [];
     for (let s = Math.ceil(S_MIN / 34) * 34; s < f.sMax; s += 34) {
       if (!f.twoWay(s) || f.tunnelAt(s) || f.tunnelAt(s - 4) || f.tunnelAt(s + 4) || f.onPass(s + 12)) continue;
       const p = f.point(s, 0, .3, this.p);
-      q.setFromAxisAngle(up, -f.heading(s));
-      lamps.push({ s, m: new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), q, new THREE.Vector3(1, 1, 1)) });
-      for (const side of [-1, 1]) {
-        this.lampHeads.push(v3(f.point(s, side * 2.65, 4.45, this.q)));
-        this.lampPools.push({ s, lat: side * 4.2 });
+      // Arms run along the lamp's Z axis: turn it a quarter so they reach across the road.
+      q.setFromAxisAngle(up, -f.heading(s) + Math.PI / 2);
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), q, new THREE.Vector3(1, 1, 1));
+      lamps.push({ s, m });
+      this.place('street_lamp', { s, m });
+    }
+    for (const mesh of this.instanced(lamp, treeMat, lamps)) this.addFallback('street_lamp', mesh);
+    this.setLampHeads(LAMP_LIGHTS);
+
+    // Kilometre stones on the left verge.
+    for (let km = 1; km * 1000 < f.length; km++) {
+      const s = km * 1000;
+      if (f.tunnelAt(s) || f.onBridge(s)) continue;
+      const lat = f.hasService(s) ? TD_SERVICE_OUTER - .9 : f.mainLeft(s) - 1.2;
+      // National highway stones carry a yellow cap.
+      this.singles.push({ name: 'km_stone', parent: this.group, m: this.facing(s, lat, Math.PI), c: KM_CAP,
+        label: () => Tex.kmStoneTexture(route.code, km, this.aniso) });
+    }
+    // A few billboards set back from the road, angled towards oncoming drivers.
+    const boards = city ? [[420, -1], [2720, -1], [3150, -1]] : coast ? [[650, 1], [1900, 1], [3600, 1]] : [[300, -1]];
+    for (const [s, side] of boards) {
+      if (s > f.sMax - 40 || f.tunnelAt(s) || f.tunnelAt(s + 20) || f.onBridge(s)) continue;
+      const lat = side * (city ? 47 : 31);
+      this.place('billboard', { s, m: this.facing(s, lat, Math.PI - side * .45) });
+    }
+    // Roadside dhabas on the open stretches of the hill course.
+    if (hills) {
+      for (const s of [260, 640, 1180]) {
+        if (s > f.sMax || f.tunnelAt(s) || f.onBridge(s)) continue;
+        this.buildingSpots.push({ s, lat: TD_SERVICE_OUTER - 7, side: -1, name: 'dhaba', color: '#e9d8b8', box: { depth: 7, width: 7.4, height: 3.2 } });
       }
     }
-    this.instanced(lamp, treeMat, lamps);
+    this.placeBuildings();
+  }
+
+  /** Lamp heads and the pools of light they throw, from the lamp's light positions. */
+  private setLampHeads(lights: readonly (readonly [number, number, number])[]) {
+    this.lampHeads.length = 0;
+    this.lampPools.length = 0;
+    for (const { s, m } of this.placements.get('street_lamp') ?? []) {
+      for (const l of lights) {
+        this.lampHeads.push(new THREE.Vector3(l[0], l[1], l[2]).applyMatrix4(m));
+        // A 9 m lamp lights a pool centred a little beyond its head.
+        this.lampPools.push({ s, lat: Math.sign(l[2]) * (Math.abs(l[2]) + 1.8) });
+      }
+    }
+  }
+
+  /** Buildings on the terrain, fronts (-Z) to the road, with their procedural boxes as fallbacks. */
+  private placeBuildings() {
+    const f = this.frame;
+    const fallback = new Map<PropName, Geom>();
+    for (const spot of this.buildingSpots) {
+      const p = f.point(spot.s, spot.lat, 0, this.p, false);
+      // Rest on the lowest corner of the footprint, so no corner floats.
+      let y = Infinity;
+      for (const [a, l] of [[-5, -6], [5, -6], [-5, 6], [5, 6]]) {
+        const c = f.point(spot.s + a, spot.lat + l, 0, this.q, false);
+        y = Math.min(y, this.terrainSampler(c[0], c[2]) ?? c[1]);
+      }
+      if (!Number.isFinite(y)) y = p[1];
+      const m = this.facing(spot.s, spot.lat, spot.side > 0 ? Math.PI / 2 : -Math.PI / 2, 1, y);
+      this.place(spot.name, { s: spot.s, m, c: new THREE.Color(spot.color) });
+      const g = fallback.get(spot.name) ?? fallback.set(spot.name, new Geom()).get(spot.name)!;
+      const { depth, width, height } = spot.box;
+      _q.setFromAxisAngle(_up, -f.heading(spot.s));
+      g.box(new THREE.Matrix4().compose(_v.set(p[0], y - 1, p[2]), _q, _s.set(depth, height + 1, width)), spot.color,
+        [depth / 12, (height + 1) / 14, width / 12]);
+    }
+    for (const [name, g] of fallback) {
+      const mesh = this.mesh(g, this.mats.facade);
+      this.group.add(mesh);
+      this.addFallback(name, mesh);
+    }
   }
 
   /** One InstancedMesh per 160 m of road, so the frustum test can drop the ones off screen. */
   private instanced(geo: THREE.BufferGeometry, mat: THREE.Material, items: Placed[]) {
     const chunks = new Map<number, Placed[]>();
     for (const it of items) {
-      const k = Math.floor(it.s / 160);
+      const k = Math.floor(it.s / PROP_CHUNK);
       (chunks.get(k) ?? chunks.set(k, []).get(k)!).push(it);
     }
+    const out: THREE.InstancedMesh[] = [];
     for (const list of chunks.values()) {
       const mesh = new THREE.InstancedMesh(geo, mat, list.length);
       list.forEach((it, i) => { mesh.setMatrixAt(i, it.m); if (it.c) mesh.setColorAt(i, it.c); });
       mesh.computeBoundingSphere();
       mesh.matrixAutoUpdate = false;
       this.group.add(mesh);
+      out.push(mesh);
     }
+    return out;
+  }
+
+  /** Names of props placed in this world, for tests. */
+  get propNames() { return [...new Set([...this.placements.keys(), ...this.singles.map(x => x.name)])].sort(); }
+
+  /**
+   * Replaces the procedural stand-ins with the glTF props that have loaded.
+   * Each 160 m chunk keeps a near and a far InstancedMesh per part; updateLod()
+   * fills them per instance by distance. Props whose asset is missing keep
+   * their procedural version.
+   */
+  useProps(assets: ReadonlyMap<PropName, PropAsset>, billboard?: THREE.Texture) {
+    if (this.propsUsed) return;
+    this.propsUsed = true;
+    for (const [name, items] of this.placements) {
+      const asset = assets.get(name);
+      if (!asset) continue;
+      for (const obj of this.fallbacks.get(name) ?? []) obj.removeFromParent();
+      const groups = new Map<string, Placed[]>();
+      for (const it of items) {
+        const key = Math.floor(it.s / PROP_CHUNK) + '|' + (it.mirror ? 1 : 0) + '|' + (it.parent === this.mergeWalls ? 1 : 0);
+        (groups.get(key) ?? groups.set(key, []).get(key)!).push(it);
+      }
+      for (const list of groups.values()) {
+        const parent = list[0].parent ?? this.group;
+        const mats = (part: PropPart) => {
+          let m: THREE.Material = part.sign && billboard ? this.labelled(part.material, billboard) : part.material;
+          if (list[0].mirror) m = this.mirrored(m);
+          return m;
+        };
+        const chunk = new PropChunk(list, asset, mats, BIG_PROPS.has(name) ? BIG_PROP_REACH : PROP_REACH);
+        for (const mesh of [...chunk.near, ...chunk.far]) parent.add(mesh);
+        this.propChunks.push(chunk);
+      }
+    }
+    for (const single of this.singles) this.buildSingle(single, assets.get(single.name));
+    const lamp = assets.get('street_lamp');
+    if (lamp?.extras.lights?.length) this.setLampHeads(lamp.extras.lights);
+    this.assets = assets;
+  }
+
+  private labelCache = new Map<string, THREE.Material>();
+  private labelled(base: THREE.MeshStandardNodeMaterial, label: THREE.Texture) {
+    const key = base.uuid + label.uuid;
+    let m = this.labelCache.get(key);
+    if (!m) { m = labelMaterial(base, label); this.labelCache.set(key, m); this.disposables.push(m); }
+    return m as THREE.MeshStandardNodeMaterial;
+  }
+
+  /** Mirrored instances turn their faces inside out: draw the other side. */
+  private mirrorCache = new Map<THREE.Material, THREE.Material>();
+  private mirrored(m: THREE.Material) {
+    let out = this.mirrorCache.get(m);
+    if (!out) {
+      out = m.clone();
+      out.side = m.side === THREE.DoubleSide ? THREE.DoubleSide : m.side === THREE.BackSide ? THREE.FrontSide : THREE.BackSide;
+      this.mirrorCache.set(m, out);
+      this.disposables.push(out);
+    }
+    return out;
+  }
+
+  /** A one-off labelled prop (gantry, km stone): its glTF parts with its own label, or its fallback. */
+  private buildSingle(single: Single, asset?: PropAsset) {
+    if (!asset || single.built) return;
+    single.built = true;
+    single.fallback?.removeFromParent();
+    const label = single.label();
+    this.disposables.push(label);
+    const chunk = new PropChunk([{ s: 0, m: single.m, c: single.c }], asset,
+      part => part.sign ? this.labelled(part.material, label) : part.material, BIG_PROPS.has(single.name) ? BIG_PROP_REACH : PROP_REACH);
+    for (const mesh of [...chunk.near, ...chunk.far]) single.parent.add(mesh);
+    this.propChunks.push(chunk);
+  }
+
+  /** Switches each chunk's instances between near and far models; call once per frame. */
+  updateLod(eye: THREE.Vector3, lodDistance: number) {
+    for (const c of this.propChunks) c.update(eye, lodDistance);
   }
 
   private buildSigns() {
@@ -934,27 +1186,42 @@ export class World {
     for (const st of stencils) if (st.s < f.length) this.stencil(this.group, st.s, st.lat, st.text, st.color);
   }
 
+  /**
+   * Overhead route board. The glTF gantry spans 15.2 m between its columns: its
+   * left column stands in line with the divider barrier and its right one on the
+   * median, so the board covers all three lanes and the shoulder.
+   */
   private gantry(parent: THREE.Object3D, s: number, label: string, bg = '#0c6639') {
     const f = this.frame;
-    const l = f.mainLeft(s) - .6, r = -TD_MEDIAN_HALF + .6;
+    const labelTex = () => Tex.labelTexture(label, {
+      w: 1024, h: 205, bg, border: '#f8fafc', font: '800 64px system-ui, sans-serif', aniso: this.aniso,
+    });
+    const centre = TD_DIVIDER_X + GANTRY_SPAN / 2;
+    const m = new THREE.Matrix4().compose(v3(f.point(s, centre, 0, this.p)),
+      new THREE.Quaternion().setFromAxisAngle(_up, -f.heading(s) + Math.PI), new THREE.Vector3(1, 1, 1));
+    const fallback = new THREE.Group();
+    const l = TD_DIVIDER_X, r = TD_DIVIDER_X + GANTRY_SPAN;
     const g = new Geom();
-    const rot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -f.heading(s));
+    const rot = new THREE.Quaternion().setFromAxisAngle(_up, -f.heading(s));
     for (const lat of [l, r]) {
       const p = f.point(s, lat, 0, this.p);
       g.box(new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), rot, new THREE.Vector3(.3, 7.4, .3)), '#657280');
     }
     const mid = f.point(s, (l + r) / 2, 6.9, this.p);
     g.box(new THREE.Matrix4().compose(new THREE.Vector3(mid[0], mid[1], mid[2]), rot, new THREE.Vector3(r - l, .3, .3)), '#657280');
-    const mesh = this.mesh(g, this.mats.solid);
-    parent.add(mesh);
-    const tex = Tex.labelTexture(label, { w: 1024, h: 96, bg, border: '#f8fafc', aniso: this.aniso });
+    fallback.add(this.mesh(g, this.mats.solid));
+    const tex = labelTex();
     const mat = new THREE.MeshLambertMaterial({ map: tex });
     this.disposables.push(tex, mat);
-    const board = new THREE.Mesh(new THREE.PlaneGeometry((r - l) * .96, 1.9), mat);
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(12, 2.4), mat);
     const p = f.point(s + .25, (l + r) / 2, 5.6, this.p);
     board.position.set(p[0], p[1], p[2]);
     board.rotation.y = -f.heading(s);
-    parent.add(board);
+    fallback.add(board);
+    const single: Single = { name: 'gantry_sign', parent, m, label: labelTex, fallback };
+    parent.add(fallback);
+    if (this.assets) this.buildSingle(single, this.assets.get('gantry_sign'));
+    else this.singles.push(single);
   }
 
   private stencil(parent: THREE.Object3D, s: number, lat: number, text: string, color = 'rgba(241,245,249,.8)') {
@@ -978,10 +1245,16 @@ export class World {
   setFinish(length: number) {
     if (length === this.finishLength) return;
     this.finishLength = length;
+    this.propChunks = this.propChunks.filter(c => {
+      if (c.near[0]?.parent !== this.finish) return true;
+      c.dispose();
+      return false;
+    });
     for (const child of [...this.finish.children]) {
       this.finish.remove(child);
-      child.traverse(o => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); } });
+      child.traverse(o => { if (o instanceof THREE.Mesh && !o.userData.shared) { o.geometry.dispose(); } });
     }
+    this.singles = this.singles.filter(x => x.parent !== this.finish);
     const f = this.frame;
     const route = courses[this.course];
     const checker = Tex.checkerTexture();
@@ -1007,6 +1280,8 @@ export class World {
       (this.speedCamLamp.material as THREE.MeshBasicMaterial).color.set(Math.floor(nowMs / 450) % 2 ? '#7f1d1d' : '#ef4444');
     }
     this.mats.facade.emissive.setScalar(night ? .9 : 0);
+    this.mats.facadeBrick.emissive.setScalar(night ? .9 : 0);
+    propGlow.value = night ? 1 : 0;
   }
 
   private mesh(g: Geom, mat: THREE.Material) {
@@ -1017,19 +1292,27 @@ export class World {
     return m;
   }
 
+  /** Bucket names are a material, optionally `@prop` for a prop's procedural stand-in. */
   private emit(b: Buckets) {
     const mats: Record<string, THREE.Material> = {
-      road: this.mats.road, tunnelRoad: this.mats.tunnelRoad, tunnelInner: this.mats.tunnelInner, service: this.mats.service, kerb: this.mats.kerb, solid: this.mats.solid, facade: this.mats.facade,
+      road: this.mats.road, tunnelRoad: this.mats.tunnelRoad, tunnelInner: this.mats.tunnelInner, service: this.mats.service,
+      kerb: this.mats.kerb, solid: this.mats.solid, facade: this.mats.facade, facadeBrick: this.mats.facadeBrick, verge: this.mats.verge,
     };
     for (const [, name, g] of b.entries()) {
       if (g.empty) continue;
-      this.group.add(this.mesh(g, mats[name]));
+      const [mat, prop] = name.split('@');
+      const mesh = this.mesh(g, mats[mat]);
+      this.group.add(mesh);
+      if (prop) this.addFallback(prop as PropName, mesh);
     }
   }
 
   dispose() {
     for (const d of this.disposables) d.dispose();
-    this.group.traverse(o => { if (o instanceof THREE.Mesh && o.geometry) o.geometry.dispose(); });
+    for (const list of this.fallbacks.values()) for (const o of list) o.traverse(m => { if (m instanceof THREE.Mesh) m.geometry.dispose(); });
+    for (const c of this.propChunks) c.dispose();
+    // Prop geometry belongs to the shared assets.
+    this.group.traverse(o => { if (o instanceof THREE.Mesh && o.geometry && !o.userData.shared) o.geometry.dispose(); });
   }
 }
 
@@ -1067,7 +1350,121 @@ function merge(parts: THREE.BufferGeometry[]) {
   return g;
 }
 
-type Placed = { s: number; m: THREE.Matrix4; c?: THREE.Color };
+type Placed = { s: number; m: THREE.Matrix4; c?: THREE.Color; mirror?: boolean; parent?: THREE.Group };
+interface Single { name: PropName; parent: THREE.Object3D; m: THREE.Matrix4; c?: THREE.Color; label: () => THREE.Texture; fallback?: THREE.Object3D; built?: boolean }
+interface BuildingSpot { s: number; lat: number; side: number; name: PropName; color: string; box: { depth: number; width: number; height: number } }
+
+/**
+ * One prop's instances in one 160 m chunk: a near and a far InstancedMesh per
+ * part, all sharing one matrix buffer and one tint buffer per level. Chunks out
+ * of LOD range draw everything far; chunks in range are re-sorted per instance
+ * whenever the eye has moved a few metres.
+ */
+/**
+ * The instances of one prop in one stretch of road, drawn at three levels: the
+ * near model, the far model, and the far model again without shadows. Only props
+ * near the camera can throw a shadow into the sun's shadow square, and every
+ * instance in a drawn chunk costs vertex work in the shadow pass.
+ */
+export class PropChunk {
+  readonly near: THREE.InstancedMesh[] = [];
+  readonly far: THREE.InstancedMesh[] = [];
+  private levels: { matrix: THREE.InstancedBufferAttribute; tint: THREE.InstancedBufferAttribute; meshes: THREE.InstancedMesh[] }[] = [];
+  private pos: Float32Array;
+  private sphere = new THREE.Sphere();
+  private mode: 'none' | 'far' | 'mixed' | 'hidden' = 'none';
+  private eye = new THREE.Vector3(Infinity, 0, 0);
+  private wrappers: THREE.BufferGeometry[] = [];
+
+  /** `maxDistance`: instances further from the eye than this are not drawn. */
+  constructor(private readonly items: Placed[], asset: PropAsset, material: (part: PropPart) => THREE.Material,
+    private readonly maxDistance = Infinity) {
+    const n = items.length;
+    this.pos = new Float32Array(n * 3);
+    const pts: THREE.Vector3[] = [];
+    items.forEach((it, i) => {
+      const e = it.m.elements;
+      this.pos[i * 3] = e[12]; this.pos[i * 3 + 1] = e[13]; this.pos[i * 3 + 2] = e[14];
+      pts.push(new THREE.Vector3(e[12], e[13], e[14]));
+    });
+    this.sphere.setFromPoints(pts);
+    const r = asset.box.getBoundingSphere(new THREE.Sphere()).radius;
+    this.sphere.radius += r * 1.3 + asset.box.max.y * .5;
+    for (const [level, parts] of [asset.lods[0], asset.lods[1], asset.lods[1]].entries()) {
+      const matrix = new THREE.InstancedBufferAttribute(new Float32Array(n * 16), 16);
+      const tint = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
+      const meshes: THREE.InstancedMesh[] = [];
+      for (const part of parts) {
+        const g = new THREE.BufferGeometry();
+        for (const [name, a] of Object.entries(part.geometry.attributes)) g.setAttribute(name, a);
+        g.setIndex(part.geometry.index);
+        g.setAttribute('tint', tint);
+        g.boundingSphere = this.sphere;
+        this.wrappers.push(g);
+        const mesh = new THREE.InstancedMesh(g, material(part), 0);
+        mesh.name = `${asset.name}:${level}`;
+        mesh.instanceMatrix = matrix;
+        mesh.boundingSphere = this.sphere;
+        mesh.matrixAutoUpdate = false;
+        mesh.castShadow = level < 2;
+        mesh.receiveShadow = true;
+        mesh.userData.shared = true;
+        mesh.visible = false;
+        meshes.push(mesh);
+        (level ? this.far : this.near).push(mesh);
+      }
+      this.levels.push({ matrix, tint, meshes });
+    }
+  }
+
+  update(eye: THREE.Vector3, lodDistance: number) {
+    const max = this.maxDistance;
+    const centre = eye.distanceTo(this.sphere.center), r = this.sphere.radius;
+    if (centre - r > max) {
+      if (this.mode !== 'hidden') { this.fill(() => -1); this.mode = 'hidden'; }
+      return;
+    }
+    if (centre - r > Math.max(lodDistance, SHADOW_REACH) && centre + r < max) {
+      if (this.mode !== 'far') { this.fill(() => 2); this.mode = 'far'; }
+      return;
+    }
+    if (this.mode === 'mixed' && this.eye.distanceToSquared(eye) < 16) return;
+    this.mode = 'mixed';
+    this.eye.copy(eye);
+    const near2 = lodDistance * lodDistance, shadow2 = SHADOW_REACH * SHADOW_REACH, max2 = max * max, p = this.pos;
+    this.fill(i => {
+      const d2 = (p[i * 3] - eye.x) ** 2 + (p[i * 3 + 1] - eye.y) ** 2 + (p[i * 3 + 2] - eye.z) ** 2;
+      return d2 < near2 ? 0 : d2 < shadow2 ? 1 : d2 < max2 ? 2 : -1;
+    });
+  }
+
+  /** `level` gives 0 (near), 1 (far), 2 (far without shadow) or -1 (not drawn) per instance. */
+  private fill(level: (i: number) => number) {
+    const counts = [0, 0, 0];
+    for (let i = 0; i < this.items.length; i++) {
+      const l = level(i);
+      if (l < 0) continue;
+      const { matrix, tint } = this.levels[l];
+      const k = counts[l]++;
+      const it = this.items[i];
+      it.m.toArray(matrix.array, k * 16);
+      const c = it.c;
+      tint.array[k * 3] = c ? c.r : 1; tint.array[k * 3 + 1] = c ? c.g : 1; tint.array[k * 3 + 2] = c ? c.b : 1;
+    }
+    this.levels.forEach(({ matrix, tint, meshes }, level) => {
+      const n = counts[level];
+      if (n) {
+        matrix.clearUpdateRanges(); matrix.addUpdateRange(0, n * 16); matrix.needsUpdate = true;
+        tint.clearUpdateRanges(); tint.addUpdateRange(0, n * 3); tint.needsUpdate = true;
+      }
+      for (const m of meshes) { m.count = n; m.visible = n > 0; }
+    });
+  }
+
+  dispose() {
+    for (const g of this.wrappers) g.dispose();
+  }
+}
 
 function treeGeometry(kind: number) {
   const trunk = colored(new THREE.CylinderGeometry(.18, .28, 2.6, 5, 1, true).translate(0, 1.3, 0), '#6b4f36');
@@ -1099,9 +1496,10 @@ function shrubGeometry() {
   return merge([colored(new THREE.IcosahedronGeometry(.55, 0).scale(1, .7, 1).translate(0, .35, 0), '#3f6a35')]);
 }
 
+/** Stand-in matching the glTF lamp: 9.4 m pole, twin arms along Z with heads 2.24 m out. */
 function lampGeometry() {
-  const parts = [colored(new THREE.CylinderGeometry(.08, .12, 4.5, 6).translate(0, 2.25, 0), '#263241')];
-  parts.push(colored(new THREE.BoxGeometry(5.4, .11, .12).translate(0, 4.45, 0), '#263241'));
-  for (const side of [-1, 1]) parts.push(colored(new THREE.BoxGeometry(.8, .16, .36).translate(side * 2.65, 4.38, 0), '#c4cbd0'));
+  const parts = [colored(new THREE.CylinderGeometry(.09, .14, 9.4, 6).translate(0, 4.7, 0), '#263241')];
+  parts.push(colored(new THREE.BoxGeometry(.12, .11, 4.9).translate(0, 9.4, 0), '#263241'));
+  for (const side of [-1, 1]) parts.push(colored(new THREE.BoxGeometry(.36, .16, .8).translate(0, 9.35, side * 2.24), '#c4cbd0'));
   return merge(parts);
 }
