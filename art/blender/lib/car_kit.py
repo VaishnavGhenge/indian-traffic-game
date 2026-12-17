@@ -14,11 +14,11 @@ from . import car
 from .car import (B_UNDER, B_SILL, B_SHOULDER, B_SEAL, B_GLASS_LO, B_GLASS_HI, B_FRAME,
                   B_ROOF_EDGE)
 from .core import clamp, lerp, pair, rotate, move
-from .shapes import Curve, Frame, patch, strip, box, cylinder, lathe
+from .shapes import Curve, Frame, patch, strip, box, cylinder, lathe, extrude_profile
 from .wheels import MeshBuf, _tyre
 
 __all__ = ["ends", "stations", "body_materials", "lamp", "car_wheel", "four_wheels", "door_mirror",
-           "wipers", "plate", "interior", "on_surface", "add_pair", "scaled"]
+           "wipers", "rear_wiper", "plate", "ao_overlay", "arc_pts", "arch_flare", "interior", "on_surface", "add_pair", "scaled"]
 
 
 # ---------------------------------------------------------------- shell curves
@@ -111,6 +111,21 @@ def body_materials(cowl, roof_f, roof_r, tail_glass, windows, *, pillar="trim_gl
             return screen_edge if (ws or rr) else roof
         return "glass" if (ws or rr) else roof
     return fn
+
+
+# ---------------------------------------------------------------- AO
+
+# Parts that really shade the body. Everything else a car script adds (panel gaps, handles,
+# trims, badges, lamps, plates, cladding patches, mirror bases) is a thin overlay.
+AO_SOLID = ("body", "tub", "dash", "seat_", "head_rest", "rear_seat", "rear_back", "rear_rest",
+            "steering", "mirror_head", "mirror_glass", "mirror_back", "mirror_blink", "spoiler", "hmsl",
+            "rail_bar", "side_step", "step_trim", "step_bracket", "frame_rail", "tank", "shark_fin",
+            "antenna", "exhaust")
+
+
+def ao_overlay(name):
+    """Vehicle.ao_overlay predicate for the cars: True for thin overlay parts."""
+    return not name.startswith(AO_SOLID)
 
 
 # ---------------------------------------------------------------- small helpers
@@ -359,6 +374,15 @@ def wipers(v, surf, pivots, length, angle, width=0.016):
                         segments=8, mat="trim_black"), "drop")
 
 
+def rear_wiper(v, surf, pts, width=0.016):
+    """Rear wiper arm and blade lying on the rear glass, projected from behind.
+    pts: [(u, z)] from the pivot to the blade tip in the rear frame."""
+    R = Frame.rear(-4.0)
+    v.body(strip("rwiper_blade", surf, R, pts, width, "trim_black", offset=0.012, step=0.05), "drop")
+    v.body(cylinder("rwiper_pivot", 0.016, 0.03, tuple(on_surface(surf, R, pts[0][0], pts[0][1])[0]), axis="Y",
+                    segments=8, mat="trim_black"), "drop")
+
+
 def plate(v, surf, front, z, w=0.50, h=0.12, x=0.0, surround=True):
     """White number plate on a black holder, flat, tilted to the surface it sits on."""
     F = Frame.front(4.0) if front else Frame.rear(-4.0)
@@ -478,7 +502,7 @@ def _arch_loops(shell, wells, half):
     for (y, z, r) in wells:
         for zc in (z + r + 0.015, z + r + 0.06, z + r * 0.45):
             faces = [f for f in bm.faces
-                     if abs(f.calc_center_median().y - y) < r + 0.16 and abs(f.normal.x) > 0.3
+                     if abs(f.calc_center_median().y - y) < r + 0.06 and abs(f.normal.x) > 0.3
                      and abs(f.calc_center_median().z - zc) < 0.4]
             if not faces:
                 continue
@@ -490,8 +514,10 @@ def _arch_loops(shell, wells, half):
     shell.data.update()
 
 
-def arches(shell, wells, depth=0.30, segments=40, mat="trim_black"):
-    """Boolean-cut wheel wells on both sides. wells: [(y, z, radius)]. Same idea as
+def arches(shell, wells, depth=0.30, segments=40, mat="trim_black", profile=None):
+    """Boolean-cut wheel wells on both sides. wells: [(y, z, radius)]. profile: optional
+    closed side-view outline [(dy, dz)] relative to (y, z) for a non-round (squared) arch,
+    used in place of the circle (radius then only places the extra edge loops). Same idea as
     car.wheel_arches, but each cutter is a plain cylinder spanning from `depth` inside
     the widest point to well outside the body, so both sides cut the same way."""
     from .core import apply_modifiers
@@ -502,8 +528,13 @@ def arches(shell, wells, depth=0.30, segments=40, mat="trim_black"):
     for (y, z, r) in wells:
         for s in (1, -1):
             x0, x1 = s * (half - depth), s * (half + 1.0)
-            cutters.append(cylinder("arch_cut", r, abs(x1 - x0), ((x0 + x1) / 2, y, z), axis="X",
-                                    segments=segments, mat=mat, smooth_angle=None))
+            if profile is None:
+                cutters.append(cylinder("arch_cut", r, abs(x1 - x0), ((x0 + x1) / 2, y, z), axis="X",
+                                        segments=segments, mat=mat, smooth_angle=None))
+            else:
+                cut = extrude_profile("arch_cut", [(y + dy, z + dz) for dy, dz in profile], abs(x1 - x0),
+                                      "YZ", offset=(x0 + x1) / 2, mat=mat, smooth_angle=None)
+                cutters.append(cut)
     for cyl in cutters:
         mod = shell.modifiers.new("arch", "BOOLEAN")
         mod.operation = "DIFFERENCE"
@@ -529,6 +560,72 @@ def arch_trim(v, surf, y, z, r, width=0.06, mat="trim_black", a0=-12.0, a1=192.0
     o = strip("arch_trim", surf, S, pts, width, mat, offset=0.002 + raise_, step=0.05)
     for q in pair(o):
         v.body(q, lod)
+
+
+def arc_pts(y, z, r, a0=-6.0, a1=186.0, n=18):
+    """Points round a circular wheel-arch edge in side view, rear-bottom to front-bottom
+    when a0 < a1 (angles from +Y, counter-clockwise seen from +X)."""
+    return [(y + r * math.cos(math.radians(a)), z + r * math.sin(math.radians(a)))
+            for a in [a1 + (a0 - a1) * k / n for k in range(n + 1)]]
+
+
+def arch_flare(v, surf, edge, centre, width=0.07, thick=0.022, mat="trim_black", lip=0.035,
+               name="arch_flare", lod="decimate"):
+    """Raised moulding round a wheel arch on both sides (cladding or a body-colour flare).
+    edge: side-view polyline (y, z) along the arch opening; centre: a point inside the
+    opening, used to orient the band outward. Each section runs from the body surface
+    `width` out from the edge, up `thick` off the body, to the edge, then turns in `lip`
+    towards the wheel, so the moulding reads as a solid lip from the side and in 3/4."""
+    import bmesh
+    from .core import bm_object
+    S = Frame.side(3.0, right=True)
+    cy, cz = centre
+    secs = []
+    for k, (y, z) in enumerate(edge):
+        a = Vector(edge[max(0, k - 1)])
+        b = Vector(edge[min(len(edge) - 1, k + 1)])
+        t = (b - a).normalized()
+        nrm = Vector((-t.y, t.x))
+        if nrm.dot(Vector((y - cy, z - cz))) < 0:
+            nrm = -nrm
+        pts = []
+        for d in (width, width * 0.55, 0.012):
+            q = Vector((y, z)) + nrm * d
+            p, dv = S.ray(q.x, q.y)
+            loc, n = surf.hit(p, dv, 1.5)
+            if loc is None:
+                break
+            if n.dot(dv) > 0:
+                n = -n
+            pts.append((loc, n))
+        if len(pts) < 3:
+            secs.append(None)
+            continue
+        (l0, n0), (l1, n1), (l2, n2) = pts
+        e = Vector((l2.x, y, z))
+        ring = [l0 + n0 * 0.002, l1 + n1 * (thick * 0.8), l2 + n2 * thick,
+                Vector((e.x + thick, e.y, e.z)), Vector((e.x + thick - lip * 0.3, e.y - nrm.x * 0.004, e.z - nrm.y * 0.004)),
+                Vector((e.x - lip, e.y - nrm.x * 0.006, e.z - nrm.y * 0.006))]
+        secs.append(ring)
+    bm = bmesh.new()
+    prev = None
+    for ring in secs:
+        if ring is None:
+            prev = None
+            continue
+        cur = [bm.verts.new(p) for p in ring]
+        if prev is not None:
+            for i in range(len(cur) - 1):
+                bm.faces.new((prev[i], prev[i + 1], cur[i + 1], cur[i]))
+        prev = cur
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if sum(f.normal.x * f.calc_area() for f in bm.faces) < 0:
+        for f in bm.faces:
+            f.normal_flip()
+    o = bm_object(name, bm, mat, smooth_angle=50)
+    for q in pair(o):
+        v.body(q, lod)
+    return o
 
 
 def roof_rails(v, surf, x, y0, y1, height=0.05, width=0.034, feet=(0.0, 1.0), mat="alloy",

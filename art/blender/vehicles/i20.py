@@ -2,7 +2,8 @@
 bonnet, a full-width trapezoid grille with a studded mesh, slim swept headlamps with
 L-shaped DRLs, a chrome window line that kicks up across the black C-pillar, a raked
 rear glass and Z-pattern tail lamps joined by a chrome strip across the tailgate.
-Built at the TD_VEHICLE_SPECS size (4.12 x 1.86 x 1.48 m, wheelbase 2.57 m)."""
+Real proportions inside the TD_VEHICLE_SPECS bounds: 4.02 m long, wheelbase 2.58 m,
+195/55 R16 tyres, ground clearance 0.17 m."""
 
 import lib
 from lib import car, car_kit as K
@@ -10,49 +11,56 @@ from lib import Frame
 
 KIND = "i20"
 
-YF, YR = 2.06, -2.06
-AXLE_F, AXLE_R = 1.22, -1.35
+YF, YR = 2.04, -1.98
+AXLE_F = 1.24
+AXLE_R = AXLE_F - 2.58
 TRACK = 1.56
 TYRE_R = lib.tyre_radius(195, 55, 16)
 WHEEL_Z = TYRE_R - 0.006
-ARCH = (TYRE_R + 0.045, WHEEL_Z + 0.015)
+ARCH = (TYRE_R + 0.034, WHEEL_Z + 0.012)
 
-COWL, ROOF_F, ROOF_R, TAIL_GLASS = 1.05, 0.15, -1.40, -1.78
+COWL, ROOF_F, ROOF_R, TAIL_GLASS = 1.05, 0.15, -1.28, -1.72
 B_PILLAR = (-0.02, -0.12)
 C_START = -1.02
 
 NOSE = (0.64, 0.38, 2.2)
-TAIL = (0.74, 0.28, 2.4)
+TAIL = (0.74, 0.26, 2.4)
 
 CURVES = {
-    "zr": [(YF, 0.60), (2.055, 0.66), (2.04, 0.70), (2.01, 0.735), (1.96, 0.755), (1.85, 0.772),
-           (1.6, 0.81), (1.3, 0.87), (COWL, 0.93), (0.98, 0.962), (0.7, 1.13), (0.4, 1.32), (ROOF_F, 1.412),
-           (-0.2, 1.436), (-0.6, 1.44), (-1.0, 1.426), (ROOF_R, 1.392), (-1.45, 1.372), (-1.55, 1.29),
-           (-1.65, 1.19), (TAIL_GLASS, 1.045), (-1.84, 1.012), (-1.90, 0.962), (-1.95, 0.88), (-1.99, 0.78),
-           (-2.02, 0.70), (-2.045, 0.64), (YR, 0.58)],
-    "zs": [(YF, 0.56), (2.055, 0.62), (2.04, 0.66), (2.01, 0.695), (1.96, 0.715), (1.85, 0.735),
-           (1.6, 0.775), (1.3, 0.835), (COWL, 0.90), (0.6, 0.94), (0.0, 0.965), (-0.6, 0.99), (-1.0, 1.01),
-           (-1.3, 1.03), (-1.55, 1.035), (TAIL_GLASS, 1.012), (-1.84, 0.985), (-1.90, 0.935), (-1.95, 0.86),
-           (-1.99, 0.76), (-2.02, 0.68), (-2.045, 0.62), (YR, 0.55)],
-    "zw": [(YF, 0.46), (2.03, 0.55), (1.9, 0.66), (1.5, 0.74), (0.8, 0.79), (0.0, 0.82), (-1.0, 0.85),
-           (-1.6, 0.86), (-1.85, 0.82), (-1.97, 0.70), (-2.03, 0.56), (YR, 0.46)],
-    "zb": [(YF, 0.30), (2.04, 0.24), (2.0, 0.21), (1.6, 0.195), (1.0, 0.175), (-1.0, 0.175), (-1.6, 0.20),
-           (-1.95, 0.25), (-2.04, 0.30), (YR, 0.33)],
+    "zr": [(YF, 0.60), (2.035, 0.66), (2.02, 0.70), (1.99, 0.735), (1.94, 0.755), (1.83, 0.772),
+           (1.58, 0.81), (1.3, 0.87), (COWL, 0.93), (0.98, 0.962), (0.7, 1.13), (0.4, 1.32), (ROOF_F, 1.412),
+           (-0.2, 1.438), (-0.6, 1.442), (-1.0, 1.425), (ROOF_R, 1.395), (-1.36, 1.345), (-1.46, 1.265),
+           (-1.56, 1.175), (-1.65, 1.09), (TAIL_GLASS, 1.03), (-1.77, 1.0), (-1.82, 0.95), (-1.87, 0.87),
+           (-1.91, 0.77), (-1.94, 0.68), (-1.965, 0.62), (YR, 0.56)],
+    "zs": [(YF, 0.56), (2.035, 0.62), (2.02, 0.66), (1.99, 0.695), (1.94, 0.715), (1.83, 0.735),
+           (1.58, 0.775), (1.3, 0.835), (COWL, 0.90), (0.6, 0.94), (0.0, 0.965), (-0.6, 0.99), (-1.0, 1.01),
+           (-1.3, 1.03), (-1.5, 1.035), (TAIL_GLASS, 1.0), (-1.77, 0.97), (-1.82, 0.92), (-1.87, 0.845),
+           (-1.91, 0.75), (-1.94, 0.665), (-1.965, 0.60), (YR, 0.54)],
+    "zw": [(YF, 0.46), (2.01, 0.55), (1.88, 0.68), (1.5, 0.77), (0.8, 0.82), (0.0, 0.85), (-1.0, 0.875),
+           (-1.5, 0.88), (-1.76, 0.85), (-1.88, 0.74), (-1.95, 0.58), (YR, 0.47)],
+    "zb": [(YF, 0.30), (2.02, 0.24), (1.98, 0.215), (1.6, 0.205), (1.0, 0.19), (-1.0, 0.19), (-1.55, 0.21),
+           (-1.88, 0.25), (-1.96, 0.30), (YR, 0.33)],
     "wm": K.ends([(YF, 0.89), (1.6, 0.895), (AXLE_F, 0.898), (0.6, 0.885), (0.0, 0.878), (-0.7, 0.886),
-                  (AXLE_R, 0.898), (-1.8, 0.894), (YR, 0.89)], YF, YR, NOSE, TAIL),
+                  (AXLE_R, 0.898), (-1.7, 0.894), (YR, 0.89)], YF, YR, NOSE, TAIL),
     "wl": K.ends([(YF, 0.84), (AXLE_F, 0.845), (0.0, 0.835), (AXLE_R, 0.845), (YR, 0.84)], YF, YR, NOSE, TAIL),
-    "wsh": K.ends([(YF, 0.87), (AXLE_F, 0.875), (0.0, 0.86), (AXLE_R, 0.878), (YR, 0.87)], YF, YR,
+    # shoulder almost as wide as the waist and the belt well inboard: a crisp shoulder crease
+    "wsh": K.ends([(YF, 0.88), (AXLE_F, 0.89), (0.0, 0.872), (AXLE_R, 0.892), (YR, 0.88)], YF, YR,
                   NOSE, TAIL),
-    "wbl": K.ends([(YF, 0.84), (1.5, 0.83), (COWL, 0.81), (0.0, 0.80), (-1.2, 0.805), (TAIL_GLASS, 0.785),
-                   (YR, 0.78)], YF, YR, NOSE, TAIL),
+    "wbl": K.ends([(YF, 0.82), (1.5, 0.81), (COWL, 0.795), (0.0, 0.785), (-1.2, 0.79), (TAIL_GLASS, 0.77),
+                   (YR, 0.765)], YF, YR, NOSE, TAIL),
     "wr": K.ends([(YF, 0.66), (1.6, 0.67), (COWL, 0.68), (0.7, 0.65), (ROOF_F, 0.615), (-0.6, 0.62),
-                  (ROOF_R, 0.60), (-1.6, 0.63), (TAIL_GLASS, 0.66), (YR, 0.65)], YF, YR,
-                 (0.74, 0.38, 2.2), (0.80, 0.28, 2.4)),
+                  (ROOF_R, 0.60), (-1.5, 0.63), (TAIL_GLASS, 0.66), (YR, 0.65)], YF, YR,
+                 (0.74, 0.38, 2.2), (0.80, 0.26, 2.4)),
     "crown": [(YF, 0.004), (1.9, 0.025), (COWL, 0.03), (ROOF_F, 0.028), (-0.5, 0.032), (ROOF_R, 0.026),
-              (TAIL_GLASS, 0.028), (-1.95, 0.012), (YR, 0.005)],
+              (TAIL_GLASS, 0.028), (-1.88, 0.012), (YR, 0.005)],
     "rail": [(YF, 0.0), (COWL + 0.01, 0.0), (COWL - 0.05, 0.032), (ROOF_F, 0.038), (ROOF_R, 0.038),
-             (-1.55, 0.032), (TAIL_GLASS, 0.02), (-1.84, 0.0), (YR, 0.0)],
+             (-1.40, 0.032), (TAIL_GLASS, 0.02), (-1.78, 0.0), (YR, 0.0)],
 }
+
+
+def roof_z(y):
+    return SHELL.c["zr"](y) + SHELL.c["crown"](y)
+
 
 WINDOWS = [
     [(COWL + 0.1, 0.8), (B_PILLAR[0], 0.8), (B_PILLAR[0], 1.6), (COWL + 0.1, 1.6)],
@@ -113,8 +121,8 @@ def front(v, surf):
              mat="slot_blinkR", h=0.01),
     ])
     T = Frame.top(3.0)
-    v.body(lib.strip("hood_line", surf, T, [(-0.74, COWL - 0.02), (-0.78, 1.5), (-0.74, 1.86), (-0.56, 1.99),
-                                            (0, 2.015), (0.56, 1.99), (0.74, 1.86), (0.78, 1.5),
+    v.body(lib.strip("hood_line", surf, T, [(-0.74, COWL - 0.02), (-0.78, 1.5), (-0.74, 1.84), (-0.56, 1.97),
+                                            (0, 1.995), (0.56, 1.97), (0.74, 1.84), (0.78, 1.5),
                                             (0.74, COWL - 0.02)], 0.006, "trim_black", offset=0.002,
                      step=0.08), "drop")
     v.body(lib.strip("lip", surf, F, [(-0.62, 0.24), (0.62, 0.24)], 0.03, "trim_black", offset=0.003,
@@ -134,10 +142,10 @@ def side(v, surf):
                                 step=0.3 if k == 3 else 0.06))
     # chrome window line that kicks up across the black C-pillar
     K.add_pair(v, lib.strip("belt_chrome", surf, S, [(COWL - 0.04, 0.902), (0.4, 0.95), (-0.4, 0.98),
-                                                     (C_START, 1.015), (-1.12, 1.10), (-1.24, 1.24),
-                                                     (-1.33, 1.34)], 0.014, "chrome", offset=0.003, step=0.05),
+                                                     (C_START - 0.005, 1.013), (-1.07, 1.05), (-1.12, 1.13),
+                                                     (-1.17, 1.24), (-1.20, 1.33)], 0.014, "chrome", offset=0.003, step=0.05),
                "decimate")
-    K.add_pair(v, lib.strip("c_edge", surf, S, [(C_START, 1.04), (-0.94, 1.30), (-0.88, 1.40)], 0.018,
+    K.add_pair(v, lib.strip("c_edge", surf, S, [(C_START + 0.004, 1.05), (-0.94, 1.30), (-0.88, 1.40)], 0.018,
                             "trim_gloss", offset=0.002, step=0.04))
     for y0 in (0.10, -0.86):
         z0 = 0.86 if y0 > 0 else 0.88
@@ -157,7 +165,7 @@ def side(v, surf):
 def rear(v, surf):
     R = Frame.rear(-3.5)
     # tail lamps wrapping the corners with a Z-shaped LED inside
-    TF = Frame.radial(0.50, -1.76, 0.34, phi0=180, sign=-1)
+    TF = Frame.radial(0.50, -1.70, 0.34, phi0=180, sign=-1)
     lamp = lib.rounded_poly([(-0.12, 0.99), (-0.14, 0.92), (0.0, 0.88), (0.20, 0.86), (0.36, 0.865),
                              (0.48, 0.90), (0.50, 0.97), (0.34, 1.0), (0.10, 1.005)], 0.02, 2)
     K.lamp(v, surf, TF, lamp, "tail", depth=0.022, housing="trim_gloss", inner=[
@@ -185,23 +193,23 @@ def rear(v, surf):
             [(-0.58, 0.43), (-0.72, 0.44), (-0.72, 0.46), (-0.58, 0.45)], 0.006, 1), "tail_red",
             offset=0.004, raise_=0.004, density=0.04)):
         v.body(q, "drop")
-    sp = lib.extrude_profile("spoiler", [(ROOF_R + 0.06, 1.425), (-1.50, 1.40), (-1.56, 1.36),
-                                         (-1.54, 1.345), (-1.45, 1.355)], 1.12, "YZ", bevel=0.01,
+    z0 = roof_z(ROOF_R)
+    sp = lib.extrude_profile("spoiler", [(ROOF_R + 0.08, roof_z(ROOF_R + 0.08) + 0.002), (ROOF_R - 0.07, z0 - 0.02),
+                                         (ROOF_R - 0.13, z0 - 0.06), (ROOF_R - 0.11, z0 - 0.075),
+                                         (ROOF_R - 0.03, z0 - 0.06)], 1.12, "YZ", bevel=0.01,
                              mat="slot_paint")
     v.body(sp, "keep")
-    v.body(lib.box("hmsl", (0.24, 0.01, 0.014), (0, -1.545, 1.358), bevel=0.003, segments=1,
+    v.body(lib.box("hmsl", (0.24, 0.01, 0.014), (0, ROOF_R - 0.125, z0 - 0.065), bevel=0.003, segments=1,
                    mat="slot_brake"), "drop")
-    w = lib.box("wiper_r", (0.022, 0.34, 0.012), (0.0, -1.66, 1.18), bevel=0.004, segments=1, mat="trim_black")
-    lib.rotate(w, -44, "X", pivot=(0, -1.66, 1.18))
-    lib.rotate(w, 30, "Y", pivot=(0, -1.74, 1.08))
-    v.body(w, "drop")
-    v.body(lib.box("shark_fin", (0.06, 0.15, 0.045), (0, -1.22, 1.462), bevel=0.02, segments=2,
+    K.rear_wiper(v, surf, [(0.0, 1.10), (0.30, 1.24)])
+    v.body(lib.box("shark_fin", (0.06, 0.15, 0.045), (0, -1.10, roof_z(-1.10) + 0.018), bevel=0.02, segments=2,
                    mat="trim_gloss", taper=(0.5, 0.4)), "drop")
 
 
 def build(v):
     v.ao_distance = 0.45
     v.preview_paint = "#58a6d8"
+    v.ao_overlay = K.ao_overlay
     shell = build_shell(v)
     surf = lib.Surface([shell])
     front(v, surf)

@@ -3,7 +3,8 @@ bonnet, an upright face with a chrome-framed trapezoid grille and chrome slats t
 into slim swept LED headlamps, black fog-lamp intakes, a silver skid plate, side steps,
 roof rails, the window line that kicks up sharply over the rear quarter glass, tall
 sidewall tyres on six-spoke alloys, and wrap-round tail lamps joined by a chrome bar.
-Built at the TD_VEHICLE_SPECS size (4.82 x 1.94 x 1.88 m, wheelbase 2.75 m)."""
+Real proportions inside the TD_VEHICLE_SPECS bounds: 4.80 m long, wheelbase 2.745 m,
+265/60 R18 tyres, body sill about 0.43 m up (0.22 m ground clearance under the frame)."""
 
 import lib
 from lib import car, car_kit as K
@@ -12,80 +13,88 @@ from lib.car import B_SILL, B_LOWER
 
 KIND = "fortuner"
 
-YF, YR = 2.41, -2.41
-AXLE_F, AXLE_R = 1.49, -1.26
+YF, YR = 2.40, -2.40
+AXLE_F = 1.50
+AXLE_R = AXLE_F - 2.745
 TRACK = 1.60
 TYRE_R = lib.tyre_radius(265, 60, 18)
 WHEEL_Z = TYRE_R - 0.006
-ARCH = (TYRE_R + 0.06, WHEEL_Z + 0.03)
+# squared, trapezoid wheel arches (side view, relative to the axle)
+ARCH_EDGE = [(-0.475, 0.0), (-0.455, 0.10), (-0.40, 0.24), (-0.33, 0.35), (-0.25, 0.41), (-0.12, 0.44),
+             (0.12, 0.44), (0.25, 0.41), (0.33, 0.35), (0.40, 0.24), (0.455, 0.10), (0.475, 0.0)]
+ARCH_CUT = [(-0.475, -0.6)] + ARCH_EDGE + [(0.475, -0.6)]
+ARCH = (0.44, WHEEL_Z)
 
-COWL, ROOF_F, ROOF_R, TAIL_GLASS = 1.24, 0.40, -1.96, -2.17
+COWL, ROOF_F, ROOF_R, TAIL_GLASS = 1.04, 0.30, -2.02, -2.20
 B_PILLAR = (0.02, -0.08)
 C_PILLAR = (-1.10, -1.20)
+Q_END = -1.97
 
-NOSE = (0.84, 0.26, 3.0)
-TAIL = (0.88, 0.22, 3.0)
+NOSE = (0.84, 0.24, 3.2)
+TAIL = (0.88, 0.20, 3.2)
 
 
 def kink(y):
-    """Lower edge of the rear quarter glass: flat, then sweeping up to the D-pillar."""
-    if y > -1.45:
-        return 1.255
-    t = min(1.0, (-1.45 - y) / 0.45)
-    return 1.255 + 0.19 * t * t
+    """Belt line: flat along the doors, sweeping up under the rear quarter glass."""
+    if y > -1.35:
+        return 1.235 + 0.02 * (-y / 1.35)
+    t = min(1.0, (-1.35 - y) / (-1.35 - Q_END))
+    return 1.255 + 0.27 * t ** 1.7
 
 
 CURVES = {
-    "zr": [(YF, 0.95), (2.405, 1.04), (2.39, 1.10), (2.36, 1.135), (2.30, 1.152), (2.1, 1.165),
-           (1.8, 1.185), (1.5, 1.205), (COWL, 1.23), (1.18, 1.27), (0.9, 1.47), (0.6, 1.68),
-           (ROOF_F, 1.758), (0.0, 1.785), (-0.8, 1.79), (-1.5, 1.782), (ROOF_R, 1.765), (-2.02, 1.74),
-           (-2.08, 1.62), (-2.13, 1.50), (TAIL_GLASS, 1.39), (-2.22, 1.355), (-2.27, 1.30), (-2.31, 1.18),
-           (-2.34, 1.04), (-2.37, 0.92), (-2.395, 0.86), (YR, 0.80)],
-    "zs": [(YF, 0.90), (2.405, 0.99), (2.39, 1.05), (2.36, 1.09), (2.30, 1.108), (2.1, 1.12),
-           (1.8, 1.14), (1.5, 1.16), (COWL, 1.19), (0.6, 1.215), (0.0, 1.23), (-0.8, 1.245), (-1.4, 1.255),
-           (-1.8, 1.26), (TAIL_GLASS, 1.255), (-2.22, 1.235), (-2.27, 1.20), (-2.31, 1.12), (-2.34, 1.0),
-           (-2.37, 0.89), (-2.395, 0.83), (YR, 0.76)],
-    "zw": [(YF, 0.72), (2.39, 0.84), (2.3, 0.96), (2.0, 1.02), (1.0, 1.06), (0.0, 1.08), (-1.5, 1.10),
-           (-2.1, 1.10), (-2.28, 1.04), (-2.36, 0.88), (-2.40, 0.74), (YR, 0.66)],
-    "zb": [(YF, 0.50), (2.39, 0.43), (2.34, 0.39), (2.2, 0.37), (1.9, 0.36), (1.0, 0.30), (-0.8, 0.30),
-           (-1.8, 0.36), (-2.25, 0.42), (-2.37, 0.46), (YR, 0.50)],
-    "wm": K.ends([(YF, 0.925), (2.0, 0.928), (AXLE_F, 0.932), (0.8, 0.922), (0.0, 0.915), (-0.8, 0.922),
-                  (AXLE_R, 0.932), (-2.0, 0.928), (YR, 0.925)], YF, YR, NOSE, TAIL),
+    "zr": [(YF, 0.98), (2.395, 1.06), (2.38, 1.10), (2.35, 1.125), (2.30, 1.138), (2.1, 1.15),
+           (1.8, 1.17), (1.4, 1.20), (COWL, 1.235), (0.98, 1.27), (0.75, 1.43), (0.5, 1.61),
+           (ROOF_F, 1.735), (0.0, 1.775), (-0.8, 1.79), (-1.5, 1.786), (ROOF_R, 1.77), (-2.07, 1.70),
+           (-2.12, 1.58), (-2.16, 1.47), (TAIL_GLASS, 1.37), (-2.24, 1.33), (-2.29, 1.26), (-2.33, 1.14),
+           (-2.36, 1.0), (-2.38, 0.86), (-2.39, 0.76), (YR, 0.66)],
+    "zs": [(YF, 0.94), (2.395, 1.02), (2.38, 1.06), (2.35, 1.085), (2.30, 1.10), (2.1, 1.11),
+           (1.8, 1.13), (1.4, 1.16), (COWL, 1.20)] +
+          [(y, kink(y)) for y in (0.6, 0.0, -0.6, -1.0, -1.35, -1.5, -1.65, -1.80, Q_END)] +
+          [(-2.04, 1.50), (-2.10, 1.43), (-2.15, 1.37), (TAIL_GLASS, 1.32), (-2.24, 1.29), (-2.29, 1.225),
+           (-2.33, 1.11), (-2.36, 0.97), (-2.38, 0.83), (-2.39, 0.73), (YR, 0.63)],
+    "zw": [(YF, 0.80), (2.39, 0.90), (2.3, 1.0), (2.0, 1.03), (1.0, 1.06), (0.0, 1.08), (-1.5, 1.10),
+           (-2.1, 1.10), (-2.28, 1.05), (-2.36, 0.92), (-2.39, 0.78), (YR, 0.68)],
+    "zb": [(YF, 0.54), (2.39, 0.50), (2.34, 0.48), (2.2, 0.47), (1.9, 0.46), (1.0, 0.43), (-0.8, 0.43),
+           (-1.8, 0.47), (-2.25, 0.52), (-2.37, 0.55), (YR, 0.57)],
+    "wm": K.ends([(YF, 0.925), (2.0, 0.928), (AXLE_F, 0.935), (0.8, 0.922), (0.0, 0.915), (-0.8, 0.922),
+                  (AXLE_R, 0.935), (-2.0, 0.928), (YR, 0.925)], YF, YR, NOSE, TAIL),
     "wl": K.ends([(YF, 0.89), (AXLE_F, 0.89), (0.0, 0.875), (AXLE_R, 0.89), (YR, 0.89)], YF, YR, NOSE, TAIL),
     "wsh": K.ends([(YF, 0.91), (AXLE_F, 0.915), (0.0, 0.90), (AXLE_R, 0.915), (YR, 0.91)], YF, YR,
                   NOSE, TAIL),
-    "wbl": K.ends([(YF, 0.89), (1.8, 0.885), (COWL, 0.87), (0.0, 0.862), (-1.5, 0.862), (TAIL_GLASS, 0.855),
-                   (YR, 0.855)], YF, YR, NOSE, TAIL),
-    "wr": K.ends([(YF, 0.78), (1.8, 0.78), (COWL, 0.78), (0.9, 0.75), (ROOF_F, 0.735), (-1.0, 0.74),
-                  (ROOF_R, 0.735), (-2.05, 0.75), (TAIL_GLASS, 0.77), (YR, 0.77)], YF, YR,
-                 (0.88, 0.26, 3.0), (0.90, 0.22, 3.0)),
-    "crown": [(YF, 0.004), (2.25, 0.03), (1.8, 0.045), (COWL, 0.04), (ROOF_F, 0.022), (-0.8, 0.025),
+    "wbl": K.ends([(YF, 0.89), (1.8, 0.885), (COWL, 0.87), (0.0, 0.862), (-1.5, 0.858), (TAIL_GLASS, 0.85),
+                   (YR, 0.85)], YF, YR, NOSE, TAIL),
+    "wr": K.ends([(YF, 0.80), (1.8, 0.80), (COWL, 0.79), (0.8, 0.76), (ROOF_F, 0.74), (-1.0, 0.745),
+                  (ROOF_R, 0.74), (-2.1, 0.76), (TAIL_GLASS, 0.78), (YR, 0.78)], YF, YR,
+                 (0.88, 0.24, 3.2), (0.90, 0.20, 3.2)),
+    "crown": [(YF, 0.004), (2.25, 0.025), (1.8, 0.035), (COWL, 0.035), (ROOF_F, 0.022), (-0.8, 0.025),
               (ROOF_R, 0.022), (TAIL_GLASS, 0.018), (-2.3, 0.01), (YR, 0.005)],
     "rail": [(YF, 0.0), (COWL + 0.01, 0.0), (COWL - 0.05, 0.04), (ROOF_F, 0.045), (ROOF_R, 0.045),
-             (-2.06, 0.035), (TAIL_GLASS, 0.02), (-2.24, 0.0), (YR, 0.0)],
+             (-2.08, 0.035), (TAIL_GLASS, 0.02), (-2.26, 0.0), (YR, 0.0)],
 }
 
 WINDOWS = [
     [(COWL + 0.1, 0.8), (B_PILLAR[0], 0.8), (B_PILLAR[0], 1.9), (COWL + 0.1, 1.9)],
     [(B_PILLAR[1], 0.8), (C_PILLAR[0], 0.8), (C_PILLAR[0], 1.9), (B_PILLAR[1], 1.9)],
-    [(C_PILLAR[1], 0.8)] + [(-1.2 - 0.06 * k, kink(-1.2 - 0.06 * k)) for k in range(1, 12)] +
-    [(-1.86, 1.9), (C_PILLAR[1], 1.9)],
+    [(C_PILLAR[1], 0.8), (Q_END, 0.8), (Q_END + 0.03, 1.9), (C_PILLAR[1], 1.9)],
 ]
 
-MUST = [COWL, ROOF_F, ROOF_R, TAIL_GLASS, *B_PILLAR, *C_PILLAR, -1.86, COWL - 0.05,
-        AXLE_F + ARCH[0], AXLE_F - ARCH[0], AXLE_R + ARCH[0], AXLE_R - ARCH[0]]
-SHELL = car.CarShell(CURVES, K.stations(YF, YR, MUST, step=0.11, nose=(0.26, 8), tail=(0.24, 8)),
+MUST = [COWL, ROOF_F, ROOF_R, TAIL_GLASS, *B_PILLAR, *C_PILLAR, Q_END, -1.35, COWL - 0.05,
+        AXLE_F + 0.475, AXLE_F - 0.475, AXLE_R + 0.475, AXLE_R - 0.475]
+SHELL = car.CarShell(CURVES, K.stations(YF, YR, MUST, step=0.11, nose=(0.24, 8), tail=(0.22, 8)),
                      tuck=0.06, glass_bulge=0.012)
 
 
+def roof_z(y):
+    return SHELL.c["zr"](y) + SHELL.c["crown"](y)
+
+
 def pillar(y, z):
-    if y < -1.20 and z < kink(y) + 0.01:
-        return "slot_paint"
-    return "trim_gloss" if y > -1.86 else "slot_paint"
+    return "trim_gloss" if y > Q_END + 0.02 else "slot_paint"
 
 
 def cladding(band, y, z, nrm):
-    if band in (B_SILL, B_LOWER) and z < 0.40:
+    if band in (B_SILL, B_LOWER) and z < 0.50:
         return "trim_black"
     return None
 
@@ -94,7 +103,7 @@ def build_shell(v):
     mat = K.body_materials(COWL, ROOF_F, ROOF_R, TAIL_GLASS, WINDOWS, pillar=pillar,
                            frame="trim_gloss", lower=cladding)
     obj = SHELL.build("body", mat, smooth_angle=32)
-    K.arches(obj, [(AXLE_F, ARCH[1], ARCH[0]), (AXLE_R, ARCH[1], ARCH[0])], depth=0.34)
+    K.arches(obj, [(AXLE_F, ARCH[1], ARCH[0]), (AXLE_R, ARCH[1], ARCH[0])], depth=0.36, profile=ARCH_CUT)
     lib.smooth(obj, 32)
     v.body(obj)
     return obj
@@ -156,21 +165,24 @@ def front(v, surf):
 def side(v, surf):
     S = Frame.side(2.5, right=True)
     lines = [
-        [(COWL - 0.02, 1.18), (1.18, 0.98), (1.10, 0.70), (1.06, 0.42)],
-        [(-0.03, 1.23), (-0.03, 0.42)],
-        [(C_PILLAR[0] - 0.02, 1.25), (-1.16, 0.90), (-1.02, 0.78), (-0.96, 0.60), (-0.96, 0.42)],
+        [(COWL - 0.02, 1.20), (1.00, 1.0), (0.975, 0.70), (0.965, 0.47)],
+        [(-0.03, 1.23), (-0.03, 0.47)],
+        [(C_PILLAR[0] - 0.02, 1.25), (-1.13, 0.92), (-0.99, 0.87), (-0.87, 0.77), (-0.79, 0.60),
+         (-0.76, 0.47)],
     ]
     for k, pl in enumerate(lines):
         K.add_pair(v, lib.strip(f"gap{k}", surf, S, pl, 0.007, "trim_black", offset=0.0015, step=0.08))
     # chrome window line following the rising quarter glass
-    belt = [(COWL - 0.04, 1.195), (0.0, 1.228), (-1.0, 1.25), (-1.45, 1.255)] + \
-        [(-1.45 - 0.05 * k, kink(-1.45 - 0.05 * k) - 0.012) for k in range(1, 9)]
+    belt = [(COWL - 0.04, 1.19), (0.6, 1.214)] + \
+        [(y, kink(y) - 0.012) for y in (0.0, -0.6, -1.0, -1.35, -1.45, -1.55, -1.65, -1.75, -1.85, Q_END)]
     K.add_pair(v, lib.strip("belt_chrome", surf, S, belt, 0.016, "chrome", offset=0.003, step=0.06), "decimate")
     for y0 in (0.14, -1.0):
         h = lib.rounded_poly([(y0, 1.12), (y0 + 0.16, 1.12), (y0 + 0.16, 1.152), (y0, 1.152)], 0.014, 2)
         K.add_pair(v, lib.patch("handle", surf, S, h, "chrome", offset=0.004, raise_=0.012, density=0.05))
+    # squared body-colour flares
     for ax in (AXLE_F, AXLE_R):
-        K.arch_trim(v, surf, ax, ARCH[1], ARCH[0], width=0.055, mat="trim_black")
+        edge = [(ax + dy, WHEEL_Z + dz) for dy, dz in ARCH_EDGE[::-1]]
+        K.arch_flare(v, surf, edge, (ax, WHEEL_Z), width=0.10, thick=0.03, mat="slot_paint", lip=0.03)
     K.add_pair(v, lib.patch("repeater", surf, S, lib.rounded_poly(
         [(1.80, 1.00), (1.90, 1.00), (1.90, 1.03), (1.80, 1.03)], 0.01, 1), "slot_blinkR", offset=0.004,
         raise_=0.004, density=0.05))
@@ -179,16 +191,22 @@ def side(v, surf):
         [(-1.62, 1.04), (-1.80, 1.04), (-1.80, 1.17), (-1.62, 1.17)], 0.02, 2), 0.006, "trim_black",
         offset=0.0015, step=0.05, closed=True), "drop")
     # side steps between the wheels
-    y0, y1 = AXLE_F - ARCH[0] - 0.04, AXLE_R + ARCH[0] + 0.04
-    step = lib.box("side_step", (0.16, y0 - y1, 0.05), (0.865, (y0 + y1) / 2, 0.40), bevel=0.015, segments=1,
+    y0, y1 = AXLE_F - 0.52, AXLE_R + 0.52
+    step = lib.box("side_step", (0.17, y0 - y1, 0.05), (0.86, (y0 + y1) / 2, 0.41), bevel=0.015, segments=1,
                    mat="trim_black")
-    trim = lib.box("step_trim", (0.03, y0 - y1 - 0.04, 0.03), (0.935, (y0 + y1) / 2, 0.418), bevel=0.008,
+    trim = lib.box("step_trim", (0.03, y0 - y1 - 0.04, 0.03), (0.935, (y0 + y1) / 2, 0.428), bevel=0.008,
                    segments=1, mat="alloy")
     for o, lod in ((step, "keep"), (trim, "drop")):
         K.add_pair(v, o, lod)
     for yb in (y0 - 0.2, (y0 + y1) / 2, y1 + 0.2):
-        K.add_pair(v, lib.box("step_bracket", (0.12, 0.05, 0.08), (0.82, yb, 0.36), mat="chassis"))
-    K.door_mirror(v, (0.84, COWL - 0.14, 1.22), length=0.17, height=0.15, depth=0.10, reach=0.0, yaw=6,
+        K.add_pair(v, lib.box("step_bracket", (0.12, 0.05, 0.08), (0.80, yb, 0.40), mat="chassis"))
+    # ladder frame rails and fuel tank seen under the high body
+    for x in (0.42, -0.42):
+        v.body(lib.box("frame_rail", (0.09, AXLE_F - AXLE_R + 0.5, 0.14), (x, (AXLE_F + AXLE_R) / 2, 0.43),
+                       mat="chassis"), "keep")
+    v.body(lib.box("tank", (0.70, 0.70, 0.20), (0.0, AXLE_R + 0.75, 0.40), bevel=0.03, segments=1,
+                   mat="chassis"), "drop")
+    K.door_mirror(v, (0.84, COWL - 0.14, 1.24), length=0.17, height=0.15, depth=0.10, reach=0.0, yaw=6,
                   cap="slot_paint")
     K.roof_rails(v, surf, 0.62, ROOF_F - 0.04, ROOF_R + 0.06, height=0.06, mat="alloy")
 
@@ -223,31 +241,32 @@ def rear(v, surf):
             [(-0.64, 0.58), (-0.82, 0.58), (-0.82, 0.61), (-0.64, 0.61)], 0.006, 1), "tail_red",
             offset=0.01, raise_=0.004, density=0.05)):
         v.body(q, "drop")
-    sp = lib.extrude_profile("spoiler", [(ROOF_R + 0.06, 1.80), (-2.06, 1.78), (-2.11, 1.74), (-2.09, 1.725),
-                                         (-2.0, 1.73)], 1.36, "YZ", bevel=0.012, mat="slot_paint")
+    z0 = roof_z(ROOF_R)
+    sp = lib.extrude_profile("spoiler", [(ROOF_R + 0.08, roof_z(ROOF_R + 0.08) + 0.002), (ROOF_R - 0.05, z0 - 0.014),
+                                         (ROOF_R - 0.10, z0 - 0.05), (ROOF_R - 0.085, z0 - 0.066),
+                                         (ROOF_R - 0.01, z0 - 0.06)], 1.36, "YZ", bevel=0.012,
+                             mat="slot_paint")
     v.body(sp, "keep")
-    v.body(lib.box("hmsl", (0.30, 0.01, 0.016), (0, -2.095, 1.735), bevel=0.003, segments=1, mat="slot_brake"),
-           "drop")
-    w = lib.box("wiper_r", (0.024, 0.36, 0.012), (0.0, -2.12, 1.53), bevel=0.004, segments=1, mat="trim_black")
-    lib.rotate(w, -66, "X", pivot=(0, -2.12, 1.53))
-    lib.rotate(w, 30, "Y", pivot=(0, -2.16, 1.42))
-    v.body(w, "drop")
-    v.body(lib.cylinder("exhaust", 0.03, 0.12, (-0.50, -2.36, 0.42), axis="Y", segments=12, mat="chrome"), "drop")
-    v.body(lib.box("shark_fin", (0.07, 0.18, 0.055), (0, -1.75, 1.82), bevel=0.022, segments=2,
+    v.body(lib.box("hmsl", (0.30, 0.01, 0.016), (0, ROOF_R - 0.095, z0 - 0.055), bevel=0.003, segments=1,
+                   mat="slot_brake"), "drop")
+    K.rear_wiper(v, surf, [(0.0, 1.42), (0.32, 1.58)])
+    v.body(lib.cylinder("exhaust", 0.03, 0.12, (-0.50, -2.24, 0.47), axis="Y", segments=12, mat="chrome"), "drop")
+    v.body(lib.box("shark_fin", (0.07, 0.18, 0.055), (0, -1.75, roof_z(-1.75) + 0.02), bevel=0.022, segments=2,
                    mat="slot_paint", taper=(0.5, 0.4)), "drop")
 
 
 def build(v):
     v.ao_distance = 0.55
     v.preview_paint = "#f4f7fa"
+    v.ao_overlay = K.ao_overlay
     shell = build_shell(v)
     surf = lib.Surface([shell])
     front(v, surf)
     side(v, surf)
     rear(v, surf)
     K.wipers(v, surf, [(0.50, COWL - 0.07), (-0.14, COWL - 0.07)], 0.62, 176)
-    K.interior(v, SHELL, COWL - 0.03, TAIL_GLASS + 0.05, floor=0.50, dash=(1.04, 1.14, 0.38, 0.24),
-               seats=(0.12, 0.80, 0.40), rear_seat=(-0.92, 0.82, 1.44), steer=(0.40, 0.76, 1.26))
+    K.interior(v, SHELL, COWL - 0.03, TAIL_GLASS + 0.05, floor=0.50, dash=(COWL - 0.13, 1.15, 0.38, 0.24),
+               seats=(0.12, 0.80, 0.40), rear_seat=(-0.92, 0.82, 1.44), steer=(0.40, COWL - 0.30, 1.27))
     K.four_wheels(v, AXLE_F, AXLE_R, TRACK, TYRE_R, 0.265, 18, dict(
         spokes=6, w_hub=0.08, w_rim=0.045, face="alloy", wall="alloy_dark", lugs=6, dish=0.024,
         recess=0.08))

@@ -24,6 +24,9 @@ class Vehicle:
         self.ao_floor = 0.32
         self.lod1_ratio = 0.22
         self.preview_paint = None
+        # opt-in: fn(part name) -> True for thin overlay parts that must not occlude the
+        # body in the AO bake (see bake.bake_ao overlays)
+        self.ao_overlay = None
         self.stats = {}
 
     # dimensions from TD_VEHICLE_SPECS (passed in by build.mjs)
@@ -79,19 +82,28 @@ class Vehicle:
         lod1 = lod.make_lod1(self.parts, int(lod0_tris * self.lod1_ratio))
 
         # Cycles bakes object by object, so join the parts first (one BVH build).
-        bodies = [join([o for o, _ in self.parts], "LOD0")]
+        overlay = None
+        if self.ao_overlay is not None and not fast:
+            solid = [o for o, _ in self.parts if not self.ao_overlay(o.name)]
+            thin = [o for o, _ in self.parts if self.ao_overlay(o.name)]
+            bodies = [join(solid, "LOD0")]
+            overlay = join(thin, "LOD0_overlay") if thin else None
+        else:
+            bodies = [join([o for o, _ in self.parts], "LOD0")]
 
         t0 = time.time()
         if fast:
             bake.flat_ao(bodies + [lod1] + wheels)
         else:
             bake.bake_ao(bodies, distance=self.ao_distance, floor=self.ao_floor, samples=samples,
-                         extra_occluders=wheels, hide=[lod1])
+                         extra_occluders=wheels, hide=[lod1], overlays=[overlay] if overlay else ())
             bake.bake_ao([lod1], distance=self.ao_distance, floor=self.ao_floor, samples=samples,
                          extra_occluders=wheels, hide=bodies)
             bake.bake_ao(wheels, distance=min(0.25, self.ao_distance), floor=0.45, samples=samples,
                          hide=bodies + [lod1], ground=False)
         bake_s = time.time() - t0
+        if overlay is not None:
+            bodies = [join([bodies[0], overlay], "LOD0")]
 
         lod0 = bodies[0]
         lod0.data.name = "LOD0"

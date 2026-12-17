@@ -3,7 +3,8 @@ with no grille, only a small smile-shaped slot in the bumper, large teardrop hea
 that climb the front corners, a steep long windscreen into a round roof, a single
 wiper, engine air intakes on both rear quarters, a vent grille under the rear glass,
 upright tail lamps, and 12-inch steel wheels with three lug nuts.
-Built at the TD_VEHICLE_SPECS size (3.12 x 1.56 x 1.58 m, wheelbase 2.2 m)."""
+Built at the TD_VEHICLE_SPECS size (3.12 x 1.56 x 1.58 m) on the real 2.23 m wheelbase,
+135/70 R12 front and 155/65 R12 rear tyres."""
 
 import lib
 from lib import car, car_kit as K
@@ -12,12 +13,13 @@ from lib import Frame
 KIND = "nano"
 
 YF, YR = 1.56, -1.56
-AXLE_F, AXLE_R = 1.12, -1.08
+AXLE_F = 1.12
+AXLE_R = AXLE_F - 2.23
 TRACK = 1.32
 TYRE_F = (lib.tyre_radius(135, 70, 12), 0.135, 12)
 TYRE_RR = (lib.tyre_radius(155, 65, 12), 0.155, 12)
-ARCH_F = (TYRE_F[0] + 0.05, TYRE_F[0] + 0.01)
-ARCH_R = (TYRE_RR[0] + 0.05, TYRE_RR[0] + 0.01)
+ARCH_F = (TYRE_F[0] + 0.036, TYRE_F[0] + 0.006)
+ARCH_R = (TYRE_RR[0] + 0.036, TYRE_RR[0] + 0.006)
 
 COWL, ROOF_F, ROOF_R, TAIL_GLASS = 1.16, 0.42, -0.88, -1.36
 B_PILLAR = (-0.10, -0.18)
@@ -173,6 +175,7 @@ def rear(v, surf):
 def build(v):
     v.ao_distance = 0.4
     v.preview_paint = "#eab308"
+    v.ao_overlay = K.ao_overlay
     shell = build_shell(v)
     surf = lib.Surface([shell])
     front(v, surf)

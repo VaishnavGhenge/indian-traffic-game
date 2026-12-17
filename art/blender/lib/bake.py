@@ -37,8 +37,17 @@ def _ensure_attr(obj):
 
 
 def bake_ao(objs, distance=0.5, floor=0.32, gamma=0.9, samples=96, extra_occluders=(), hide=(),
-            ground=True):
-    """Bake AO for objs. extra_occluders shade but are not baked; hide are excluded."""
+            ground=True, overlays=()):
+    """Bake AO for objs. extra_occluders shade but are not baked; hide are excluded.
+    overlays (opt-in, default none): thin parts laid on objs (trim, handles, strips, badges,
+    mirror bases). They are hidden while objs bake, so they cast no streaks on the panels
+    under them (vertex AO smears along long shell triangles), then baked with objs visible."""
+    if overlays:
+        kw = dict(distance=distance, floor=floor, gamma=gamma, samples=samples,
+                  extra_occluders=extra_occluders, ground=ground)
+        bake_ao(objs, hide=list(hide) + list(overlays), **kw)
+        bake_ao(overlays, hide=hide, **kw)
+        return
     objs = [o for o in objs if o.type == "MESH" and len(o.data.polygons)]
     if not objs:
         return
