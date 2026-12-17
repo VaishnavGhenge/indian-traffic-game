@@ -12,6 +12,9 @@ import {
   TD_DIVIDER_X, TD_FORWARD_LANES, TD_MEDIAN_HALF, TD_PLAYER_SPECS, TD_VEHICLE_SPECS, type TDVehicleKind,
 } from '../TopDownTypes';
 import { displayColor, Environment, sprites } from './Environment';
+import type { PropAsset, PropName } from './PropAssets';
+import { Surfaces } from './Surfaces';
+import * as Tex from './Textures';
 import { VehicleLayer, type VehicleDraw } from './Vehicles';
 import { createWorldMaterials, World, type WorldMaterials } from './World';
 
@@ -104,6 +107,13 @@ export class GLRaceRenderer {
   private shadowsOn = true;
   /** Loaded vehicle models: started after the first frame, see loadModels(). */
   private models = { state: 'idle' as 'idle' | 'loading' | 'done', loaded: [] as TDVehicleKind[], failed: [] as TDVehicleKind[], pending: 0 };
+  /** Environment art (PBR textures, HDRI skies, roadside props), loaded after the first frame like the vehicles. */
+  private art = {
+    state: 'idle' as 'idle' | 'loading' | 'done', sky: 'idle' as 'idle' | 'done' | 'failed',
+    props: new Map<PropName, PropAsset>(), failed: [] as PropName[],
+  };
+  private surfaces: Surfaces;
+  private billboard?: THREE.Texture;
   private skidM = new THREE.Matrix4();
   private skidQ = new THREE.Quaternion();
   private skidE = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -136,7 +146,8 @@ export class GLRaceRenderer {
     // Phones get a lower starting resolution; the frame-time governor adjusts from there.
     const phone = window.matchMedia('(pointer: coarse)').matches;
     this.budget = phone ? Math.min(this.maxDpr, 1.5) : this.maxDpr;
-    this.mats = createWorldMaterials(this.aniso);
+    this.surfaces = new Surfaces(this.aniso);
+    this.mats = createWorldMaterials(this.aniso, this.surfaces);
     this.env = new Environment(this.scene, this.aniso);
     this.scene.environment = skyReflection();
     this.scene.add(this.vehicles.group);
@@ -294,6 +305,7 @@ export class GLRaceRenderer {
     let w = this.worlds.get(course);
     if (!w) {
       w = new World(course, this.mats, this.aniso);
+      if (this.art.state === 'done') w.useProps(this.art.props, this.billboardTexture());
       this.worlds.set(course, w);
       // Keep two courses at most: the menu race and the one being driven.
       if (this.worlds.size > 2) {
@@ -321,8 +333,8 @@ export class GLRaceRenderer {
     world.setServiceClosed(sim.serviceRoadClosed);
     world.setFinish(sim.roadLength);
     this.env.set(sim.course, sim.sky);
-    // Paint reflects a daylight sky: dim it to match the light at night and in rain.
-    this.scene.environmentIntensity = this.env.night ? .12 : this.env.rainy ? .55 : 1;
+    this.scene.environmentIntensity = this.env.envIntensity;
+    this.surfaces.wet.value = this.env.rainy ? 1 : 0;
     world.update(nowMs, this.env.night);
 
     const p = sim.player;
@@ -350,6 +362,7 @@ export class GLRaceRenderer {
     // Far models once a metre covers fewer than lodPixels pixels of the drawing buffer.
     const focalPx = this.height * this.dpr / (2 * Math.tan(this.camera.fov * Math.PI / 360));
     this.vehicles.lodDistance = focalPx / this.vehicles.lodPixels;
+    world.updateLod(this.camera.position, this.vehicles.lodDistance);
     const near = (s: number) => s > focus.s - VIEW_BEHIND && s < focus.s + VIEW_AHEAD;
     const blinkLit = true;
     for (const a of sim.agents) {
@@ -392,6 +405,40 @@ export class GLRaceRenderer {
     const hud = this.drawHud(sim, peers, focus, own, focusKind, bike, fpv, touchRace, nowMs, inside, watched);
     this.present(hud);
     if (this.ready && this.models.state === 'idle') this.loadModels();
+    if (this.ready && this.art.state === 'idle') this.loadArt();
+  }
+
+  private billboardTexture() {
+    return this.billboard ??= Tex.billboardTexture(this.aniso);
+  }
+
+  /**
+   * Loads the PBR ground textures, the HDRI skies and the roadside props. Each
+   * part falls back on its own: flat colours, the old sky light, or the
+   * procedural props. Prop pipelines compile before the props replace their stand-ins.
+   */
+  private loadArt() {
+    this.art.state = 'loading';
+    const textures = this.surfaces.load();
+    const skies = import('./Sky').then(({ loadSkies }) => loadSkies()).then(maps => {
+      this.env.useSkies(maps);
+      this.art.sky = 'done';
+    }, e => { console.warn('HDRI skies not loaded, keeping the painted sky.', e); this.art.sky = 'failed'; });
+    const props = import('./PropAssets').then(async ({ propModelUrls, loadPropAsset, propPreview }) => {
+      const urls = Object.entries(propModelUrls()) as [PropName, string][];
+      await Promise.all(urls.map(async ([name, url]) => {
+        try {
+          this.art.props.set(name, await loadPropAsset(name, url, this.surfaces, this.aniso));
+        } catch (e) {
+          console.warn(`Prop model ${name} not loaded, keeping the built-in one.`, e);
+          this.art.failed.push(name);
+        }
+      }));
+      if (this.art.props.size) await this.compile(propPreview(this.art.props.values()));
+      for (const w of this.worlds.values()) w.useProps(this.art.props, this.billboardTexture());
+      if (this.world) this.env.attach(this.world);
+    }, e => console.warn('Prop loader unavailable.', e));
+    Promise.all([textures, skies, props]).finally(() => { this.art.state = 'done'; });
   }
 
   /**
@@ -457,8 +504,13 @@ export class GLRaceRenderer {
   /** Draw statistics of the last frame and the active GPU backend, for tests and tuning. */
   stats() {
     const m = this.models;
+    const a = this.art;
     return { ...this.lastStats, dpr: this.dpr, backend: this.backend, shadows: this.shadowsOn,
-      models: { state: m.state, pending: m.pending, loaded: [...m.loaded].sort(), failed: [...m.failed].sort() } };
+      models: { state: m.state, pending: m.pending, loaded: [...m.loaded].sort(), failed: [...m.failed].sort() },
+      assets: {
+        state: a.state, sky: a.sky, props: [...a.props.keys()].sort(), propsFailed: [...a.failed].sort(),
+        textures: this.surfaces.loaded, texturesFailed: this.surfaces.failed, placed: this.world?.propNames ?? [],
+      } };
   }
 
   private shadeAt(frame: World['frame'], s: number, lateral: number) {

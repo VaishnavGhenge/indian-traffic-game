@@ -1,7 +1,11 @@
 import * as THREE from 'three/webgpu';
-import { float, instancedBufferAttribute, positionLocal, smoothstep, uniform } from 'three/tsl';
+import {
+  cameraPosition, equirectUV, exp2, float, instancedBufferAttribute, min, mix, positionLocal, positionWorld, smoothstep, texture, uniform,
+  vec2, vec3, vec4,
+} from 'three/tsl';
 import type { Course, Sky } from '../Courses';
 import { dark, wet } from '../Courses';
+import { skyMask, type SkyMaps } from './Sky';
 import { glowTexture } from './Textures';
 import type { World } from './World';
 
@@ -36,7 +40,21 @@ export class Environment {
   private look = new THREE.Vector3();
   private cylinder: THREE.Mesh;
   private haze: THREE.Mesh;
-  private panoramaMat: THREE.MeshBasicMaterial;
+  private panoramaMat: THREE.MeshBasicNodeMaterial;
+  /** Painted panorama and its sky mask for the current course. */
+  private panoramaMap = texture(new THREE.Texture());
+  private panoramaMask = texture(new THREE.Texture());
+  /** 1 shows the HDRI sky through the painted one; 0 keeps the painting whole (night, or before the HDRI loads). */
+  private maskStrength = uniform(0);
+  private panoramaTint = uniform(new THREE.Color(1, 1, 1));
+  private masks = new Map<string, THREE.Texture>();
+  private dome?: THREE.Mesh;
+  private skies?: Record<'clear' | 'overcast', SkyMaps>;
+  private overcast = uniform(0);
+  private skyRotation = uniform(new THREE.Matrix4());
+  private skyExposure = uniform(1);
+  /** scene.environmentIntensity for the current light. */
+  envIntensity = 1;
   private hazeColor = uniform(new THREE.Color());
   private hazeStrength = uniform(1);
   private textures = new Map<string, THREE.Texture>();
@@ -66,7 +84,13 @@ export class Environment {
     this.axisX.crossVectors(new THREE.Vector3(0, 1, 0), this.sunDir).normalize();
     this.axisY.crossVectors(this.sunDir, this.axisX);
     this.group.add(this.hemi, this.sun, this.sun.target);
-    this.panoramaMat = new THREE.MeshBasicMaterial({ fog: false, depthWrite: false, side: THREE.BackSide, toneMapped: false });
+    this.panoramaMat = new THREE.MeshBasicNodeMaterial({
+      fog: false, depthWrite: false, side: THREE.BackSide, toneMapped: false, transparent: true,
+    });
+    // Apply each texture's repeat, which a bare texture() node ignores.
+    this.panoramaMap.updateMatrix = this.panoramaMask.updateMatrix = true;
+    this.panoramaMat.colorNode = this.panoramaMap.rgb.mul(this.panoramaTint);
+    this.panoramaMat.opacityNode = mix(float(1), this.panoramaMask.a, this.maskStrength);
     const H = 2 * Math.PI * RADIUS / 4 * 9 / 16;
     const cyl = new THREE.CylinderGeometry(RADIUS, RADIUS, H, 96, 1, true);
     this.cylinder = new THREE.Mesh(cyl, this.panoramaMat);
@@ -83,7 +107,19 @@ export class Environment {
     this.haze.frustumCulled = false;
     this.group.add(this.cylinder, this.haze);
     for (const name of ['city-skyline', 'sahyadri', 'coast-vista']) {
-      const t = this.loader.load('/terrain/' + name + '.webp');
+      const t = this.loader.load('/terrain/' + name + '.webp', loaded => {
+        try {
+          const mask = new THREE.CanvasTexture(skyMask(loaded.image as HTMLImageElement));
+          mask.wrapS = THREE.MirroredRepeatWrapping;
+          mask.repeat.set(4, 1);
+          mask.generateMipmaps = false;
+          mask.minFilter = THREE.LinearFilter;
+          this.masks.set(name, mask);
+          if (this.course && PANORAMA[this.course].file === name) this.set(this.course, this.sky!, true);
+        } catch (e) {
+          console.warn(`No sky mask for ${name}: the painted sky stays.`, e);
+        }
+      });
       t.colorSpace = THREE.SRGBColorSpace;
       t.wrapS = THREE.MirroredRepeatWrapping;
       t.repeat.set(4, 1);
@@ -111,17 +147,42 @@ export class Environment {
     scene.fog = this.fog;
   }
 
+  /**
+   * Shows the HDRI skies: a dome behind the painted horizon (whose own sky is
+   * masked out by day) and image-based light for every PBR surface.
+   */
+  useSkies(skies: Record<'clear' | 'overcast', SkyMaps>) {
+    this.skies = skies;
+    const { clear, overcast } = skies;
+    const dir = this.skyRotation.mul(vec4(positionWorld.sub(cameraPosition).normalize(), 0)).xyz;
+    const e = equirectUV(dir);
+    const st = vec2(e.x, e.y.oneMinus());
+    const radiance = (maps: SkyMaps) =>
+      texture(maps.rgb, st).rgb.mul(exp2(texture(maps.m, st).r.mul(maps.logRange).add(maps.logMin))).mul(maps.norm);
+    const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false });
+    mat.colorNode = min(mix(radiance(clear), radiance(overcast), this.overcast), vec3(12)).mul(this.skyExposure);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(RADIUS * 1.6, 48, 24), mat);
+    dome.renderOrder = -11;
+    dome.frustumCulled = false;
+    if (this.dome) { this.group.remove(this.dome); this.dome.geometry.dispose(); }
+    this.dome = dome;
+    this.group.add(dome);
+    this.skyExposure.value = .55;
+    this.apply();
+  }
+
   /** Night glow sprites over each lamp and warm pools on the asphalt below. */
   attach(world: World) {
     if (this.glows) { this.group.remove(this.glows); this.glows.material.dispose(); }
     if (this.pools) { this.group.remove(this.pools); this.pools.geometry.dispose(); }
     this.glows = world.lampHeads.length ? sprites(world.lampHeads.flatMap(v => [v.x, v.y, v.z]), {
-      map: this.glow, size: 3.4, color: '#ffcf7a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      map: this.glow, size: 4, color: '#ffcf7a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     }).sprite : undefined;
     const pos: number[] = [], uv: number[] = [];
     const p = [0, 0, 0];
     for (const pool of world.lampPools) {
-      const corners = [[-4, -4], [4, -4], [4, 4], [-4, 4]].map(([a, l]) => world.frame.point(pool.s + a, pool.lat + l, .04, [...p]));
+      // Heads 9.3 m up throw a pool about 12 m long and 10 m across.
+      const corners = [[-6, -5], [6, -5], [6, 5], [-6, 5]].map(([a, l]) => world.frame.point(pool.s + a, pool.lat + l, .04, [...p]));
       for (const k of [0, 1, 2, 0, 2, 3]) { pos.push(...corners[k]); uv.push(k === 1 || k === 2 ? 1 : 0, k >= 2 ? 1 : 0); }
     }
     const pg = new THREE.BufferGeometry();
@@ -137,15 +198,16 @@ export class Environment {
     this.apply();
   }
 
-  set(course: Course, sky: Sky) {
-    if (course === this.course && sky === this.sky) return;
+  set(course: Course, sky: Sky, force = false) {
+    if (course === this.course && sky === this.sky && !force) return;
     this.course = course; this.sky = sky;
     this.night = dark(sky);
     this.rainy = wet(sky);
     const pano = PANORAMA[course];
     const tex = this.textures.get(pano.file)!;
-    this.panoramaMat.map = tex;
-    this.panoramaMat.needsUpdate = true;
+    this.panoramaMap.value = tex;
+    const mask = this.masks.get(pano.file);
+    if (mask) this.panoramaMask.value = mask;
     // Put the painting's own horizon line at eye level.
     const H = (this.cylinder.geometry as THREE.CylinderGeometry).parameters.height;
     this.cylinder.position.y = 0;
@@ -165,11 +227,26 @@ export class Environment {
     this.fog.far = night ? 620 : rainy ? 520 : 1050;
     this.hazeColor.value.set(haze);
     this.hazeStrength.value = night ? .95 : rainy ? .9 : .75;
-    this.panoramaMat.color.set(night ? '#3a4466' : rainy ? '#a4adb4' : '#ffffff');
+    this.panoramaTint.value.set(night ? '#3a4466' : rainy ? '#a4adb4' : '#ffffff');
+    const skies = this.skies;
+    const mask = this.masks.has(pano.file);
+    this.maskStrength.value = skies && mask && !night ? 1 : 0;
+    if (this.dome) this.dome.visible = !night;
+    this.overcast.value = rainy ? 1 : 0;
+    if (skies) {
+      const maps = night || rainy ? skies.overcast : skies.clear;
+      if (this.scene.environment !== maps.env) this.scene.environment = maps.env;
+      // Turn the clear sky so its sun stands where the shadow-casting sun is.
+      const turn = skies.clear.sunAzimuth - Math.atan2(this.sunDir.z, this.sunDir.x);
+      this.scene.environmentRotation.set(0, maps === skies.clear ? turn : 0, 0);
+      this.skyRotation.value.makeRotationY(rainy ? 0 : turn).transpose();
+    }
+    this.envIntensity = !skies ? (night ? .12 : rainy ? .55 : 1) : night ? .05 : rainy ? .85 : .5;
     // Cool sky fill against a warm low sun: shadowed sides read blue, lit sides gold.
     this.hemi.color.set(night ? '#4a5a86' : rainy ? '#b4c2cc' : '#a9c6e8');
     this.hemi.groundColor.set(night ? '#1a1712' : rainy ? '#4c4a44' : '#5b6b3c');
-    this.hemi.intensity = night ? .55 : rainy ? 1.45 : 1.15;
+    // The sky's image-based light carries most of the fill once it has loaded.
+    this.hemi.intensity = night ? .55 : !skies ? (rainy ? 1.45 : 1.15) : rainy ? .45 : .35;
     this.sun.color.set(night ? '#8fa6d6' : rainy ? '#e6e9ec' : '#ffe2b8');
     this.sun.intensity = night ? .35 : rainy ? .9 : 2.9;
     // Night and overcast light is too flat to throw a readable shadow.
@@ -183,6 +260,7 @@ export class Environment {
   update(camera: THREE.Camera, dt: number, inside: boolean, speed: number) {
     const c = camera.position;
     this.cylinder.position.set(c.x, c.y + (this.cylinder.userData.offset ?? 0), c.z);
+    this.dome?.position.copy(c);
     this.haze.position.set(c.x, c.y, c.z);
     // Centre the shadow square 30 m ahead of the camera, snapped to whole shadow
     // texels in light space so edges do not crawl as the camera moves.

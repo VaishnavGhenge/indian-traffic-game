@@ -228,3 +228,47 @@ export function contactShadowTexture() {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+/** Face of a highway kilometre stone: route code over the kilometre number. */
+export function kmStoneTexture(code: string, km: number, aniso: number) {
+  const [c, g] = canvas(128, 160);
+  g.fillStyle = '#f4f1e8'; g.fillRect(0, 0, 128, 160);
+  g.fillStyle = '#1f2937';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = '800 26px system-ui, sans-serif';
+  g.fillText(code, 64, 30, 118);
+  g.font = '900 72px system-ui, sans-serif';
+  g.fillText(String(km), 64, 92, 118);
+  g.font = '700 20px system-ui, sans-serif';
+  g.fillText('KM', 64, 140, 118);
+  return finish(c, aniso, false);
+}
+
+/** A generic roadside advert (a made-up tea brand), sized for the billboard's 2:1 board. */
+export function billboardTexture(aniso: number) {
+  const [c, g] = canvas(1024, 512);
+  const sky = g.createLinearGradient(0, 0, 0, 512);
+  sky.addColorStop(0, '#f59e0b'); sky.addColorStop(1, '#b45309');
+  g.fillStyle = sky; g.fillRect(0, 0, 1024, 512);
+  // Steaming cup.
+  g.fillStyle = '#fef3c7';
+  g.beginPath(); g.ellipse(800, 300, 120, 34, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#ffffff';
+  g.beginPath(); g.moveTo(690, 300); g.lineTo(712, 430); g.quadraticCurveTo(800, 470, 888, 430); g.lineTo(910, 300); g.fill();
+  g.fillStyle = '#7c2d12';
+  g.beginPath(); g.ellipse(800, 300, 106, 26, 0, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 10; g.lineCap = 'round';
+  for (const x of [760, 800, 840]) { g.beginPath(); g.moveTo(x, 250); g.bezierCurveTo(x - 30, 200, x + 30, 160, x, 110); g.stroke(); }
+  g.fillStyle = '#ffffff';
+  g.textBaseline = 'alphabetic';
+  g.font = '900 104px system-ui, sans-serif';
+  g.fillText('GHAT CHAI', 48, 190, 600);
+  g.font = '700 46px system-ui, sans-serif';
+  g.fillText('Fresh at every halt', 52, 270, 600);
+  g.fillStyle = '#7c2d12'; g.fillRect(48, 330, 420, 92);
+  g.fillStyle = '#fef3c7';
+  g.font = '800 44px system-ui, sans-serif';
+  g.fillText('NEXT DHABA 2 KM', 70, 392, 380);
+  return finish(c, aniso, false);
+}
