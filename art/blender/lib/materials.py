@@ -35,6 +35,13 @@ FIXED = {
     "tarp": dict(color=(0.09, 0.22, 0.42), metallic=0.0, roughness=0.88),
     "cargo_wood": dict(color=(1, 1, 1), metallic=0.0, roughness=0.75, texture="wood_planks"),
     "cargo_decor": dict(color=(1, 1, 1), metallic=0.0, roughness=0.55, texture="truck_decor"),
+    "lamp_lens": dict(color=(0.1, 0.1, 0.11), metallic=0.0, roughness=0.02, alpha=0.1),
+    "paint_white": dict(color=(0.80, 0.81, 0.80), metallic=0.1, roughness=0.32),
+    "livery_blue": dict(color=(0.015, 0.16, 0.42), metallic=0.2, roughness=0.35),
+    "livery_yellow": dict(color=(0.92, 0.58, 0.04), metallic=0.1, roughness=0.35),
+    "dest_led": dict(color=(0.95, 0.45, 0.04), metallic=0.0, roughness=0.3),
+    "skin": dict(color=(0.34, 0.16, 0.085), metallic=0.0, roughness=0.6),
+    "denim": dict(color=(0.028, 0.033, 0.052), metallic=0.0, roughness=0.85),
 }
 
 ALL = {**SLOTS, **FIXED}
