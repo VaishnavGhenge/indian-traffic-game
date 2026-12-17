@@ -37,6 +37,9 @@ function fbm(x: number, z: number) {
 
 export interface WorldMaterials {
   road: THREE.MeshLambertMaterial;
+  /** Asphalt inside bores: unlit, because tunnel lamps light it evenly whatever the sun does. */
+  tunnelRoad: THREE.MeshBasicMaterial;
+  tunnelInner: THREE.MeshBasicMaterial;
   service: THREE.MeshLambertMaterial;
   kerb: THREE.MeshLambertMaterial;
   solid: THREE.MeshLambertMaterial;
@@ -51,8 +54,11 @@ export function createWorldMaterials(aniso: number): WorldMaterials {
   const lambert = (o: THREE.MeshLambertMaterialParameters = {}) =>
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...o });
   const [facade, lit] = Tex.facadeTextures(aniso);
+  const asphalt = Tex.carriagewayTexture(aniso);
   return {
-    road: lambert({ map: Tex.carriagewayTexture(aniso) }),
+    road: lambert({ map: asphalt }),
+    tunnelRoad: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, map: asphalt }),
+    tunnelInner: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
     service: lambert({ map: Tex.serviceTexture(aniso) }),
     kerb: lambert({ map: Tex.kerbTexture(aniso) }),
     solid: lambert(),
@@ -112,7 +118,25 @@ export class World {
     this.buildProps();
     this.buildSigns();
     this.group.add(this.mergeWalls, this.finish);
+    this.setShadows();
     this.group.updateMatrixWorld(true);
+  }
+
+  /**
+   * Who takes part in the sun shadow pass. Ground surfaces only receive; walls,
+   * decks, buildings and props also cast. Decals, glows and water do neither.
+   */
+  private setShadows() {
+    const m = this.mats;
+    const ground = new Set<THREE.Material>([m.road, m.service, m.kerb, m.terrain, ...this.coarseMats]);
+    // The bore casts so the sun cannot reach the road under it.
+    const casters = new Set<THREE.Material>([m.solid, m.facade, m.tunnelInner]);
+    this.group.traverse(o => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (ground.has(mat)) o.receiveShadow = true;
+      else if (casters.has(mat) || o instanceof THREE.InstancedMesh) o.castShadow = o.receiveShadow = true;
+    });
   }
 
   // ---------------------------------------------------------------- helpers
@@ -185,17 +209,17 @@ export class World {
 
   private buildRoad(b: Buckets) {
     const f = this.frame, end = f.sMax;
-    // Inside a bore the sun never reaches the asphalt, so its vertex colour is darker.
-    const tint = (s: number) => f.tunnelAt(s) ? '#525a64' : '#ffffff';
+    // Inside a bore the asphalt is unlit; its vertex colour sets how bright the tunnel lamps make it.
     for (const lit of [true, false]) {
+      const bucket = lit ? 'road' : 'tunnelRoad', color = lit ? '#ffffff' : '#c9d0d8';
       for (const [x, y] of this.ranges(S_MIN, end, s => !f.tunnelAt(s) === lit)) {
         for (const [c, a, z] of this.spans(x, y)) {
-          this.ribbon(b.get(c, 'road'), a, z, s => f.mainLeft(s), () => -TD_MEDIAN_HALF, { u: [0, 1], color: tint((a + z) / 2) });
+          this.ribbon(b.get(c, bucket), a, z, s => f.mainLeft(s), () => -TD_MEDIAN_HALF, { u: [0, 1], color });
         }
       }
       for (const [x, y] of this.ranges(S_MIN, end, s => f.twoWay(s) && !f.tunnelAt(s) === lit)) {
         for (const [c, a, z] of this.spans(x, y)) {
-          this.ribbon(b.get(c, 'road'), a, z, () => TD_MEDIAN_HALF, s => -f.mainLeft(s), { u: [1, 0], color: tint((a + z) / 2) });
+          this.ribbon(b.get(c, bucket), a, z, () => TD_MEDIAN_HALF, s => -f.mainLeft(s), { u: [1, 0], color });
         }
       }
     }
@@ -357,16 +381,18 @@ export class World {
     const right = two ? boxR : -TD_MEDIAN_HALF + .4;
     for (const [c, a, e] of this.spans(s0, s1)) {
       const g = b.get(c, 'solid');
-      const stripe = (s: number) => Math.floor(s / 5) % 2 ? '#2c3744' : '#27313d';
-      // Bore walls with a reflector band, ceiling, and the mound's outer faces.
+      // The bore is lit by its own lamps, so it is unlit and these are the colours on screen.
+      const bore = b.get(c, 'tunnelInner');
+      const stripe = (s: number) => Math.floor(s / 5) % 2 ? '#5e6976' : '#56616e';
+      // Bore walls with a reflector band, and the ceiling.
       for (const side of two ? [-1, 1] : [-1]) {
         const outer = (s: number) => side * -f.mainLeft(s);
         const inner = () => side * TD_MEDIAN_HALF;
-        this.wall(g, a, e, outer, 0, TUNNEL_H, stripe);
-        this.wall(g, a, e, inner, 0, TUNNEL_H, '#2e3a47');
-        this.wall(g, a, e, outer, .68, .78, s => Math.floor(s / 5) % 2 ? '#f5c249' : '#64748b');
-        this.wall(g, a, e, inner, .68, .78, s => Math.floor(s / 5) % 2 ? '#7dd3fc' : '#475569');
-        this.ribbon(g, a, e, s => Math.min(outer(s), inner()), s => Math.max(outer(s), inner()), { lift: TUNNEL_H, color: '#1c2631' });
+        this.wall(bore, a, e, outer, 0, TUNNEL_H, stripe);
+        this.wall(bore, a, e, inner, 0, TUNNEL_H, '#4d5865');
+        this.wall(bore, a, e, outer, .68, .78, s => Math.floor(s / 5) % 2 ? '#f5c249' : '#64748b');
+        this.wall(bore, a, e, inner, .68, .78, s => Math.floor(s / 5) % 2 ? '#7dd3fc' : '#475569');
+        this.ribbon(bore, a, e, s => Math.min(outer(s), inner()), s => Math.max(outer(s), inner()), { lift: TUNNEL_H, color: '#2b3441' });
       }
       // Fill between the bores and above them up to the mound.
       this.ribbon(g, a, e, () => boxL, () => right, { lift: top, color: this.course === 'city' ? '#6f8a4f' : '#5b6e44' });
@@ -482,7 +508,7 @@ export class World {
     this.ribbon(hatch, TD_SPEED_CAM_S - .5, TD_SPEED_CAM_S + .5, () => TD_FORWARD_LANES[0] - 1.8, () => -TD_MEDIAN_HALF - .2, { lift: .02, color: '#f1f5f9' });
     const hatchMat = this.mats.decal.clone();
     hatchMat.vertexColors = true;
-    hatchMat.opacity = .3;
+    hatchMat.opacity = .16;
     this.disposables.push(hatchMat);
     this.group.add(this.mesh(hatch, hatchMat));
     if (f.sMax > TD_SPEED_CAM_S) {
@@ -650,7 +676,7 @@ export class World {
       return { h, edge, n };
     };
     const maxRing = Math.ceil(REACH / CELL) + 1;
-    const base = this.course === 'hills' ? ['#4e6a3b', '#5f7a43', '#6b5f4b'] : this.course === 'coast' ? ['#8d9a5c', '#a8a26a', '#d8c28e'] : ['#8b8a5c', '#97845f', '#7f8a52'];
+    const base = this.course === 'hills' ? ['#4c7a2f', '#6a913a', '#7a6848'] : this.course === 'coast' ? ['#7fa24a', '#a3a865', '#e6cf96'] : ['#7c9645', '#9a8a58', '#6c9142'];
     const col = new THREE.Color(), tint = new THREE.Color();
     const fine = { step: 5, keep: (e: number[]) => e.every(v => v < NEAR) };
     const coarse = { step: 15, keep: (e: number[]) => e.every(v => v < Infinity) && !e.every(v => v < NEAR - 12) };
@@ -755,8 +781,11 @@ export class World {
 
   terrainSampler: (x: number, z: number) => number | null = () => null;
 
+  private coarseMats: THREE.Material[] = [];
+
   private coarseTerrain() {
     const m = this.mats.terrain.clone();
+    this.coarseMats.push(m);
     m.polygonOffset = true;
     m.polygonOffsetFactor = 2;
     m.polygonOffsetUnits = 2;
@@ -825,7 +854,7 @@ export class World {
       lists[v].push({
         s: near.s,
         m: new THREE.Matrix4().compose(new THREE.Vector3(p[0], h - .2, p[2]), q, new THREE.Vector3(scale, scale * (.85 + hash(i * 23) * .4), scale)),
-        c: new THREE.Color().setHSL(.24 + hash(i * 29) * .08, .35 + hash(i * 31) * .2, .55 + hash(i * 37) * .25),
+        c: new THREE.Color().setHSL(.22 + hash(i * 29) * .1, .5 + hash(i * 31) * .25, .58 + hash(i * 37) * .25),
       });
       placed++;
     }
@@ -990,7 +1019,7 @@ export class World {
 
   private emit(b: Buckets) {
     const mats: Record<string, THREE.Material> = {
-      road: this.mats.road, service: this.mats.service, kerb: this.mats.kerb, solid: this.mats.solid, facade: this.mats.facade,
+      road: this.mats.road, tunnelRoad: this.mats.tunnelRoad, tunnelInner: this.mats.tunnelInner, service: this.mats.service, kerb: this.mats.kerb, solid: this.mats.solid, facade: this.mats.facade,
     };
     for (const [, name, g] of b.entries()) {
       if (g.empty) continue;

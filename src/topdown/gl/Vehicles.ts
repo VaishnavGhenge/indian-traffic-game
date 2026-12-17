@@ -32,7 +32,9 @@ export interface VehicleDraw {
 
 /** Shader extension: per-vertex material slots coloured from per-instance attributes. */
 function slotMaterial(transparent: boolean) {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent, depthWrite: !transparent });
+  // Standard (PBR) so paint and helmets pick up a sun highlight and sky reflection;
+  // trim, tyres and glass stay rough through the per-slot roughness below.
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent, depthWrite: !transparent, roughness: .8, metalness: 0 });
   mat.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
@@ -43,15 +45,18 @@ attribute vec3 iJacket;
 attribute vec4 iLamps;
 attribute vec2 iShade;
 varying vec3 vEmit;
-varying vec2 vShade;`)
+varying vec2 vShade;
+varying vec2 vSurface;`)
       .replace('#include <color_vertex>', `
 vColor = vec3(1.0);
 #ifdef USE_COLOR
   vColor = color.rgb;
 #endif
 vEmit = vec3(0.0);
-if (slot > 0.5 && slot < 1.5) vColor = iPaint;
-else if (slot > 1.5 && slot < 2.5) vColor = iHelmet;
+// x = roughness, y = metalness. Paint and helmets are glossy, everything else matte.
+vSurface = vec2(.78, 0.0);
+if (slot > 0.5 && slot < 1.5) { vColor = iPaint; vSurface = vec2(.32, .2); }
+else if (slot > 1.5 && slot < 2.5) { vColor = iHelmet; vSurface = vec2(.28, 0.0); }
 else if (slot > 2.5 && slot < 3.5) vColor = iJacket;
 else if (slot > 3.5 && slot < 4.5) { vColor = vec3(0.32, 0.02, 0.02); vEmit = vec3(1.0, 0.06, 0.04) * iLamps.x; }
 else if (slot > 4.5 && slot < 5.5) { vColor = vec3(0.4, 0.22, 0.02); vEmit = vec3(1.0, 0.5, 0.04) * iLamps.y; }
@@ -61,7 +66,12 @@ vShade = iShade;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vEmit;
-varying vec2 vShade;`)
+varying vec2 vShade;
+varying vec2 vSurface;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+roughnessFactor = vSurface.x;`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+metalnessFactor = vSurface.y;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 diffuseColor.rgb *= vShade.x;
 diffuseColor.a *= vShade.y;`)
@@ -103,6 +113,8 @@ class Batch {
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
+    // Solid vehicles cast and receive sun shadows; ghosts do neither.
+    this.mesh.castShadow = this.mesh.receiveShadow = !this.depthMat;
     if (this.depthMat) {
       // Ghost cars: a depth-only pass first, so only the front-most surface is blended.
       this.depth = new THREE.InstancedMesh(geo, this.depthMat, cap);
@@ -186,6 +198,7 @@ export class VehicleLayer {
     this.wheels = new THREE.InstancedMesh(wheelGeo, wheelMat, VehicleLayer.MAX_WHEELS);
     this.wheels.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.wheels.frustumCulled = false;
+    this.wheels.castShadow = true;
     this.wheels.setColorAt(0, new THREE.Color(1, 1, 1));
     this.shadows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
       map: contactShadowTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,

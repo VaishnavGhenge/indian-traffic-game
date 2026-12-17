@@ -93,13 +93,20 @@ export class GLRaceRenderer {
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', alpha: false, stencil: false });
     this.gl.outputColorSpace = THREE.SRGBColorSpace;
-    this.gl.toneMapping = THREE.NoToneMapping;
+    // Neutral tone mapping keeps the palette's hues but rolls off bright sunlit
+    // surfaces instead of clipping them to flat white.
+    this.gl.toneMapping = THREE.NeutralToneMapping;
+    this.gl.toneMappingExposure = 1.05;
+    this.gl.shadowMap.enabled = true;
+    this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.gl.shadowMap.autoUpdate = true;
     this.aniso = Math.min(8, this.gl.capabilities.getMaxAnisotropy());
     // Phones get a lower starting resolution; the frame-time governor adjusts from there.
     const phone = window.matchMedia('(pointer: coarse)').matches;
     this.budget = phone ? Math.min(this.maxDpr, 1.5) : this.maxDpr;
     this.mats = createWorldMaterials(this.aniso);
     this.env = new Environment(this.scene, this.aniso);
+    this.scene.environment = skyReflection(this.gl);
     this.scene.add(this.vehicles.group);
     this.vehicles.warm(ALL_KINDS);
 
@@ -124,7 +131,7 @@ export class GLRaceRenderer {
     this.hudTex.minFilter = THREE.LinearFilter;
     this.hudTex.generateMipmaps = false;
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({
-      map: this.hudTex, transparent: true, depthTest: false, depthWrite: false, premultipliedAlpha: false,
+      map: this.hudTex, transparent: true, depthTest: false, depthWrite: false, premultipliedAlpha: false, toneMapped: false,
     }));
     this.hudScene.add(quad);
 
@@ -181,6 +188,9 @@ export class GLRaceRenderer {
     if (this.slowWindows >= 2) { next = Math.max(.6, this.budget - .25); this.slowWindows = 0; }
     else if (this.fastWindows >= 4) { next = Math.min(this.maxDpr, this.budget + .125); this.fastWindows = 0; }
     if (next !== this.budget) { this.budget = next; this.resize(); }
+    // Still slow at the lowest resolution: give up sun shadows for the session.
+    // Not switched back on, because each switch recompiles every shader.
+    if (this.budget <= .6 && this.gl.shadowMap.enabled) this.gl.shadowMap.enabled = false;
   }
 
   private worldFor(course: Course): World {
@@ -212,6 +222,8 @@ export class GLRaceRenderer {
     world.setServiceClosed(sim.serviceRoadClosed);
     world.setFinish(sim.roadLength);
     this.env.set(sim.course, sim.sky);
+    // Paint reflects a daylight sky: dim it to match the light at night and in rain.
+    this.scene.environmentIntensity = this.env.night ? .12 : this.env.rainy ? .55 : 1;
     world.update(nowMs, this.env.night);
 
     const p = sim.player;
@@ -604,6 +616,31 @@ export class GLRaceRenderer {
   /** Lane centres, exposed for tests that place cars. */
   static lanes = TD_FORWARD_LANES;
   static courseLength(course: Course) { return courses[course].length; }
+}
+
+/**
+ * A small blurred sky for reflections on glossy paint: blue above, a warm
+ * horizon band and dark ground below. Built once; costs one PMREM pass.
+ */
+function skyReflection(gl: THREE.WebGLRenderer) {
+  const scene = new THREE.Scene();
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `varying vec3 vDir;
+      void main(){
+        float y = vDir.y;
+        vec3 sky = mix(vec3(.95, .78, .58), vec3(.36, .55, .82), smoothstep(0.0, .5, y));
+        vec3 ground = mix(vec3(.42, .40, .36), vec3(.18, .2, .16), smoothstep(0.0, -.4, y));
+        gl_FragColor = vec4(y > 0.0 ? sky : ground, 1.0);
+      }`,
+  });
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), mat));
+  const pmrem = new THREE.PMREMGenerator(gl);
+  const target = pmrem.fromScene(scene, .02);
+  pmrem.dispose();
+  mat.dispose();
+  return target.texture;
 }
 
 const heights = new Map<TDVehicleKind, number>();

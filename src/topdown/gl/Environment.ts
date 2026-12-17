@@ -11,6 +11,8 @@ const PANORAMA: Record<Course, { file: string; horizon: number; sky: string; haz
 };
 
 const RADIUS = 1700;
+/** Half the side of the square the sun's shadow map covers, in metres. */
+const SHADOW = 50;
 
 /**
  * Sky, fog and light for one course and time of day. The painted panoramas
@@ -21,6 +23,16 @@ export class Environment {
   readonly group = new THREE.Group();
   private hemi = new THREE.HemisphereLight('#bcd3e6', '#6f5b43', 1.35);
   private sun = new THREE.DirectionalLight('#ffd6a0', 2.1);
+  /**
+   * Unit vector from the ground towards the sun: low and warm, so shadows are long.
+   * It stands to the right of and slightly behind the starting grid, so the faces
+   * of traffic the player sees are lit rather than backlit.
+   */
+  private sunDir = new THREE.Vector3(.7, .55, .32).normalize();
+  private axisX = new THREE.Vector3();
+  private axisY = new THREE.Vector3();
+  private centre = new THREE.Vector3();
+  private look = new THREE.Vector3();
   private cylinder: THREE.Mesh;
   private haze: THREE.Mesh;
   private panoramaMat: THREE.MeshBasicMaterial;
@@ -40,9 +52,17 @@ export class Environment {
   fog = new THREE.Fog('#d9b48f', 140, 820);
 
   constructor(private readonly scene: THREE.Scene, aniso: number) {
-    this.sun.position.set(-.55, .42, -.72).multiplyScalar(100);
+    this.sun.position.copy(this.sunDir).multiplyScalar(100);
+    // One 100 m shadow square that travels with the camera, centred ahead of it.
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(this.sun.shadow.camera, { left: -SHADOW, right: SHADOW, top: SHADOW, bottom: -SHADOW, near: 1, far: 420 });
+    this.sun.shadow.bias = -.0006;
+    this.sun.shadow.normalBias = .04;
+    this.axisX.crossVectors(new THREE.Vector3(0, 1, 0), this.sunDir).normalize();
+    this.axisY.crossVectors(this.sunDir, this.axisX);
     this.group.add(this.hemi, this.sun, this.sun.target);
-    this.panoramaMat = new THREE.MeshBasicMaterial({ fog: false, depthWrite: false, side: THREE.BackSide });
+    this.panoramaMat = new THREE.MeshBasicMaterial({ fog: false, depthWrite: false, side: THREE.BackSide, toneMapped: false });
     const H = 2 * Math.PI * RADIUS / 4 * 9 / 16;
     const cyl = new THREE.CylinderGeometry(RADIUS, RADIUS, H, 96, 1, true);
     this.cylinder = new THREE.Mesh(cyl, this.panoramaMat);
@@ -140,28 +160,42 @@ export class Environment {
     this.scene.background = new THREE.Color(bg);
     const haze = night ? '#18223f' : rainy ? '#8d9ba4' : pano.haze;
     this.fog.color.set(haze);
-    this.fog.near = rainy ? 60 : 140;
-    this.fog.far = night ? 620 : rainy ? 520 : 820;
+    this.fog.near = rainy ? 60 : 180;
+    this.fog.far = night ? 620 : rainy ? 520 : 1050;
     this.hazeMat.uniforms.color.value.set(haze);
     this.hazeMat.uniforms.strength.value = night ? .95 : rainy ? .9 : .75;
     this.panoramaMat.color.set(night ? '#3a4466' : rainy ? '#a4adb4' : '#ffffff');
-    this.hemi.color.set(night ? '#4a5a86' : rainy ? '#b4c2cc' : '#c4d8ea');
-    this.hemi.groundColor.set(night ? '#1a1712' : rainy ? '#4c4a44' : '#6f5b43');
-    this.hemi.intensity = night ? .55 : rainy ? 1.45 : 1.35;
-    this.sun.color.set(night ? '#8fa6d6' : rainy ? '#e6e9ec' : '#ffd29a');
-    this.sun.intensity = night ? .35 : rainy ? .9 : 2.1;
+    // Cool sky fill against a warm low sun: shadowed sides read blue, lit sides gold.
+    this.hemi.color.set(night ? '#4a5a86' : rainy ? '#b4c2cc' : '#a9c6e8');
+    this.hemi.groundColor.set(night ? '#1a1712' : rainy ? '#4c4a44' : '#5b6b3c');
+    this.hemi.intensity = night ? .55 : rainy ? 1.45 : 1.15;
+    this.sun.color.set(night ? '#8fa6d6' : rainy ? '#e6e9ec' : '#ffe2b8');
+    this.sun.intensity = night ? .35 : rainy ? .9 : 2.9;
+    // Night and overcast light is too flat to throw a readable shadow.
+    this.sun.castShadow = !night && !rainy;
     if (this.glows) this.glows.visible = night;
     if (this.pools) this.pools.visible = night;
     this.rain.visible = rainy;
   }
 
-  /** Called every frame with the camera, so the backdrop and rain travel with it. */
+  /** Called every frame with the camera, so the backdrop, shadows and rain travel with it. */
   update(camera: THREE.Camera, dt: number, inside: boolean, speed: number) {
     const c = camera.position;
     this.cylinder.position.set(c.x, c.y + (this.cylinder.userData.offset ?? 0), c.z);
     this.haze.position.set(c.x, c.y, c.z);
-    this.sun.target.position.set(c.x, c.y, c.z);
-    this.sun.position.set(c.x - 55, c.y + 42, c.z - 72);
+    // Centre the shadow square 30 m ahead of the camera, snapped to whole shadow
+    // texels in light space so edges do not crawl as the camera moves.
+    camera.getWorldDirection(this.look);
+    this.look.y = 0;
+    this.look.normalize();
+    this.centre.set(c.x + this.look.x * 30, c.y - 6, c.z + this.look.z * 30);
+    const texel = 2 * SHADOW / this.sun.shadow.mapSize.x;
+    const u = Math.round(this.centre.dot(this.axisX) / texel) * texel;
+    const v = Math.round(this.centre.dot(this.axisY) / texel) * texel;
+    const w = this.centre.dot(this.sunDir);
+    this.centre.copy(this.axisX).multiplyScalar(u).addScaledVector(this.axisY, v).addScaledVector(this.sunDir, w);
+    this.sun.target.position.copy(this.centre);
+    this.sun.position.copy(this.centre).addScaledVector(this.sunDir, 200);
     this.rain.visible = this.rainy && !inside;
     if (!this.rain.visible) return;
     const N = this.rainSeed.length / 3;

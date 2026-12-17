@@ -53,10 +53,10 @@ export function carriagewayTexture(aniso: number) {
   const left = TD_MAIN_LEFT_EDGE, right = -TD_MEDIAN_HALF;
   const px = (lat: number) => (lat - left) / (right - left) * W;
   const py = (m: number) => m / ROAD_V * H;
-  g.fillStyle = '#5b5d61';
+  g.fillStyle = '#45474b';
   g.fillRect(0, 0, W, H);
   // Shoulder is a touch lighter and dustier.
-  g.fillStyle = '#66676a';
+  g.fillStyle = '#56575a';
   g.fillRect(0, 0, px(-12.7), H);
   // Wheel-worn tracks in each lane.
   for (let lane = 0; lane < 3; lane++) {
@@ -88,7 +88,7 @@ export function carriagewayTexture(aniso: number) {
 export function serviceTexture(aniso: number) {
   const W = 256, H = 512;
   const [c, g] = canvas(W, H);
-  g.fillStyle = '#4a4d52';
+  g.fillStyle = '#3f4246';
   g.fillRect(0, 0, W, H);
   grain(g, W, H, 11, 30);
   const span = TD_DIVIDER_X - TD_SERVICE_OUTER;
