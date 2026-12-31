@@ -35,6 +35,8 @@ const SLOT_NAMES: Record<string, number> = {
   slot_paint: SLOT.paint, slot_helmet: SLOT.helmet, slot_jacket: SLOT.jacket, slot_brake: SLOT.brake,
   slot_blinkL: SLOT.blinkL, slot_blinkR: SLOT.blinkR, slot_head: SLOT.head,
 };
+/** Slot of a material name; whatever follows "@" only tells variants of one slot apart. */
+const slotOf = (name: string): number | undefined => SLOT_NAMES[name.split('@')[0]];
 /** Mixer drum turn rate, radians per second. */
 const DRUM_RATE = .9;
 
@@ -51,7 +53,7 @@ class PartBuilder {
     const mat = prim.mesh.material as THREE.MeshStandardMaterial;
     const look: PartLook = {};
     let key = 'main';
-    if (mat.map && !(mat.name in SLOT_NAMES)) {
+    if (mat.map) {
       look.map = mat.map;
       look.tint = mat.color.clone();
       if (mat.side === THREE.DoubleSide) look.doubleSided = true;
@@ -99,7 +101,7 @@ function merge(prims: Prim[], textured: boolean): THREE.BufferGeometry {
     const p = g.getAttribute('position'), n = g.getAttribute('normal'), ao = g.getAttribute('color'), uv = g.getAttribute('uv');
     const mat = mesh.material as THREE.MeshStandardMaterial;
     const glow = !textured && mat.emissive && mat.emissiveIntensity > 0 && mat.emissive.getHex() !== 0;
-    const slot = SLOT_NAMES[mat.name] ?? (glow ? GLOW : SLOT.fixed);
+    const slot = slotOf(mat.name) ?? (glow ? GLOW : SLOT.fixed);
     const emitted = glow ? mat.emissive.clone().multiplyScalar(mat.emissiveIntensity) : undefined;
     // Slots that take a per-instance colour keep only the AO; the rest bake their base colour in.
     const tinted = slot === SLOT.paint || slot === SLOT.helmet || slot === SLOT.jacket || textured;
@@ -207,18 +209,21 @@ function farWheels(wheels: { spot: WheelSpot; rig: number; prims: Prim[] }[]): P
 /**
  * Converts a vehicle glTF scene (see the contract in art/blender/lib/__init__.py)
  * into instanced parts: LOD0 plus the file's wheels and drum as the near model,
- * LOD1 plus simple wheels as the far model.
+ * LOD1 plus simple wheels as the far model. Files with a LOD2 bring light wheels of
+ * their own (midwheel_*): LOD1 is then the middle model and LOD2 the far one.
  */
 export function assetFromGltf(scene: THREE.Object3D, anisotropy = 8): VehicleAsset {
   scene.updateMatrixWorld(true);
   const lod0 = scene.getObjectByName('LOD0');
   const lod1 = scene.getObjectByName('LOD1');
+  const lod2 = scene.getObjectByName('LOD2');
   if (!lod0) throw new Error('vehicle model has no LOD0 node');
   const toRoot = new THREE.Matrix4();
   const wheelNodes: THREE.Object3D[] = [], spinNodes: THREE.Object3D[] = [];
   // GLTFLoader names a multi-primitive node's child meshes after it, so stop at the first match.
   const find = (o: THREE.Object3D) => {
     if (/^wheel_/.test(o.name)) wheelNodes.push(o);
+    else if (/^midwheel_/.test(o.name)) return;
     else if (o.userData?.spin === true || o.name === 'drum') spinNodes.push(o);
     else o.children.forEach(find);
   };
@@ -259,8 +264,20 @@ export function assetFromGltf(scene: THREE.Object3D, anisotropy = 8): VehicleAss
   for (const w of wheels) for (const p of w.prims) near.add(p);
   for (const s of spinners) for (const p of s) near.add(p);
 
-  let farParts: VehiclePart[] | undefined;
-  if (lod1) {
+  let farParts: VehiclePart[] | undefined, midParts: VehiclePart[] | undefined;
+  if (lod1 && lod2) {
+    const level = (body: THREE.Object3D) => {
+      const b = new PartBuilder();
+      for (const p of meshes(body, toRoot, skip, 0, [])) b.add(p);
+      wheelNodes.forEach((node, i) => {
+        const light = scene.getObjectByName('mid' + node.name);
+        if (light) for (const p of meshes(light, toRoot, skip, i + 1, [])) b.add(p);
+      });
+      return b.build();
+    };
+    midParts = level(lod1);
+    farParts = level(lod2);
+  } else if (lod1) {
     const far = new PartBuilder();
     for (const p of meshes(lod1, toRoot, skip, 0, [])) far.add(p);
     for (const p of farWheels(wheels)) far.add(p);
@@ -269,10 +286,10 @@ export function assetFromGltf(scene: THREE.Object3D, anisotropy = 8): VehicleAss
   }
   const parts = near.build();
   farParts ??= parts;
-  for (const part of [...parts, ...farParts]) if (part.look?.map) part.look.map.anisotropy = anisotropy;
+  for (const part of [...parts, ...midParts ?? [], ...farParts]) if (part.look?.map) part.look.map.anisotropy = anisotropy;
 
   const box = boxOf([...nearPrims, ...wheels.flatMap(w => w.prims), ...spinners.flat()]);
-  return { parts, far: farParts, wheels: wheels.map(w => w.spot), rig, height: box.max.y };
+  return { parts, mid: midParts, far: farParts, wheels: wheels.map(w => w.spot), rig, height: box.max.y };
 }
 
 /** Bounds of the near model at rest, for tests: body, wheels and spinners. */

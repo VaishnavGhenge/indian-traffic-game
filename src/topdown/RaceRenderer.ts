@@ -11,6 +11,9 @@ export interface RaceRenderer {
   replaying: boolean;
   showNames: boolean;
   showMirror: boolean;
+  /** The circuit's racing line and start lights; only the 3D renderer draws the circuit. */
+  racingLine?: boolean;
+  startLights?: number;
   compactHud: boolean;
   steadyCamera: boolean;
   skipAdapt?: boolean;

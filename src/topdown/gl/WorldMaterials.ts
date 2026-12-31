@@ -11,6 +11,9 @@ export interface WorldMaterials {
   tunnelRoad: THREE.MeshBasicNodeMaterial;
   tunnelInner: THREE.MeshBasicNodeMaterial;
   service: THREE.MeshStandardNodeMaterial;
+  /** The race circuit's tarmac and gravel traps. */
+  track: THREE.MeshStandardNodeMaterial;
+  gravel: THREE.MeshStandardNodeMaterial;
   kerb: THREE.MeshStandardNodeMaterial;
   solid: THREE.MeshStandardNodeMaterial;
   /** Grass on the median and on top of cut-and-cover tunnels. */
@@ -32,24 +35,26 @@ const ASPHALT = .085;
  * texture on the geometry UVs: paint where that texture is bright, and its darker
  * wheel tracks and lighter shoulder as a brightness factor on the asphalt.
  */
-function roadSurface(s: Surfaces, layout: THREE.Texture, base: number) {
+function roadSurface(s: Surfaces, layout: THREE.Texture, base: number, smoothness = 0) {
   const set = s.sets.asphalt;
   const p = texture(layout).rgb;
   const l = lum(p);
   const paint = smoothstep(.14, .3, l);
   const at = set.groundUV();
   const a = set.detiled(at);
-  const tone = a.div(max(lum(set.mean), .01)).mul(ASPHALT);
+  const tone = mix(a, set.mean, float(smoothness)).div(max(lum(set.mean), .01)).mul(ASPHALT);
   const wear = clamp(l.div(base), .6, 1.6);
   const wet = s.wet;
   const color = mix(tone.mul(wear), p.mul(set.detail(a, .35)), paint).mul(mix(float(1), float(.5), wet.mul(paint.mul(-.4).add(1))));
   const orm = set.orms(at);
   const rough = mix(mix(float(.9), orm.g, set.ready), float(.55), paint);
+  // A surface this even would mirror the sun as one hard spot when wet.
+  const wetRough = .14 + smoothness * .26;
   return {
     color,
-    roughness: mix(rough, float(.14), wet),
+    roughness: mix(rough, float(wetRough), wet),
     ao: mix(float(1), orm.r, set.ready),
-    normal: toViewNormal(set.tangentNormal(at, mix(float(1), float(.25), wet)), groundFrame()),
+    normal: toViewNormal(set.tangentNormal(at, mix(float(1), float(.25), wet).mul(1 - smoothness)), groundFrame()),
   };
 }
 
@@ -71,6 +76,14 @@ export function createWorldMaterials(aniso: number, surfaces: Surfaces): WorldMa
   const service = standard();
   const lane = roadSurface(surfaces, Tex.serviceTexture(aniso), .051);
   service.colorNode = lane.color; service.roughnessNode = lane.roughness; service.normalNode = lane.normal; service.aoNode = lane.ao;
+
+  const track = standard();
+  const tarmac = roadSurface(surfaces, Tex.trackTexture(aniso), .0595, .94);
+  track.colorNode = tarmac.color; track.roughnessNode = tarmac.roughness; track.normalNode = tarmac.normal; track.aoNode = tarmac.ao;
+  const gravel = standard({ roughness: 1 });
+  const stones = S.dirt.groundUV().mul(2.2);
+  gravel.colorNode = S.dirt.detail(S.dirt.detiled(stones), .8);
+  gravel.normalNode = toViewNormal(S.dirt.tangentNormal(stones, 1.3), groundFrame());
 
   // Cast concrete on every procedural structure; vertex colours keep their paint and tone.
   const box = boxProjection();
@@ -113,7 +126,7 @@ export function createWorldMaterials(aniso: number, surfaces: Surfaces): WorldMa
   };
 
   return {
-    surfaces, road, tunnelRoad, tunnelInner, service, kerb, solid, verge,
+    surfaces, road, tunnelRoad, tunnelInner, service, track, gravel, kerb, solid, verge,
     facade: facade(S.plaster, [6, 7]),
     facadeBrick: facade(S.brick, [12, 14]),
     glow: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),

@@ -1,3 +1,4 @@
+import { insideGain } from './Circuit';
 import { hairpinCurvature } from './RoadSections';
 import { TD_HANDLING, TD_PLAYER_SPECS, TD_VEHICLE_SPECS, type TDPlayerRideId } from './TopDownTypes';
 import { contact, type Body, type Kick } from './HighwayContact';
@@ -164,15 +165,17 @@ export class Drive2DSim extends TopDownSim {
       if (p.steerCmd * axis < 0) p.steerCmd = 0;
       const inertia = Math.min(1.28,Math.max(.82, this.spec.massKg / 1200));
       const response = (counter || !axis ? 52 : 36) / inertia * (wet(this.sky) ? .69 : 1) * (1 - .35 * this.damage);
-      let yawLimit = (wet(this.sky) ? .78 : 1) * (1 - .22 * this.damage) * Math.min(counter ? 2.5 : 1.8, (counter ? 40 : axis ? 23 : 39) / speed);
+      const wings = this.wings(speed);
+      let yawLimit = wings * (wet(this.sky) ? .78 : 1) * (1 - .22 * this.damage) * Math.min(counter ? 2.5 : 1.8, (counter ? 40 : axis ? 23 : 39) / speed);
       // The rack can respond quickly on a straight, but the tyres must
       // sustain the corner. Front-drive acceleration spends front grip.
       const { x } = courses[this.course];
-      const curvature = (x(p.s+4)-2*x(p.s)+x(p.s-4))/16 + hairpinCurvature(this.course,p.s);
+      const curvature = (x(p.s+4)-2*x(p.s)+x(p.s-4))/16 +
+        hairpinCurvature(this.course,p.s) * (this.circuit ? insideGain(p.s, p.lateral) : 1);
       const drive = this.spec.drivetrain;
       const traction = input.brake ? .79 : !input.throttle ? 1 :
         drive === 'fwd' ? .91 : drive === 'awd' ? .99 : .95;
-      const grip = 9.81*this.spec.tireGrip*traction*TD_HANDLING[this.handling].grip*
+      const grip = wings*9.81*this.spec.tireGrip*traction*TD_HANDLING[this.handling].grip*
         (wet(this.sky) ? .72 : 1)*(1-.18*this.damage);
       const demand = speed*speed*Math.abs(curvature)/grip;
       if (demand > .72 && axis*curvature>0) {

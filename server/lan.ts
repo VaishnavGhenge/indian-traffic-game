@@ -30,10 +30,16 @@ const INPUT_OFF = { throttle: false, brake: false, left: false, right: false, ho
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 /** Generous upper bound on any ride's forward speed (m/s), incl. slipstream boost. */
 const MAX_PLAUSIBLE_SPEED = 75;
+/** Room above that for a Formula 1 car on the circuit, where it runs its longer gears. */
+const paceOf = (sim: { circuit: boolean }) => sim.circuit ? 100 / MAX_PLAUSIBLE_SPEED : 1;
+const topKmh = (ride: TDPlayerRideId, sim: { circuit: boolean }) =>
+  TD_PLAYER_SPECS[ride].maxSpeedKmh * (sim.circuit ? TD_PLAYER_SPECS[ride].trackSpeed ?? 1 : 1);
 /** Start line s used by TopDownSim.makePlayer. */
 const START_S = 16;
 /** After the first finisher, remaining racers get this long before they are marked DNF. */
 const FINISH_GRACE_MS = 90_000;
+/** Laps in a hatchback take far longer than in a Formula 1 car. */
+const CIRCUIT_GRACE_MS = 180_000;
 /** A racer whose pose has not updated for this long is dropped from the race (DNF). */
 const POSE_STALE_DNF_MS = 30_000;
 /** Poses older than this are not used as traffic obstacles. */
@@ -77,7 +83,7 @@ function sendJson(ws: WebSocket | undefined, msg: LanServerMsg): void {
   ws.send(JSON.stringify(msg));
 }
 
-function parsePoseTuple(raw: unknown, length: number): Pose | undefined {
+function parsePoseTuple(raw: unknown, length: number, top = 72): Pose | undefined {
   if (!Array.isArray(raw) || raw.length < 7) return;
   const [s, lateral, speed, heading, steeringAngle, wheelPhase, braking, lean = 0, stats] = raw as PoseTuple;
   if ([s, lateral, speed, heading, steeringAngle, wheelPhase, lean].some(v => typeof v !== 'number' || !Number.isFinite(v))) {
@@ -89,7 +95,7 @@ function parsePoseTuple(raw: unknown, length: number): Pose | undefined {
       stats[0] <= 100 && stats[1] <= 99999999 && stats[2] <= 99999 ? stats : undefined,
     s: Math.max(0, Math.min(length + 5, s)),
     lateral: Math.max(-25, Math.min(15, lateral)),
-    speed: Math.max(0, Math.min(72, speed)),
+    speed: Math.max(0, Math.min(top, speed)),
     heading: Math.max(-4, Math.min(4, heading)),
     steeringAngle: Math.max(-0.65, Math.min(0.65, steeringAngle)),
     wheelPhase: Math.max(0, Math.min(1_000_000, wheelPhase)),
@@ -206,7 +212,7 @@ export function raceServer(gameOrigin?: string) {
   /** DNF racers who stopped reporting or ran past the post-finish grace period. */
   function superviseRace(room: Room, now: number): void {
     if (room.startsAt === null || room.startsAt > now) return;
-    const graceOver = room.firstFinishAt !== null && now - room.firstFinishAt > FINISH_GRACE_MS;
+    const graceOver = room.firstFinishAt !== null && now - room.firstFinishAt > (room.sim.circuit ? CIRCUIT_GRACE_MS : FINISH_GRACE_MS);
     let changed = false;
     for (const member of room.members) {
       if (member.status !== 'racing') continue;
@@ -280,12 +286,12 @@ export function raceServer(gameOrigin?: string) {
       // Immediately reflect the impulse in server state so ticks broadcast the
       // post-collision trajectory right away without an extra client round-trip.
       if (m.pose) {
-        const nvs = Math.max(-12, Math.min(72, body.vs + kick.dvs));
+        const nvs = Math.max(-12, Math.min(72 * paceOf(room.sim), body.vs + kick.dvs));
         const nvl = Math.max(-15, Math.min(15, body.vl + kick.dvl));
         const c = Math.cos(m.pose.heading), s = Math.sin(m.pose.heading);
         m.pose.s = Math.max(2, Math.min(room.sim.roadLength + 5, body.s + kick.ds));
         m.pose.lateral = Math.max(-25, Math.min(15, body.lateral + kick.dl));
-        m.pose.speed = Math.max(0, Math.min(72, nvs * c + nvl * s));
+        m.pose.speed = Math.max(0, Math.min(72 * paceOf(room.sim), nvs * c + nvl * s));
         m.motion = [nvs, nvl];
         m.poseAt = m.sampleAt = now;
         body.s = m.pose.s;
@@ -700,16 +706,16 @@ export function raceServer(gameOrigin?: string) {
             }
             let sectorChanged = false;
             let finishAt = now;
-            const pose = parsePoseTuple(msg.p, room.sim.roadLength);
+            const pose = parsePoseTuple(msg.p, room.sim.roadLength, 72 * paceOf(room.sim));
             if (pose) {
               // Cap forward & lateral progress at plausible rates since the last accepted pose.
               const prevPose = member.pose;
               const prevS = prevPose?.s ?? gridPosition(member.gridSlot ?? 0).s;
               const prevAt = member.poseAt ?? room.startsAt;
               const dtSec = Math.max(0.02, (now - prevAt) / 1000);
-              const rideMax = (TD_PLAYER_SPECS[member.ride].maxSpeedKmh + 34) / 3.6;
+              const rideMax = (topKmh(member.ride, room.sim) + 34) / 3.6;
               pose.speed = Math.min(pose.speed, rideMax);
-              const maxS = prevS + (MAX_PLAUSIBLE_SPEED * Math.max(0, now - prevAt)) / 1000 + 20;
+              const maxS = prevS + (MAX_PLAUSIBLE_SPEED * paceOf(room.sim) * Math.max(0, now - prevAt)) / 1000 + 20;
               if (pose.s > maxS) pose.s = maxS;
               if (prevPose) {
                 const maxLatJump = 16 * dtSec + 5;
@@ -726,7 +732,7 @@ export function raceServer(gameOrigin?: string) {
                 if (!stalePreAck) {
                   const motion = msg.motion;
                   if (Array.isArray(motion) && motion.length === 2 && motion.every(Number.isFinite)) {
-                    const vs = Math.max(-12, Math.min(Math.min(72, rideMax), motion[0]));
+                    const vs = Math.max(-12, Math.min(72 * paceOf(room.sim), rideMax, motion[0]));
                     let vl = Math.max(-12, Math.min(12, motion[1]));
                     if (prevPose && dtSec <= 0.35) {
                       const obsVl = (pose.lateral - prevPose.lateral) / dtSec;
@@ -738,7 +744,7 @@ export function raceServer(gameOrigin?: string) {
               }
               // Only public rounds with continuous progress qualify for the board.
               if (room.publicRace && member.checkpoint >= 0) {
-                const limit = (TD_PLAYER_SPECS[member.ride].maxSpeedKmh + 24) / 3.6;
+                const limit = (topKmh(member.ride, room.sim) + 24) / 3.6;
                 if (now - prevAt > 5000 || pose.s - prevS > limit * (now - prevAt) / 1000 + 16 ||
                     pose.s - START_S > limit * (now - room.startsAt) / 1000 + 20) member.checkpoint = -1;
                 else if (pose.s >= (member.checkpoint + 1) * room.sim.roadLength / 10) member.checkpoint++;
@@ -757,7 +763,7 @@ export function raceServer(gameOrigin?: string) {
                 member.sampleAt = (member.clock ??= new ArrivalClock()).at(msg.ct, now);
               }
             }
-            const minRaceMs = ((room.sim.roadLength - START_S) / MAX_PLAUSIBLE_SPEED) * 1000;
+            const minRaceMs = ((room.sim.roadLength - START_S) / (MAX_PLAUSIBLE_SPEED * paceOf(room.sim))) * 1000;
             let statusChanged = sectorChanged;
             if (msg.st === 'finished' && pose && pose.s >= room.sim.roadLength && now - room.startsAt >= minRaceMs) {
               member.status = 'finished';

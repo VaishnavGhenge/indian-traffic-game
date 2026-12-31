@@ -8,3 +8,5 @@ server/cloud/race.cjs
 .vercel
 .env*
 art/previews/
+# Downloaded source models and scratch renders: see art/fetch-models.mjs
+art/studio/

@@ -46,9 +46,13 @@ export function materialNames() {
   return { slots: block('SLOTS'), fixed: block('FIXED') };
 }
 
-export const BUDGET = { car: 12000, twoWheeler: 10000, auto: 10000, heavy: 20000 };
+/** Cars converted from downloaded models, by kind: see art/sources.json. */
+export const IMPORTED = new Set(JSON.parse(readFileSync(join(ROOT, 'art/sources.json'), 'utf8')).map((m) => m.kind));
+
+export const BUDGET = { imported: 60000, car: 12000, twoWheeler: 10000, auto: 10000, heavy: 20000 };
 
 export function budgetFor(spec) {
+  if (IMPORTED.has(spec.kind)) return BUDGET.imported;
   if (spec.isTwoWheeler) return BUDGET.twoWheeler;
   if (spec.isHeavy) return BUDGET.heavy;
   if (spec.kind === 'auto') return BUDGET.auto;

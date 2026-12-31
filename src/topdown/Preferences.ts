@@ -1,3 +1,4 @@
+import { LAP_CHOICES } from './Circuit';
 import { courses, skies, type Course, type Sky } from './Courses';
 import {
   TD_DIFFICULTIES,
@@ -21,6 +22,7 @@ export interface SavedChoices {
   ghost?: boolean;
   autoGas?: boolean;
   camera2d?: Camera2D;
+  laps?: number;
 }
 
 const STORAGE_KEY = 'rush-last-choices-v1';
@@ -46,6 +48,7 @@ export function loadChoices(): SavedChoices {
     if (typeof parsed.ghost === 'boolean') out.ghost = parsed.ghost;
     if (typeof parsed.autoGas === 'boolean') out.autoGas = parsed.autoGas;
     if (parsed.camera2d === 'chase' || parsed.camera2d === 'fpv') out.camera2d = parsed.camera2d;
+    if ((LAP_CHOICES as readonly unknown[]).includes(parsed.laps)) out.laps = parsed.laps as number;
     return out;
   } catch {
     return {};

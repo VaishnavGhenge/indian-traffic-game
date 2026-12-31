@@ -24,8 +24,8 @@
       <button type="button" id="exit-replay" class="hidden">Replay · ½ speed　✕ Exit</button>
       <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
       <div id="countdown-banner" class="countdown-banner hidden" aria-live="assertive">
-        <div class="start-lights" aria-hidden="true"><i></i><i></i><i></i></div>
-        <span id="countdown-value" class="countdown-value">3</span>
+        <div class="start-lights hidden" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <span id="countdown-value"></span>
       </div>
 
 
@@ -125,7 +125,7 @@
                 <span class="race-select weather"><i class="sky-swatch select-lead" aria-hidden="true"></i><select id="sky"></select></span>
               </label>
               <label data-solo-only>Event
-                <span class="race-select"><i class="flag-swatch select-lead" aria-hidden="true"></i><select id="event-mode"><option value="solo" data-note="Beat the clock to the end of the route">Time trial</option><option value="race" data-note="Mira, Dev and Adi on the same road">Race 3 rivals</option></select></span>
+                <span class="race-select"><i class="flag-swatch select-lead" aria-hidden="true"></i><select id="event-mode"><option value="solo" data-note="Beat the clock to the end of the route">Time trial</option><option id="race-option" value="race" data-note="Mira, Dev and Adi on the same road">Race 3 rivals</option></select></span>
               </label>
             </div>
             <div class="setup-shortcuts">
@@ -154,6 +154,12 @@
                   <button class="seg-btn vehicle-btn" type="button" data-car="fortuner" aria-pressed="false"><i class="paint-chip" aria-hidden="true"></i>Fortuner<small>4x4</small></button>
                   <button class="seg-btn vehicle-btn" type="button" data-car="i20" aria-pressed="false"><i class="paint-chip" aria-hidden="true"></i>i20 WRC<small>Rally</small></button>
                   <button class="seg-btn vehicle-btn" type="button" data-car="pulsar" aria-pressed="false"><i class="paint-chip" aria-hidden="true"></i>Pulsar<small>Bike</small></button>
+                  <button class="seg-btn vehicle-btn" type="button" data-car="m5" aria-pressed="false"><i class="paint-chip" aria-hidden="true"></i>BMW M5 CS<small>Sedan</small></button>
+                  <button class="seg-btn vehicle-btn" type="button" data-car="porsche" aria-pressed="false"><i class="paint-chip" aria-hidden="true"></i>911 GT3<small>Sports</small></button>
+                  <button class="seg-btn vehicle-btn" type="button" data-car="gtr" aria-pressed="false"><i class="paint-chip" aria-hidden="true"></i>GT-R<small>Sports</small></button>
+                  <button class="seg-btn vehicle-btn" type="button" data-car="ferrari" aria-pressed="false"><i class="paint-chip" aria-hidden="true"></i>488 Pista<small>Sports</small></button>
+                  <button class="seg-btn vehicle-btn" type="button" data-car="lambo" aria-pressed="false"><i class="paint-chip" aria-hidden="true"></i>Aventador SVJ<small>Sports</small></button>
+                  <button class="seg-btn vehicle-btn" type="button" data-car="f1" aria-pressed="false"><i class="paint-chip" aria-hidden="true"></i>Red Bull RB19<small>F1</small></button>
                 </div>
                 <div class="car-specs-card" aria-live="polite">
                   <div class="car-specs-head">
@@ -192,7 +198,7 @@
                 <button id="open-display" type="button" aria-haspopup="dialog" aria-controls="display-settings">
                   <span>Race display <small>Preview layout and hide controls</small></span><span aria-hidden="true">›</span>
                 </button>
-                <div class="board-options density">
+                <div class="board-options density" id="traffic-options">
                   <div id="traffic-label" class="section-label">Traffic density</div>
                   <div class="segmented-row diff-row density-row" id="difficulty-buttons" role="group" aria-labelledby="traffic-label">
                     <button class="seg-btn" type="button" data-difficulty="none" aria-pressed="false"><i class="traffic-bars none" aria-hidden="true"></i>None<small>No traffic</small></button>
@@ -202,6 +208,16 @@
                   </div>
                   <output id="difficulty-summary" class="room-setting hidden" aria-labelledby="traffic-label"></output>
                   <p id="traffic-note" class="option-note" hidden></p>
+                </div>
+
+                <div class="board-options density laps hidden" id="laps-options">
+                  <div id="laps-label" class="section-label">Race length</div>
+                  <div class="segmented-row diff-row density-row" id="laps-buttons" role="group" aria-labelledby="laps-label">
+                    <button class="seg-btn" type="button" data-laps="1" aria-pressed="false">1 lap<small>5.1 km</small></button>
+                    <button class="seg-btn active" type="button" data-laps="3" aria-pressed="true">3 laps<small>15 km</small></button>
+                    <button class="seg-btn" type="button" data-laps="5" aria-pressed="false">5 laps<small>26 km</small></button>
+                    <button class="seg-btn" type="button" data-laps="10" aria-pressed="false">10 laps<small>51 km</small></button>
+                  </div>
                 </div>
 
                 <div class="board-options handling">
@@ -221,7 +237,7 @@
                 </label>
                 <fieldset class="race-rules hidden" id="race-rules">
                   <legend>Race rules</legend>
-                  <label><input type="checkbox" id="room-sprint">Sprint · 2 km</label>
+                  <label><input type="checkbox" id="room-sprint"><span id="sprint-label">Sprint · 2 km</span></label>
                   <label><input type="checkbox" id="room-recovery" checked>Catch-up</label>
                   <label><input type="checkbox" id="room-series">Championship · 3 races</label>
                   <small>Points by finish position · 25 / 18 / 15 / 12 / 10 / 8 / 6 / 4</small>
@@ -258,6 +274,11 @@
                       <div data-solo-only><kbd>R</kbd> Restart</div>
                     </div>
                     <p class="touch-help">Hold an arrow to steer or tap Tilt. Hold Brake at a stop to reverse. Tap Auto to switch to manual gas.</p>
+                  </details>
+                  <details class="drive-controls" id="credits">
+                    <summary>Credits</summary>
+                    <ul id="credit-list"></ul>
+                    <p>Track shape: Buddh International Circuit, © OpenStreetMap contributors, ODbL. Ground textures and skies: Poly Haven, CC0.</p>
                   </details>
                 </footer>
               </div>
@@ -349,6 +370,11 @@
               <strong id="hud-score" class="hud-num">0</strong>
               <span id="hud-combo" class="combo-badge hidden">×2</span>
             </div>
+            <section id="lap-panel" class="lap-panel hidden" aria-label="Lap times">
+              <div class="lap-now"><strong data-lap="now">0:00.0</strong><em data-lap="delta"></em></div>
+              <div class="lap-sectors" aria-hidden="true"><i data-sector="1">S1</i><i data-sector="2">S2</i><i data-sector="3">S3</i></div>
+              <dl><div><dt>Last</dt><dd data-lap="last"></dd></div><div><dt>Best</dt><dd data-lap="best"></dd></div></dl>
+            </section>
           </div>
 
           <div id="toast-banner" class="toast-banner hidden" role="status"></div>

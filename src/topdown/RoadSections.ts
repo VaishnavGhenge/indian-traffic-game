@@ -1,3 +1,4 @@
+import { trackCurvature } from './Circuit';
 import type { Course } from './Courses';
 
 export type Section = { kind: 'tunnel' | 'flyover' | 'hairpin'; start: number; end: number; inset: number; direction?: 1 | -1 };
@@ -22,6 +23,7 @@ export const sections: Record<Course, Section[]> = {
     { kind: 'tunnel', start: 2540, end: 2780, inset: 1.2 },
     { kind: 'flyover', start: 3150, end: 3510, inset: 1.35 },
   ],
+  circuit: [],
 };
 
 function ease(t: number) {
@@ -57,6 +59,7 @@ const EASE = 20;
 const TURN = 162 * Math.PI / 180;
 const k = TURN / (HAIRPIN - EASE);
 export function hairpinCurvature(course: Course, s: number) {
+  if (course === 'circuit') return trackCurvature(s);
   if (course !== 'hills') return 0;
   for (const z of switchbacks) {
     if (s >= z.start && s <= z.end)

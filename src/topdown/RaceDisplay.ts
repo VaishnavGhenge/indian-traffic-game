@@ -13,6 +13,7 @@ const choices = {
   ping: 'Online ping',
   messages: 'Race messages',
   signals: 'Horn & dipper',
+  line: 'Racing line',
 };
 type Key = keyof typeof choices;
 const keys = Object.keys(choices) as Key[];
@@ -57,6 +58,7 @@ export function setupRaceDisplay(hud: HTMLElement, renderer: RaceRenderer) {
       toggles.querySelector<HTMLInputElement>('[data-display="' + key + '"]')!.checked = prefs[key];
     }
     renderer.showNames = prefs.names;
+    renderer.racingLine = prefs.line;
     renderer.compactHud = prefs.compact && document.body.classList.contains('touch-active');
     paint();
   }

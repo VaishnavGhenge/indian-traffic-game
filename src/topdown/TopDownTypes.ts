@@ -4,6 +4,12 @@ export type TDVehicleKind =
   | 'creta'
   | 'i20'
   | 'nano'
+  | 'm5'
+  | 'porsche'
+  | 'gtr'
+  | 'ferrari'
+  | 'lambo'
+  | 'f1'
   | 'auto'
   | 'pulsar'
   | 'splendor'
@@ -13,7 +19,7 @@ export type TDVehicleKind =
   | 'tata_truck'
   | 'cement_mixer';
 
-export type TDPlayerRideId = 'swift' | 'fortuner' | 'creta' | 'i20' | 'pulsar';
+export type TDPlayerRideId = 'swift' | 'fortuner' | 'creta' | 'i20' | 'pulsar' | 'm5' | 'porsche' | 'gtr' | 'ferrari' | 'lambo' | 'f1';
 export type TDDifficulty = 'none' | 'light' | 'moderate' | 'heavy';
 export type TDGameState = 'menu' | 'playing' | 'finished' | 'crashed';
 
@@ -48,6 +54,12 @@ export interface TDPersonality {
   splitAggression?: number;
 }
 
+const SPORTS_CAR: TDPersonality = {
+  preferredLanes: [2, 1], headway: 0.4, accel: 6.2, brake: 10.5, maxLat: 9.4,
+  signalSec: 0.3, laneCooldown: 1.1, yieldToHorn: 0.5, laneWander: 0.12, overtakeTriggerMs: 1.0,
+  blinkerChance: 0.6, laneStraddle: 0.3,
+};
+
 export const TD_PERSONALITIES: Record<TDVehicleKind, TDPersonality> = {
   // Zippy everyday Pune commuter: straddles lines, undertakes left, blinks less than half the time
   swift: {
@@ -73,6 +85,8 @@ export const TD_PERSONALITIES: Record<TDVehicleKind, TDPersonality> = {
     signalSec: 0.12, laneCooldown: 0.65, yieldToHorn: 0.28, laneWander: 0.16, overtakeTriggerMs: 0.9,
     blinkerChance: 0.15, laneStraddle: 0.54,
   },
+  // Sports cars are driven by players, not traffic: calm defaults in case one is ever spawned
+  m5: SPORTS_CAR, porsche: SPORTS_CAR, gtr: SPORTS_CAR, ferrari: SPORTS_CAR, lambo: SPORTS_CAR, f1: SPORTS_CAR,
   // Cautious drifter: wanders heavily across lane lines at slow pace, oblivious until honked
   nano: {
     preferredLanes: [0, 1], headway: 0.68, accel: 2.1, brake: 7.8, maxLat: 6.4,
@@ -164,8 +178,38 @@ export const TD_VEHICLE_SPECS: Record<TDVehicleKind, TDVehicleSpec> = {
     isTwoWheeler: false, isHeavy: false, minSpeedKmh: 88, maxSpeedKmh: 128,
     colors: ['#58a6d8'],
   },
+  m5: {
+    kind: 'm5', name: 'BMW M5 CS', length: 5.0, width: 1.9, height: 1.47, wheelbase: 2.98,
+    isTwoWheeler: false, isHeavy: false, minSpeedKmh: 96, maxSpeedKmh: 140,
+    colors: ['#16291e', '#5b6167', '#e8ebee'],
+  },
+  porsche: {
+    kind: 'porsche', name: 'Porsche 911 GT3', length: 4.57, width: 1.85, height: 1.28, wheelbase: 2.46,
+    isTwoWheeler: false, isHeavy: false, minSpeedKmh: 98, maxSpeedKmh: 144,
+    colors: ['#1c7ed6', '#f2f4f6', '#e3b505'],
+  },
+  gtr: {
+    kind: 'gtr', name: 'Nissan GT-R', length: 4.67, width: 1.9, height: 1.37, wheelbase: 2.78,
+    isTwoWheeler: false, isHeavy: false, minSpeedKmh: 98, maxSpeedKmh: 144,
+    colors: ['#8f979e', '#15171a', '#a3151d'],
+  },
+  ferrari: {
+    kind: 'ferrari', name: 'Ferrari 488 Pista', length: 4.6, width: 1.98, height: 1.2, wheelbase: 2.65,
+    isTwoWheeler: false, isHeavy: false, minSpeedKmh: 100, maxSpeedKmh: 148,
+    colors: ['#c8102e', '#e9c313'],
+  },
+  lambo: {
+    kind: 'lambo', name: 'Lamborghini Aventador SVJ', length: 4.94, width: 2.1, height: 1.14, wheelbase: 2.7,
+    isTwoWheeler: false, isHeavy: false, minSpeedKmh: 100, maxSpeedKmh: 150,
+    colors: ['#7ac70c', '#f28c0f', '#5a2ea6'],
+  },
+  f1: {
+    kind: 'f1', name: 'Red Bull RB19', length: 5.5, width: 2.0, height: 1.18, wheelbase: 3.55,
+    isTwoWheeler: false, isHeavy: false, minSpeedKmh: 110, maxSpeedKmh: 160,
+    colors: ['#121f45'],
+  },
   nano: {
-    kind: 'nano', name: 'Tata Nano', length: 3.12, width: 1.56, height: 1.58, wheelbase: 2.2,
+    kind: 'nano', name: 'Tata Nano', length: 3.12, width: 1.56, height: 1.65, wheelbase: 2.2,
     isTwoWheeler: false, isHeavy: false, minSpeedKmh: 52, maxSpeedKmh: 78,
     colors: ['#eab308', '#3b82f6', '#ef4444', '#e2e8f0', '#22c55e'],
   },
@@ -214,6 +258,7 @@ export const TD_VEHICLE_SPECS: Record<TDVehicleKind, TDVehicleSpec> = {
 /** Kerb weight in kg, with rider for two-wheelers. Used to share crash impulses. */
 export const TD_VEHICLE_MASS: Record<TDVehicleKind, number> = {
   swift: 900, fortuner: 2100, creta: 1300, i20: 1200, nano: 650, auto: 450,
+  m5: 1825, porsche: 1418, gtr: 1740, ferrari: 1385, lambo: 1525, f1: 798,
   pulsar: 230, splendor: 200, activa: 190,
   pmpml_bus: 11000, shivneri_bus: 13500, tata_truck: 9000, cement_mixer: 16000,
 };
@@ -236,6 +281,10 @@ export interface TDPlayerSpec {
   brakeDecel: number;
   /** Peak lateral tire friction coefficient (mu) */
   tireGrip: number;
+  /** Extra grip from the wings at 70 m/s, as a share of tireGrip. */
+  downforce?: number;
+  /** Factor on top speed and gearing on the race circuit, for a car the open roads hold back. */
+  trackSpeed?: number;
   /** Front / rear cornering stiffness (controls understeer vs oversteer) */
   frontStiffness: number;
   rearStiffness: number;
@@ -280,6 +329,55 @@ export const TD_PLAYER_SPECS: Record<TDPlayerRideId, TDPlayerSpec> = {
     tireGrip: 1.28, frontStiffness: 8.2, rearStiffness: 7.9,
     aeroDrag: 0.00072, rollFactor: 0.42,
     gearTopKmh: [52, 92, 130, 165, 192, 210], wheelbase: 2.57,
+  },
+  m5: {
+    id: 'm5', kind: 'm5', name: 'BMW M5 CS', paint: '#16291e',
+    drivetrain: 'awd', soundProfile: 'rally', massKg: 1825,
+    maxSpeedKmh: 226, engineAccel: 9.6, brakeDecel: 12.2,
+    tireGrip: 1.24, frontStiffness: 7.6, rearStiffness: 7.9,
+    aeroDrag: 0.00068, rollFactor: 0.5,
+    gearTopKmh: [54, 92, 130, 166, 198, 226], wheelbase: 2.98,
+  },
+  porsche: {
+    id: 'porsche', kind: 'porsche', name: '911 GT3', paint: '#1c7ed6',
+    drivetrain: 'rwd', soundProfile: 'rally', massKg: 1418,
+    maxSpeedKmh: 230, engineAccel: 9.9, brakeDecel: 13.2,
+    tireGrip: 1.34, frontStiffness: 8.3, rearStiffness: 8.6,
+    aeroDrag: 0.0007, rollFactor: 0.34,
+    gearTopKmh: [58, 98, 136, 172, 204, 230], wheelbase: 2.46,
+  },
+  gtr: {
+    id: 'gtr', kind: 'gtr', name: 'GT-R', paint: '#8f979e',
+    drivetrain: 'awd', soundProfile: 'rally', massKg: 1740,
+    maxSpeedKmh: 228, engineAccel: 10.1, brakeDecel: 12.4,
+    tireGrip: 1.28, frontStiffness: 7.9, rearStiffness: 8.1,
+    aeroDrag: 0.00069, rollFactor: 0.44,
+    gearTopKmh: [56, 95, 133, 169, 201, 228], wheelbase: 2.78,
+  },
+  ferrari: {
+    id: 'ferrari', kind: 'ferrari', name: '488 Pista', paint: '#c8102e',
+    drivetrain: 'rwd', soundProfile: 'rally', massKg: 1385,
+    maxSpeedKmh: 236, engineAccel: 10.4, brakeDecel: 13.2,
+    tireGrip: 1.34, frontStiffness: 8.5, rearStiffness: 8.7,
+    aeroDrag: 0.00066, rollFactor: 0.32,
+    gearTopKmh: [60, 101, 140, 177, 210, 236], wheelbase: 2.65,
+  },
+  lambo: {
+    id: 'lambo', kind: 'lambo', name: 'Aventador SVJ', paint: '#7ac70c',
+    drivetrain: 'awd', soundProfile: 'rally', massKg: 1525,
+    maxSpeedKmh: 238, engineAccel: 10.5, brakeDecel: 13,
+    tireGrip: 1.33, frontStiffness: 8.3, rearStiffness: 8.5,
+    aeroDrag: 0.00066, rollFactor: 0.32,
+    gearTopKmh: [61, 103, 143, 180, 212, 238], wheelbase: 2.7,
+  },
+  f1: {
+    id: 'f1', kind: 'f1', name: 'Red Bull RB19', paint: '#121f45',
+    drivetrain: 'rwd', soundProfile: 'rally', massKg: 798,
+    maxSpeedKmh: 252, engineAccel: 12.4, brakeDecel: 15.5,
+    tireGrip: 1.5, frontStiffness: 9.6, rearStiffness: 9.8,
+    aeroDrag: 0.00062, rollFactor: 0.12,
+    gearTopKmh: [68, 104, 138, 170, 200, 228, 252], wheelbase: 3.55,
+    downforce: 1.4, trackSpeed: 1.28,
   },
   pulsar: {
     id: 'pulsar', kind: 'pulsar', name: 'Pulsar 220', paint: '#dc2626',

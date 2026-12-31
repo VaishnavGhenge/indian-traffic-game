@@ -1242,15 +1242,10 @@ kbd {
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
   transition: background 0.12s ease, box-shadow 0.12s ease;
 }
-.countdown-banner[data-count="3"] .start-lights i:nth-child(-n + 1),
-.countdown-banner[data-count="2"] .start-lights i:nth-child(-n + 2),
-.countdown-banner[data-count="1"] .start-lights i {
+.start-lights.hidden { display: none; }
+.start-lights i.on {
   background: radial-gradient(circle at 40% 35%, #ff9b8f, var(--red) 55%, #a3130b);
   box-shadow: 0 0 18px rgba(255, 78, 66, 0.9);
-}
-.countdown-banner[data-count="go"] .start-lights i {
-  background: radial-gradient(circle at 40% 35%, #c9ffd2, #36d35a 55%, #0f7a2a);
-  box-shadow: 0 0 20px rgba(54, 211, 90, 0.95);
 }
 .countdown-value {
   color: #fff;

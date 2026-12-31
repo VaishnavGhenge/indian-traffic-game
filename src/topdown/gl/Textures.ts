@@ -99,6 +99,22 @@ export function serviceTexture(aniso: number) {
   return finish(c, aniso);
 }
 
+/** Race track: plain tarmac between two white lines. u across the 13 m between the lines' outer edges. */
+export function trackTexture(aniso: number) {
+  const W = 512, H = 512;
+  const [c, g] = canvas(W, H);
+  g.fillStyle = '#45474b';
+  g.fillRect(0, 0, W, H);
+  grain(g, W, H, 23, 22);
+  g.fillStyle = '#ecebe4';
+  const line = .16 / 13 * W;
+  g.fillRect(0, 0, line, H);
+  g.fillRect(W - line, 0, line, H);
+  const t = finish(c, aniso);
+  t.wrapS = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
 /** Black-and-white kerb paint, 3 m per colour. u across, v along (6 m repeat). */
 export function kerbTexture(aniso: number) {
   const [c, g] = canvas(16, 64);
@@ -171,10 +187,11 @@ export function glowTexture() {
 export function beamTexture() {
   const [c, g] = canvas(64, 128);
   for (let y = 0; y < 128; y++) {
-    const along = y / 127;
+    // The canvas top is the far end of the footprint.
+    const along = 1 - y / 127, rise = Math.min(1, along / .12);
     for (let x = 0; x < 64; x++) {
       const across = Math.abs(x - 31.5) / 32;
-      const a = Math.max(0, 1 - across ** 2 * (1.4 - along * .5)) * (1 - along) ** 1.6;
+      const a = Math.max(0, 1 - across ** 2 * (1.4 - along * .35)) * (1 - along) ** 1.6 * rise;
       g.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`;
       g.fillRect(x, y, 1, 1);
     }
@@ -271,4 +288,63 @@ export function billboardTexture(aniso: number) {
   g.font = '800 44px system-ui, sans-serif';
   g.fillText('NEXT DHABA 2 KM', 70, 392, 380);
   return finish(c, aniso, false);
+}
+
+/** Invented sponsors, one per row, then brake boards in the last row. */
+const SPONSORS: [string, string, string][] = [
+  ['CHAI TURBO', '#b3261e', '#fff4d6'], ['MASALA OIL', '#f2b705', '#1c1c1c'], ['DESI TYRES', '#14181f', '#ffd23f'],
+  ['RUSH INDIA', '#0b663a', '#ffffff'], ['VADA PAV CO', '#ff7a1a', '#ffffff'], ['NIMBU FIZZ', '#1b7f4b', '#e9ff70'],
+  ['JUGAAD WORKS', '#1f3fa8', '#ffffff'],
+];
+export const BOARD_ROWS = SPONSORS.length + 1;
+/** Trackside boards: each sponsor row is 8:1, the last row holds 150, 100, 50 and a plain white cell. */
+export function boardsTexture(aniso: number) {
+  const W = 1024, R = 128;
+  const [c, g] = canvas(W, R * BOARD_ROWS);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  SPONSORS.forEach(([name, bg, fg], i) => {
+    g.fillStyle = bg; g.fillRect(0, i * R, W, R);
+    g.fillStyle = fg;
+    g.font = 'italic 900 92px "Barlow Condensed", system-ui, sans-serif';
+    g.fillText(name, W * .28, (i + .54) * R, W * .5);
+    g.fillText(name, W * .78, (i + .54) * R, W * .42);
+  });
+  const y = SPONSORS.length * R;
+  g.fillStyle = '#f4f4ef'; g.fillRect(0, y, W, R);
+  g.fillStyle = '#15181c';
+  g.font = '900 104px "Barlow Condensed", system-ui, sans-serif';
+  ['150', '100', '50'].forEach((t, i) => g.fillText(t, (i + .5) * W / 4, y + R * .54, W / 4 - 24));
+  return finish(c, aniso, false);
+}
+
+/** Rows of seated spectators, 12 m by one row. */
+export function crowdTexture(aniso: number) {
+  const W = 512, H = 64;
+  const [c, g] = canvas(W, H);
+  const r = rand(41);
+  g.fillStyle = '#5b6a7a'; g.fillRect(0, 0, W, H);
+  const shirts = ['#f4f1e8', '#d8402f', '#f2b705', '#2f6fd0', '#1c2733', '#e98a2b', '#5a9e58', '#c9d2da', '#b2437c'];
+  const skins = ['#8a5a3c', '#a9734f', '#6f452c', '#c08a62'];
+  for (let i = 0; i < 25; i++) {
+    if (r() < .14) continue;
+    const x = (i + .5) * W / 25 + (r() - .5) * 4, y = 20 + r() * 6;
+    g.fillStyle = shirts[r() * shirts.length | 0];
+    g.beginPath(); g.roundRect(x - 8, y + 6, 16, H, 6); g.fill();
+    g.fillStyle = skins[r() * skins.length | 0];
+    g.beginPath(); g.arc(x, y, 6.5, 0, Math.PI * 2); g.fill();
+    g.fillStyle = r() < .3 ? shirts[r() * shirts.length | 0] : '#15120f';
+    g.beginPath(); g.arc(x, y - 1.5, 6.5, Math.PI, 0); g.fill();
+  }
+  return finish(c, aniso);
+}
+
+/** Debris fence: posts are geometry, this is the wire. */
+export function fenceTexture(aniso: number) {
+  const [c, g] = canvas(64, 64);
+  g.clearRect(0, 0, 64, 64);
+  g.strokeStyle = 'rgba(176,184,190,.85)'; g.lineWidth = 3;
+  g.beginPath();
+  for (const k of [16, 48]) { g.moveTo(k, 0); g.lineTo(k, 64); g.moveTo(0, k); g.lineTo(64, k); }
+  g.stroke();
+  return finish(c, aniso);
 }

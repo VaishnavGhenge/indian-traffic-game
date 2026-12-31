@@ -1,4 +1,5 @@
 import { tdRoadCenterX } from './TopDownTypes';
+import { LAP, LINE_AT, trackAt } from './Circuit';
 import type { RaceStatus } from './LanProtocol';
 
 export interface MinimapRacer {
@@ -17,6 +18,8 @@ export interface MinimapRacer {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const VIEW_W = 84;
 const VIEW_H = 176;
+/** Longest side of the circuit map. */
+const MAP = 150;
 const PAD_X = 9;
 const LABEL_X = 52;
 const PAD_TOP = 16;
@@ -54,6 +57,8 @@ export class RaceMinimap {
   private lastGapText = '';
   private start = 0;
   private end = 0;
+  /** Set on the circuit: turns a place on the lap into a point on the map. */
+  private lapPoint?: (s: number) => { x: number; y: number };
   private header = document.createElement('div');
 
   constructor(private root: HTMLElement, private tower?: (list: HTMLElement, field: MinimapRacer[]) => void) {
@@ -104,7 +109,63 @@ export class RaceMinimap {
     this.setRoute(3200);
   }
 
+  /** The whole lap from above, with the finish line across it. */
+  setCircuit(roadLength: number): void {
+    this.roadLength = roadLength;
+    if (this.lapPoint) return;
+    this.clearRacers();
+    const outline = Array.from({ length: 200 }, (_, i) => trackAt(i * LAP / 200));
+    const span = (v: number[]) => [Math.min(...v), Math.max(...v)];
+    const [x0, x1] = span(outline.map(p => p.x)), [z0, z1] = span(outline.map(p => p.z));
+    const scale = (MAP - 16) / Math.max(x1 - x0, z1 - z0);
+    const w = (x1 - x0) * scale + 16, h = (z1 - z0) * scale + 16;
+    this.svg.setAttribute('viewBox', `0 0 ${w.toFixed(1)} ${h.toFixed(1)}`);
+    const point = this.lapPoint = s => {
+      const { x, z } = trackAt(s);
+      return { x: 8 + (x - x0) * scale, y: 8 + (z - z0) * scale };
+    };
+    const d = outline.map((_, i) => { const p = point(i * LAP / 200); return `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`; }).join('') + 'Z';
+    this.trackBg.setAttribute('d', d);
+    this.trackFg.setAttribute('d', d);
+    this.root.classList.add('is-lap');
+    this.startLine.style.display = 'none';
+    this.finishLine.style.display = '';
+    const line = point(LINE_AT), { psi } = trackAt(LINE_AT), cx = Math.cos(psi) * 6, cy = Math.sin(psi) * 6;
+    for (const [k, v] of Object.entries({ x1: line.x - cx, y1: line.y - cy, x2: line.x + cx, y2: line.y + cy })) this.finishLine.setAttribute(k, v.toFixed(1));
+  }
+
+  private clearRacers() {
+    for (const node of this.dotNodes.values()) node.g.remove();
+    this.dotNodes.clear();
+    for (const dot of this.lapDots.values()) dot.remove();
+    this.lapDots.clear();
+  }
+
+  private readonly lapDots = new Map<string, SVGCircleElement>();
+  private drawLap(racers: MinimapRacer[], point: (s: number) => { x: number; y: number }) {
+    const seen = new Set<string>();
+    // The player is drawn last, on top of the pack.
+    for (const r of [...racers].sort((a, b) => Number(!!a.isSelf) - Number(!!b.isSelf))) {
+      seen.add(r.id);
+      let dot = this.lapDots.get(r.id);
+      if (!dot) {
+        dot = svgEl('circle', { r: r.isSelf ? 5.5 : 4, fill: r.color, stroke: r.isSelf ? '#fff' : '#07131e', 'stroke-width': 1.5, opacity: r.isGhost ? .6 : 1 });
+        this.lapDots.set(r.id, dot);
+        if (r.isSelf) this.markersGroup.append(dot); else this.markersGroup.prepend(dot);
+      }
+      const { x, y } = point(r.s), at = `translate(${x.toFixed(1)},${y.toFixed(1)})`;
+      if (dot.getAttribute('transform') !== at) dot.setAttribute('transform', at);
+    }
+    for (const [id, dot] of this.lapDots) if (!seen.has(id)) { dot.remove(); this.lapDots.delete(id); }
+  }
+
   setRoute(roadLength: number, x?: (s: number) => number): void {
+    if (this.lapPoint) {
+      this.lapPoint = undefined;
+      this.clearRacers();
+      this.svg.setAttribute('viewBox', `0 0 ${VIEW_W} ${VIEW_H}`);
+      this.root.classList.remove('is-lap');
+    }
     this.centerX = x ?? ((s) => tdRoadCenterX(s, roadLength));
     this.roadLength = Math.max(200, roadLength);
     this.drawWindow(0, this.roadLength);
@@ -164,20 +225,7 @@ export class RaceMinimap {
     return this.project(this.centerX(clamped), clamped);
   }
 
-  update(racers: MinimapRacer[]): void {
-    const show = racers.length > 0;
-    this.root.classList.toggle('hidden', !show);
-    if (!show) return;
-
-    const active = racers.filter(r => !r.status || r.status === 'racing');
-    const field = racers.filter(r => !r.isGhost && (!r.status || r.status === 'racing' || r.status === 'finished'));
-    const sorted = field.sort((a,b) => (a.place ?? Infinity) - (b.place ?? Infinity) ||
-      b.s - a.s || (a.slot ?? 0) - (b.slot ?? 0));
-    const self = sorted.find(r => r.isSelf);
-    const rank = self ? sorted.indexOf(self) + 1 : 0;
-    const title = rank && sorted.length > 1 ? `P${rank} / ${sorted.length}` : 'TRACK';
-    if (this.header.textContent !== title) this.header.textContent = title;
-
+  private drawRoad(active: MinimapRacer[]) {
     // Fit the racing pack, with more road ahead than behind. Quantize the
     // window to avoid rebuilding a long SVG path every frame.
     const pack = active.filter(r=>!r.isGhost);
@@ -277,6 +325,24 @@ export class RaceMinimap {
         this.dotNodes.delete(id);
       }
     }
+  }
+
+  update(racers: MinimapRacer[]): void {
+    const show = racers.length > 0;
+    this.root.classList.toggle('hidden', !show);
+    if (!show) return;
+
+    const active = racers.filter(r => !r.status || r.status === 'racing');
+    const field = racers.filter(r => !r.isGhost && (!r.status || r.status === 'racing' || r.status === 'finished'));
+    const sorted = field.sort((a,b) => (a.place ?? Infinity) - (b.place ?? Infinity) ||
+      b.s - a.s || (a.slot ?? 0) - (b.slot ?? 0));
+    const self = sorted.find(r => r.isSelf);
+    const rank = self ? sorted.indexOf(self) + 1 : 0;
+    const title = rank && sorted.length > 1 ? `P${rank} / ${sorted.length}` : 'TRACK';
+    if (this.header.textContent !== title) this.header.textContent = title;
+
+    if (this.lapPoint) this.drawLap(active, this.lapPoint);
+    else this.drawRoad(active);
 
     if (this.tower) {
       const key = sorted.map(r => `${r.id}:${r.name}:${r.status}:${Math.round(sorted[0].s - r.s)}`).join('|');

@@ -1,4 +1,6 @@
 import { Drive2DSim } from './Drive2DSim';
+import { CircuitRivals, PLAYER_SLOT, racingInput } from './CircuitRivals';
+import { gridPosition } from './RaceGrid';
 import { Rivals } from './Rivals';
 import type { Course, Sky } from './Courses';
 import type { Racer } from './LanProtocol';
@@ -32,9 +34,10 @@ export class AttractRun {
     sim.course = this.course;
     sim.sky = this.sky;
     sim.setPlayerRide(this.ride);
-    sim.reset('moderate', true);
+    sim.reset('moderate', !sim.circuit);
+    if (sim.circuit) Object.assign(sim.player, gridPosition(PLAYER_SLOT));
     this.sim = sim;
-    this.rivals = new Rivals();
+    this.rivals = sim.circuit ? new CircuitRivals(sim) : new Rivals();
     sim.solidRivals = true;
     this.elapsed = 0;
     this.lane = home;
@@ -56,8 +59,8 @@ export class AttractRun {
   step(dt: number): void {
     const sim = this.sim;
     this.rivals.step(sim, dt, this.elapsed + dt);
-    sim.updateRecovery(this.rivals.cars.map(car => car.racer));
-    sim.step(dt, this.drive(dt), true, false);
+    if (!sim.circuit) sim.updateRecovery(this.rivals.cars.map(car => car.racer));
+    sim.step(dt, sim.circuit ? racingInput(sim) : this.drive(dt), true, false);
     this.elapsed += dt;
     const p = sim.player;
     this.stuck = p.speed < 1.5 && this.elapsed > 4 ? this.stuck + dt : 0;
