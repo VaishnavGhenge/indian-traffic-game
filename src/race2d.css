@@ -24,6 +24,10 @@
 }
 #hud .navigation-strip, #hud .speedo-cluster, #hud .metric-chip {
   background:#080a0ff5; border:1px solid #ffffff35; border-radius:3px; box-shadow:0 4px 12px #0003;
+  backdrop-filter:none; -webkit-backdrop-filter:none;
+}
+#hud .lan-standings, #hud .race-minimap, #hud .toast-banner {
+  backdrop-filter:none; -webkit-backdrop-filter:none;
 }
 #hud .navigation-line strong { color:#ffdb16 }
 #hud .route-bar { background:#536371 }

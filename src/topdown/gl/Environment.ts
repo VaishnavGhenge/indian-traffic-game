@@ -72,6 +72,10 @@ export class Environment {
   fog = new THREE.Fog('#d9b48f', 140, 820);
   /** Set by the renderer's governor: once off, apply() keeps the sun's shadow off. */
   shadows = true;
+  /** World-space centre of the travelling shadow square (updated each frame). */
+  get shadowCenter(): THREE.Vector3 { return this.centre; }
+  /** Max distance from shadowCenter at which an object can cast into the shadow square. */
+  get shadowReach(): number { return this.sun.castShadow ? SHADOW + 22 : 0; }
 
   constructor(private readonly scene: THREE.Scene, aniso: number) {
     this.sun.position.copy(this.sunDir).multiplyScalar(100);
@@ -268,13 +272,15 @@ export class Environment {
     this.look.y = 0;
     this.look.normalize();
     this.centre.set(c.x + this.look.x * 30, c.y - 6, c.z + this.look.z * 30);
-    const texel = 2 * SHADOW / this.sun.shadow.mapSize.x;
-    const u = Math.round(this.centre.dot(this.axisX) / texel) * texel;
-    const v = Math.round(this.centre.dot(this.axisY) / texel) * texel;
-    const w = this.centre.dot(this.sunDir);
-    this.centre.copy(this.axisX).multiplyScalar(u).addScaledVector(this.axisY, v).addScaledVector(this.sunDir, w);
-    this.sun.target.position.copy(this.centre);
-    this.sun.position.copy(this.centre).addScaledVector(this.sunDir, 200);
+    if (this.sun.castShadow) {
+      const texel = 2 * SHADOW / this.sun.shadow.mapSize.x;
+      const u = Math.round(this.centre.dot(this.axisX) / texel) * texel;
+      const v = Math.round(this.centre.dot(this.axisY) / texel) * texel;
+      const w = this.centre.dot(this.sunDir);
+      this.centre.copy(this.axisX).multiplyScalar(u).addScaledVector(this.axisY, v).addScaledVector(this.sunDir, w);
+      this.sun.target.position.copy(this.centre);
+      this.sun.position.copy(this.centre).addScaledVector(this.sunDir, 200);
+    }
     this.rain.visible = this.rainy && !inside;
     if (!this.rain.visible) return;
     const N = this.rainSeed.length / 3;

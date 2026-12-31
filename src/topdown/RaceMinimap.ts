@@ -47,7 +47,10 @@ export class RaceMinimap {
   private centerX: (s: number) => number = tdRoadCenterX;
   private minX = -60;
   private maxX = 60;
-  private dotNodes = new Map<string, { g: SVGGElement; line: SVGLineElement; pin: SVGCircleElement; circle: SVGCircleElement; ring?: SVGCircleElement; text: SVGTextElement }>();
+  private dotNodes = new Map<string, {
+    g: SVGGElement; line: SVGLineElement; pin: SVGCircleElement; circle: SVGCircleElement; ring?: SVGCircleElement; text: SVGTextElement;
+    lastY?: string; lastDx?: string; lastDy?: string; lastColor?: string; lastOpacity?: string; lastTextFill?: string;
+  }>();
   private lastGapText = '';
   private start = 0;
   private end = 0;
@@ -231,20 +234,40 @@ export class RaceMinimap {
       previous = y;
       // Only move the label. The pin stays at the actual race distance.
       const pt = this.pointAt(r.s);
-      const dx = (pt.x - LABEL_X).toFixed(1), dy = (pt.y - y).toFixed(1);
-      node.g.setAttribute('transform', `translate(${LABEL_X},${y.toFixed(1)})`);
-      node.line.setAttribute('x2', dx);
-      node.line.setAttribute('y2', dy);
-      node.line.setAttribute('stroke', r.color);
-      node.pin.setAttribute('cx', dx);
-      node.pin.setAttribute('cy', dy);
-      node.pin.setAttribute('fill', r.color);
-      node.circle.setAttribute('fill', r.color);
-      node.circle.setAttribute('opacity', r.isGhost ? '0.72' : '1');
-      if (node.ring) {
-        node.ring.setAttribute('opacity', '0.75');
+      const yStr = (Math.round(y * 2) / 2).toFixed(1);
+      const dx = (Math.round((pt.x - LABEL_X) * 2) / 2).toFixed(1);
+      const dy = (Math.round((pt.y - y) * 2) / 2).toFixed(1);
+      if (node.lastY !== yStr) {
+        node.lastY = yStr;
+        node.g.setAttribute('transform', `translate(${LABEL_X},${yStr})`);
       }
-      node.text.setAttribute('fill', r.isSelf ? '#ffd144' : '#f8fafc');
+      if (node.lastDx !== dx) {
+        node.lastDx = dx;
+        node.line.setAttribute('x2', dx);
+        node.pin.setAttribute('cx', dx);
+      }
+      if (node.lastDy !== dy) {
+        node.lastDy = dy;
+        node.line.setAttribute('y2', dy);
+        node.pin.setAttribute('cy', dy);
+      }
+      if (node.lastColor !== r.color) {
+        node.lastColor = r.color;
+        node.line.setAttribute('stroke', r.color);
+        node.pin.setAttribute('fill', r.color);
+        node.circle.setAttribute('fill', r.color);
+      }
+      const op = r.isGhost ? '0.72' : '1';
+      if (node.lastOpacity !== op) {
+        node.lastOpacity = op;
+        node.circle.setAttribute('opacity', op);
+        if (node.ring) node.ring.setAttribute('opacity', '0.75');
+      }
+      const tf = r.isSelf ? '#ffd144' : '#f8fafc';
+      if (node.lastTextFill !== tf) {
+        node.lastTextFill = tf;
+        node.text.setAttribute('fill', tf);
+      }
       if (node.text.textContent !== r.label) node.text.textContent = r.label;
     }
 

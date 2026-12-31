@@ -93,8 +93,9 @@ export function createWorldMaterials(aniso: number, surfaces: Surfaces): WorldMa
   verge.normalNode = toViewNormal(g.tangentNormal(guv), groundFrame());
 
   // Facade tiles are 12 m by 14 m (see Textures.facadeTextures); walls take plaster or brick inside them.
+  // Procedural towers are closed outward-wound boxes (Geom.box), so back-face culling is safe.
   const facade = (set: typeof S.plaster, perTile: [number, number]) => {
-    const m = standard({ emissiveMap: lit, emissive: new THREE.Color(0, 0, 0) });
+    const m = standard({ emissiveMap: lit, emissive: new THREE.Color(0, 0, 0), side: THREE.FrontSide });
     const at = uv().mul(vec2(perTile[0], perTile[1]));
     m.colorNode = texture(facadeMap).rgb.mul(set.detail(set.color(at), .9));
     m.roughnessNode = mix(float(.9), set.orms(at).g, set.ready);

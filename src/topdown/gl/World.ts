@@ -8,14 +8,15 @@ import {
 import { Buckets, Geom } from './Geom';
 import { labelMaterial, propGlow, type PropAsset, type PropName, type PropPart } from './PropAssets';
 import { hillsMacro, RoadFrame, S_MIN } from './RoadFrame';
+import { StaticBatch, type Piece } from './StaticBatch';
 import * as Tex from './Textures';
 import type { WorldMaterials } from './WorldMaterials';
 
 export { createWorldMaterials, type WorldMaterials } from './WorldMaterials';
 
 const CHUNK = 200;
-/** Prop instances are grouped per 160 m of road for frustum culling. */
-const PROP_CHUNK = 160;
+/** Prop instances are culled per 80 m of road. */
+const PROP_CHUNK = 80;
 /** Lamp heads in the street lamp's own space (its extras.lights), used until the model loads. */
 const LAMP_LIGHTS = [[0, 9.315, -2.24], [0, 9.315, 2.24]] as const;
 const KM_CAP = new THREE.Color('#f2b705');
@@ -37,6 +38,9 @@ const _up = new THREE.Vector3(0, 1, 0);
 const v3 = (p: ArrayLike<number>) => new THREE.Vector3(p[0], p[1], p[2]);
 const chunkOf = (s: number) => Math.floor((s - S_MIN) / CHUNK);
 const smooth = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+/** Opaque scenery draws after the vehicles (order 0) and roughly front to back, so hidden ground is never shaded. */
+const DRAW_ORDER: Record<string, number> = { solid: .1, kerb: .1, tunnelInner: .1, road: .2, tunnelRoad: .2, service: .2, verge: .3, facade: .3, facadeBrick: .3 };
+const TERRAIN_ORDER = .4;
 const TUNNEL_H = 5.4;
 const MOUND_H = 7.8;
 const PARAPET_H = .95;
@@ -84,7 +88,8 @@ export class World {
   private fallbacks = new Map<PropName, THREE.Object3D[]>();
   private singles: Single[] = [];
   private buildingSpots: BuildingSpot[] = [];
-  private propChunks: PropChunk[] = [];
+  private propBatches: PropBatch[] = [];
+  private statics: StaticBatch[] = [];
   private propsUsed = false;
   private assets?: ReadonlyMap<PropName, PropAsset>;
   private p = [0, 0, 0];
@@ -114,7 +119,22 @@ export class World {
     this.buildSigns();
     this.group.add(this.mergeWalls, this.finish);
     this.setShadows();
-    this.group.updateMatrixWorld(true);
+    this.settle();
+  }
+
+  /** Nothing here moves: compute world matrices once, and spare the renderer walking the scenery every frame. */
+  private settle() {
+    THREE.Object3D.prototype.updateMatrixWorld.call(this.group, true);
+    this.group.updateMatrixWorld = () => {};
+  }
+
+  private addStatic(pieces: Piece[], material: THREE.Material, renderOrder = 0) {
+    const batch = new StaticBatch(pieces, material);
+    batch.mesh.renderOrder = renderOrder;
+    this.disposables.push(batch.mesh.geometry);
+    this.statics.push(batch);
+    this.group.add(batch.mesh);
+    return batch.mesh;
   }
 
   /**
@@ -647,30 +667,46 @@ export class World {
       samples.push({ s, x: fr.x, z: fr.z, c: Math.cos(fr.psi), sn: Math.sin(fr.psi) });
     }
     const CELL = 25;
-    const grid = new Map<string, number[]>();
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of samples) {
+      if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+    }
+    const gx0 = Math.floor(minX / CELL), gz0 = Math.floor(minZ / CELL);
+    const gw = Math.floor(maxX / CELL) - gx0 + 1;
+    const gh = Math.floor(maxZ / CELL) - gz0 + 1;
+    const grid: (number[] | undefined)[] = new Array(gw * gh);
     samples.forEach((p, i) => {
-      const k = Math.floor(p.x / CELL) + ',' + Math.floor(p.z / CELL);
-      (grid.get(k) ?? grid.set(k, []).get(k)!).push(i);
-      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+      const idx = (Math.floor(p.x / CELL) - gx0) + (Math.floor(p.z / CELL) - gz0) * gw;
+      (grid[idx] ??= []).push(i);
     });
     const REACH = 420;
     const nearest = (x: number, z: number, maxRing: number): Nearest | null => {
-      const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+      const cx = Math.floor(x / CELL) - gx0, cz = Math.floor(z / CELL) - gz0;
       let best = -1, bd = Infinity;
       for (let ring = 0; ring <= maxRing; ring++) {
-        for (let i = -ring; i <= ring; i++) for (let j = -ring; j <= ring; j++) {
-          if (Math.max(Math.abs(i), Math.abs(j)) !== ring) continue;
-          const list = grid.get((cx + i) + ',' + (cz + j));
-          if (!list) continue;
-          for (const k of list) {
-            const p = samples[k];
-            const d = (p.x - x) ** 2 + (p.z - z) ** 2;
-            if (d < bd) { bd = d; best = k; }
+        for (let i = -ring; i <= ring; i++) {
+          const nx = cx + i;
+          if (nx < 0 || nx >= gw) continue;
+          const absI = Math.abs(i);
+          for (let j = -ring; j <= ring; j++) {
+            if (absI !== ring && Math.abs(j) !== ring) continue;
+            const nz = cz + j;
+            if (nz < 0 || nz >= gh) continue;
+            const list = grid[nx + nz * gw];
+            if (!list) continue;
+            for (let m = 0; m < list.length; m++) {
+              const k = list[m];
+              const p = samples[k];
+              const dx = p.x - x, dz = p.z - z;
+              const d = dx * dx + dz * dz;
+              if (d < bd) { bd = d; best = k; }
+            }
           }
         }
         // Anything in a later ring is at least (ring) cells away.
-        if (best >= 0 && Math.sqrt(bd) < ring * CELL) break;
+        const bound = ring * CELL;
+        if (best >= 0 && bd < bound * bound) break;
       }
       if (best < 0) return null;
       const p = samples[best];
@@ -683,8 +719,8 @@ export class World {
     // Two resolutions: 5 m cells near the road where it is cut in, 15 m beyond.
     // The coarse layer is depth-biased back so the fine one wins where they overlap.
     const NEAR = 60;
-    const sample = (x: number, z: number) => {
-      const n = nearest(x, z, maxRing);
+    const sample = (x: number, z: number, known?: Nearest | null) => {
+      const n = known !== undefined ? known : nearest(x, z, maxRing);
       if (!n || n.d > REACH) return null;
       let h = this.rawGround(x, z, n.s, n.lat);
       const [l, r] = f.corridor(n.s);
@@ -718,11 +754,14 @@ export class World {
         const x = x0 + i * st, z = z0 + j * st;
         const k = j * nx + i;
         // The fine grid only needs points near the road; skip the rest cheaply.
+        let r;
         if (level === fine) {
           const probe = nearest(x, z, 4);
           if (!probe || probe.d > NEAR + 40) continue;
+          r = sample(x, z, probe);
+        } else {
+          r = sample(x, z);
         }
-        const r = sample(x, z);
         if (!r) continue;
         inside[k] = 1;
         heights[k] = r.h;
@@ -752,6 +791,7 @@ export class World {
       }
       const material = this.mats.terrain(this.course, level === fine);
       const T = level === fine ? 50 : 20;
+      const pieces: Piece[] = [];
       for (let tj = 0; tj < nz - 1; tj += T) for (let ti = 0; ti < nx - 1; ti += T) {
         const pos: number[] = [], cols: number[] = [], spl: number[] = [], idx: number[] = [];
         const map = new Map<number, number>();
@@ -783,11 +823,10 @@ export class World {
         g.setIndex(idx);
         g.computeVertexNormals();
         g.computeBoundingSphere();
-        const mesh = new THREE.Mesh(g, material);
-        mesh.matrixAutoUpdate = false;
-        this.disposables.push(g);
-        this.group.add(mesh);
+        const mid = g.boundingSphere!.center;
+        pieces.push({ geometry: g, order: nearest(mid.x, mid.z, maxRing)?.s ?? 0 });
       }
+      this.addStatic(pieces, material, TERRAIN_ORDER + (level === fine ? 0 : .1));
       grids.push({ st, x0, z0, nx, nz, heights, inside });
     }
     // Fine grid first, coarse grid where the fine one has no data.
@@ -967,7 +1006,13 @@ export class World {
     }
     const treeMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     this.disposables.push(treeMat);
-    this.instanced(conifer, treeMat, conifers);
+    if (conifers.length) {
+      conifer.computeBoundingBox();
+      const parts = [{ geometry: conifer, material: treeMat }];
+      const batch = new PropBatch(conifers, { name: 'conifer', lods: [parts, parts], box: conifer.boundingBox! }, part => part.material, Infinity, true);
+      this.group.add(...batch.near, ...batch.far);
+      this.propBatches.push(batch);
+    }
     for (const [name, list] of fbTrees) {
       for (const mesh of this.instanced(name === 'coconut_palm' ? palm : broadleaf, treeMat, list)) this.addFallback(name, mesh);
     }
@@ -1072,7 +1117,7 @@ export class World {
     }
   }
 
-  /** One InstancedMesh per 160 m of road, so the frustum test can drop the ones off screen. */
+  /** Procedural stand-ins: one InstancedMesh per stretch of road, so the frustum test can drop the ones off screen. */
   private instanced(geo: THREE.BufferGeometry, mat: THREE.Material, items: Placed[]) {
     const chunks = new Map<number, Placed[]>();
     for (const it of items) {
@@ -1096,8 +1141,8 @@ export class World {
 
   /**
    * Replaces the procedural stand-ins with the glTF props that have loaded.
-   * Each 160 m chunk keeps a near and a far InstancedMesh per part; updateLod()
-   * fills them per instance by distance. Props whose asset is missing keep
+   * Each prop keeps a near and a far InstancedMesh per part; cull() fills them
+   * per instance by distance. Props whose asset is missing keep
    * their procedural version.
    */
   useProps(assets: ReadonlyMap<PropName, PropAsset>, billboard?: THREE.Texture) {
@@ -1109,7 +1154,7 @@ export class World {
       for (const obj of this.fallbacks.get(name) ?? []) obj.removeFromParent();
       const groups = new Map<string, Placed[]>();
       for (const it of items) {
-        const key = Math.floor(it.s / PROP_CHUNK) + '|' + (it.mirror ? 1 : 0) + '|' + (it.parent === this.mergeWalls ? 1 : 0);
+        const key = (it.mirror ? 1 : 0) + '|' + (it.parent === this.mergeWalls ? 1 : 0);
         (groups.get(key) ?? groups.set(key, []).get(key)!).push(it);
       }
       for (const list of groups.values()) {
@@ -1119,15 +1164,16 @@ export class World {
           if (list[0].mirror) m = this.mirrored(m);
           return m;
         };
-        const chunk = new PropChunk(list, asset, mats, BIG_PROPS.has(name) ? BIG_PROP_REACH : PROP_REACH);
-        for (const mesh of [...chunk.near, ...chunk.far]) parent.add(mesh);
-        this.propChunks.push(chunk);
+        const batch = new PropBatch(list, asset, mats, BIG_PROPS.has(name) ? BIG_PROP_REACH : PROP_REACH);
+        parent.add(...batch.near, ...batch.far);
+        this.propBatches.push(batch);
       }
     }
     for (const single of this.singles) this.buildSingle(single, assets.get(single.name));
     const lamp = assets.get('street_lamp');
     if (lamp?.extras.lights?.length) this.setLampHeads(lamp.extras.lights);
     this.assets = assets;
+    this.settle();
   }
 
   private labelCache = new Map<string, THREE.Material>();
@@ -1158,15 +1204,16 @@ export class World {
     single.fallback?.removeFromParent();
     const label = single.label();
     this.disposables.push(label);
-    const chunk = new PropChunk([{ s: 0, m: single.m, c: single.c }], asset,
+    const batch = new PropBatch([{ s: 0, m: single.m, c: single.c }], asset,
       part => part.sign ? this.labelled(part.material, label) : part.material, BIG_PROPS.has(single.name) ? BIG_PROP_REACH : PROP_REACH);
-    for (const mesh of [...chunk.near, ...chunk.far]) single.parent.add(mesh);
-    this.propChunks.push(chunk);
+    single.parent.add(...batch.near, ...batch.far);
+    this.propBatches.push(batch);
   }
 
-  /** Switches each chunk's instances between near and far models; call once per frame. */
-  updateLod(eye: THREE.Vector3, lodDistance: number) {
-    for (const c of this.propChunks) c.update(eye, lodDistance);
+  /** Picks what to draw this frame: ranges of the scenery, and near or far models of the props. */
+  cull(eye: THREE.Vector3, lodDistance: number, frustum: THREE.Frustum, shadowCenter: THREE.Vector3, shadowReach: number) {
+    for (const b of this.statics) b.cull(frustum, shadowCenter, shadowReach);
+    for (const b of this.propBatches) b.update(eye, lodDistance, frustum, shadowCenter, shadowReach);
   }
 
   private buildSigns() {
@@ -1245,9 +1292,9 @@ export class World {
   setFinish(length: number) {
     if (length === this.finishLength) return;
     this.finishLength = length;
-    this.propChunks = this.propChunks.filter(c => {
-      if (c.near[0]?.parent !== this.finish) return true;
-      c.dispose();
+    this.propBatches = this.propBatches.filter(b => {
+      if (b.near[0]?.parent !== this.finish) return true;
+      b.dispose();
       return false;
     });
     for (const child of [...this.finish.children]) {
@@ -1272,6 +1319,7 @@ export class World {
     this.finish.add(line);
     if (!f.tunnelAt(length)) this.gantry(this.finish, length, route.name.toUpperCase() + '  |  FINISH', '#0b663a');
     this.stencil(this.finish, length - 8, TD_FORWARD_LANES[1], route.name.toUpperCase() + ' · FINISH');
+    this.settle();
   }
 
   /** Per-frame animation of the few dynamic world parts. */
@@ -1298,11 +1346,14 @@ export class World {
       road: this.mats.road, tunnelRoad: this.mats.tunnelRoad, tunnelInner: this.mats.tunnelInner, service: this.mats.service,
       kerb: this.mats.kerb, solid: this.mats.solid, facade: this.mats.facade, facadeBrick: this.mats.facadeBrick, verge: this.mats.verge,
     };
-    for (const [, name, g] of b.entries()) {
+    const pieces = new Map<string, Piece[]>();
+    for (const [chunk, name, g] of b.entries()) {
       if (g.empty) continue;
+      (pieces.get(name) ?? pieces.set(name, []).get(name)!).push({ geometry: g.build(), order: chunk });
+    }
+    for (const [name, list] of pieces) {
       const [mat, prop] = name.split('@');
-      const mesh = this.mesh(g, mats[mat]);
-      this.group.add(mesh);
+      const mesh = this.addStatic(list, mats[mat], DRAW_ORDER[mat]);
       if (prop) this.addFallback(prop as PropName, mesh);
     }
   }
@@ -1310,7 +1361,7 @@ export class World {
   dispose() {
     for (const d of this.disposables) d.dispose();
     for (const list of this.fallbacks.values()) for (const o of list) o.traverse(m => { if (m instanceof THREE.Mesh) m.geometry.dispose(); });
-    for (const c of this.propChunks) c.dispose();
+    for (const b of this.propBatches) b.dispose();
     // Prop geometry belongs to the shared assets.
     this.group.traverse(o => { if (o instanceof THREE.Mesh && o.geometry && !o.userData.shared) o.geometry.dispose(); });
   }
@@ -1319,7 +1370,7 @@ export class World {
 // ------------------------------------------------------------------ prop meshes
 
 function colored(geo: THREE.BufferGeometry, color: string) {
-  const g = geo.toNonIndexed();
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
   const c = new THREE.Color(color);
   const n = g.attributes.position.count;
   const arr = new Float32Array(n * 3);
@@ -1354,111 +1405,149 @@ type Placed = { s: number; m: THREE.Matrix4; c?: THREE.Color; mirror?: boolean; 
 interface Single { name: PropName; parent: THREE.Object3D; m: THREE.Matrix4; c?: THREE.Color; label: () => THREE.Texture; fallback?: THREE.Object3D; built?: boolean }
 interface BuildingSpot { s: number; lat: number; side: number; name: PropName; color: string; box: { depth: number; width: number; height: number } }
 
+/** What PropBatch needs of a PropAsset. */
+interface PropModel<P> { name: string; lods: [P[], P[]]; box: THREE.Box3 }
+interface PropSpan { start: number; end: number; sphere: THREE.Sphere; state: number }
+const SEEN = 1, SHADES = 2, SORTED = 4;
+
 /**
- * One prop's instances in one 160 m chunk: a near and a far InstancedMesh per
- * part, all sharing one matrix buffer and one tint buffer per level. Chunks out
- * of LOD range draw everything far; chunks in range are re-sorted per instance
- * whenever the eye has moved a few metres.
+ * Every instance of one prop on the course: a near and a far InstancedMesh per
+ * part, each pair of levels sharing its matrix and tint buffers. Instances are
+ * culled in stretches of road and re-sorted between the levels whenever a
+ * stretch comes or goes, or the eye has moved a few metres. The far buffers
+ * list the props that can shade the sun's shadow square first, so the shadow
+ * pass draws only those.
  */
-/**
- * The instances of one prop in one stretch of road, drawn at three levels: the
- * near model, the far model, and the far model again without shadows. Only props
- * near the camera can throw a shadow into the sun's shadow square, and every
- * instance in a drawn chunk costs vertex work in the shadow pass.
- */
-export class PropChunk {
+export class PropBatch<P extends { geometry: THREE.BufferGeometry } = PropPart> {
   readonly near: THREE.InstancedMesh[] = [];
   readonly far: THREE.InstancedMesh[] = [];
-  private levels: { matrix: THREE.InstancedBufferAttribute; tint: THREE.InstancedBufferAttribute; meshes: THREE.InstancedMesh[] }[] = [];
-  private pos: Float32Array;
-  private sphere = new THREE.Sphere();
-  private mode: 'none' | 'far' | 'mixed' | 'hidden' = 'none';
+  /** Far instances the shadow pass draws. */
+  shadowCount = 0;
+  private readonly items: Placed[];
+  private readonly spans: PropSpan[] = [];
+  private readonly levels: { matrix: THREE.InstancedBufferAttribute; tint: THREE.InstancedBufferAttribute; meshes: THREE.InstancedMesh[] }[] = [];
+  private readonly pos: Float32Array;
+  private readonly level: Int8Array;
   private eye = new THREE.Vector3(Infinity, 0, 0);
+  private shadowEye = new THREE.Vector3(Infinity, 0, 0);
+  private shadowReach = -1;
   private wrappers: THREE.BufferGeometry[] = [];
 
-  /** `maxDistance`: instances further from the eye than this are not drawn. */
-  constructor(private readonly items: Placed[], asset: PropAsset, material: (part: PropPart) => THREE.Material,
-    private readonly maxDistance = Infinity) {
+  /**
+   * `maxDistance`: instances further from the eye than this are not drawn.
+   * `instanceTint` colours a plain three material through the mesh; the props' own read a `tint` attribute.
+   */
+  constructor(items: Placed[], model: PropModel<P>, material: (part: P) => THREE.Material,
+    private readonly maxDistance = Infinity, instanceTint = false) {
     const n = items.length;
+    const chunk = (it: Placed) => Math.floor(it.s / PROP_CHUNK);
+    this.items = [...items].sort((a, b) => chunk(a) - chunk(b));
     this.pos = new Float32Array(n * 3);
-    const pts: THREE.Vector3[] = [];
-    items.forEach((it, i) => {
-      const e = it.m.elements;
-      this.pos[i * 3] = e[12]; this.pos[i * 3 + 1] = e[13]; this.pos[i * 3 + 2] = e[14];
-      pts.push(new THREE.Vector3(e[12], e[13], e[14]));
-    });
-    this.sphere.setFromPoints(pts);
-    const r = asset.box.getBoundingSphere(new THREE.Sphere()).radius;
-    this.sphere.radius += r * 1.3 + asset.box.max.y * .5;
-    for (const [level, parts] of [asset.lods[0], asset.lods[1], asset.lods[1]].entries()) {
+    this.level = new Int8Array(n);
+    const reach = model.box.getBoundingSphere(new THREE.Sphere()).radius * 1.3 + model.box.max.y * .5;
+    for (let start = 0, end; start < n; start = end) {
+      const pts: THREE.Vector3[] = [];
+      for (end = start; end < n && chunk(this.items[end]) === chunk(this.items[start]); end++) {
+        const e = this.items[end].m.elements;
+        this.pos[end * 3] = e[12]; this.pos[end * 3 + 1] = e[13]; this.pos[end * 3 + 2] = e[14];
+        pts.push(new THREE.Vector3(e[12], e[13], e[14]));
+      }
+      const sphere = new THREE.Sphere().setFromPoints(pts);
+      sphere.radius += reach;
+      this.spans.push({ start, end, sphere, state: 0 });
+    }
+    for (const [level, parts] of model.lods.entries()) {
       const matrix = new THREE.InstancedBufferAttribute(new Float32Array(n * 16), 16);
       const tint = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
-      const meshes: THREE.InstancedMesh[] = [];
+      const meshes = level ? this.far : this.near;
       for (const part of parts) {
         const g = new THREE.BufferGeometry();
         for (const [name, a] of Object.entries(part.geometry.attributes)) g.setAttribute(name, a);
         g.setIndex(part.geometry.index);
-        g.setAttribute('tint', tint);
-        g.boundingSphere = this.sphere;
+        if (!instanceTint) g.setAttribute('tint', tint);
         this.wrappers.push(g);
         const mesh = new THREE.InstancedMesh(g, material(part), 0);
-        mesh.name = `${asset.name}:${level}`;
+        mesh.name = `${model.name}:${level}`;
         mesh.instanceMatrix = matrix;
-        mesh.boundingSphere = this.sphere;
+        if (instanceTint) mesh.instanceColor = tint;
+        mesh.frustumCulled = false;
         mesh.matrixAutoUpdate = false;
-        mesh.castShadow = level < 2;
-        mesh.receiveShadow = true;
+        mesh.castShadow = mesh.receiveShadow = true;
         mesh.userData.shared = true;
         mesh.visible = false;
+        if (level) {
+          let all = 0;
+          mesh.onBeforeShadow = () => { all = mesh.count; mesh.count = this.shadowCount; };
+          mesh.onAfterShadow = () => { mesh.count = all; };
+        }
         meshes.push(mesh);
-        (level ? this.far : this.near).push(mesh);
       }
       this.levels.push({ matrix, tint, meshes });
     }
   }
 
-  update(eye: THREE.Vector3, lodDistance: number) {
-    const max = this.maxDistance;
-    const centre = eye.distanceTo(this.sphere.center), r = this.sphere.radius;
-    if (centre - r > max) {
-      if (this.mode !== 'hidden') { this.fill(() => -1); this.mode = 'hidden'; }
-      return;
+  update(eye: THREE.Vector3, lodDistance: number, frustum?: THREE.Frustum, shadowCenter = eye, shadowReach = SHADOW_REACH) {
+    let changed = false, sorted = false;
+    for (const span of this.spans) {
+      const { center, radius } = span.sphere;
+      const d = eye.distanceTo(center);
+      let state = 0;
+      if (d - radius <= this.maxDistance) {
+        if (!frustum || frustum.intersectsSphere(span.sphere)) state |= SEEN;
+        if (shadowReach > 0 && shadowCenter.distanceTo(center) - radius <= shadowReach) state |= SHADES;
+        if (state && (state & SHADES || d - radius <= lodDistance || d + radius >= this.maxDistance)) state |= SORTED;
+      }
+      if (state & SORTED) sorted = true;
+      if (state !== span.state) { span.state = state; changed = true; }
     }
-    if (centre - r > Math.max(lodDistance, SHADOW_REACH) && centre + r < max) {
-      if (this.mode !== 'far') { this.fill(() => 2); this.mode = 'far'; }
-      return;
-    }
-    if (this.mode === 'mixed' && this.eye.distanceToSquared(eye) < 16) return;
-    this.mode = 'mixed';
+    if (!changed && !(sorted && (this.shadowReach !== shadowReach ||
+      this.eye.distanceToSquared(eye) >= 16 || this.shadowEye.distanceToSquared(shadowCenter) >= 16))) return;
+    this.shadowReach = shadowReach;
     this.eye.copy(eye);
-    const near2 = lodDistance * lodDistance, shadow2 = SHADOW_REACH * SHADOW_REACH, max2 = max * max, p = this.pos;
-    this.fill(i => {
-      const d2 = (p[i * 3] - eye.x) ** 2 + (p[i * 3 + 1] - eye.y) ** 2 + (p[i * 3 + 2] - eye.z) ** 2;
-      return d2 < near2 ? 0 : d2 < shadow2 ? 1 : d2 < max2 ? 2 : -1;
-    });
+    this.shadowEye.copy(shadowCenter);
+    this.sort(eye, lodDistance ** 2, shadowCenter, Math.max(0, shadowReach) ** 2);
   }
 
-  /** `level` gives 0 (near), 1 (far), 2 (far without shadow) or -1 (not drawn) per instance. */
-  private fill(level: (i: number) => number) {
-    const counts = [0, 0, 0];
-    for (let i = 0; i < this.items.length; i++) {
-      const l = level(i);
-      if (l < 0) continue;
-      const { matrix, tint } = this.levels[l];
-      const k = counts[l]++;
-      const it = this.items[i];
-      it.m.toArray(matrix.array, k * 16);
-      const c = it.c;
-      tint.array[k * 3] = c ? c.r : 1; tint.array[k * 3 + 1] = c ? c.g : 1; tint.array[k * 3 + 2] = c ? c.b : 1;
-    }
-    this.levels.forEach(({ matrix, tint, meshes }, level) => {
-      const n = counts[level];
-      if (n) {
-        matrix.clearUpdateRanges(); matrix.addUpdateRange(0, n * 16); matrix.needsUpdate = true;
-        tint.clearUpdateRanges(); tint.addUpdateRange(0, n * 3); tint.needsUpdate = true;
+  private sort(eye: THREE.Vector3, near2: number, shadow: THREE.Vector3, shadow2: number) {
+    const max2 = this.maxDistance ** 2, p = this.pos, level = this.level;
+    for (const { start, end, state } of this.spans) {
+      if (!(state & SORTED)) { level.fill(state ? 2 : -1, start, end); continue; }
+      for (let i = start; i < end; i++) {
+        const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2];
+        const d2 = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2;
+        const shades = (x - shadow.x) ** 2 + (y - shadow.y) ** 2 + (z - shadow.z) ** 2 < shadow2;
+        level[i] = d2 >= max2 || !(shades || state & SEEN) ? -1 : d2 < near2 ? 0 : shades ? 1 : 2;
       }
-      for (const m of meshes) { m.count = n; m.visible = n > 0; }
-    });
+    }
+    this.write(0, this.pack(0, 0, 0));
+    this.shadowCount = this.pack(1, 1, 0);
+    this.write(1, this.pack(1, 2, this.shadowCount));
+    for (const m of this.far) m.castShadow = this.shadowCount > 0;
+  }
+
+  /** Appends the instances marked `mark` to a level's buffers from slot k on; returns the next free slot. */
+  private pack(to: number, mark: number, k: number) {
+    const { matrix, tint } = this.levels[to];
+    for (const { start, end, state } of this.spans) {
+      if (!state) continue;
+      for (let i = start; i < end; i++) {
+        if (this.level[i] !== mark) continue;
+        const { m, c } = this.items[i];
+        m.toArray(matrix.array, k * 16);
+        tint.array[k * 3] = c ? c.r : 1; tint.array[k * 3 + 1] = c ? c.g : 1; tint.array[k * 3 + 2] = c ? c.b : 1;
+        k++;
+      }
+    }
+    return k;
+  }
+
+  private write(level: number, n: number) {
+    const { matrix, tint, meshes } = this.levels[level];
+    if (n) {
+      matrix.clearUpdateRanges(); matrix.addUpdateRange(0, n * 16); matrix.needsUpdate = true;
+      tint.clearUpdateRanges(); tint.addUpdateRange(0, n * 3); tint.needsUpdate = true;
+    }
+    for (const m of meshes) { m.count = n; m.visible = n > 0; }
   }
 
   dispose() {

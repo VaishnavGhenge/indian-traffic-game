@@ -1,5 +1,6 @@
+import { FramePacer, physicsSteps } from './FramePacer';
 import { setupRaceDisplay } from './RaceDisplay';
-import { pointsTable, setupJoinForm, updateTower } from './RaceUI2D';
+import { pointsTable, setText, setupJoinForm, updateTower } from './RaceUI2D';
 import { RaceDirector, preciseTime, finishMargin } from './RaceDirector';
 import { mapOffset } from './RoadSections';
 import { canEditRoom, showRoomSetting } from './RoomSettings';
@@ -1760,7 +1761,7 @@ function updateIntegrity(value = integrity): void {
     pip.classList.toggle('crit', active && pct <= 30);
   });
   if (hudBodyPct) {
-    hudBodyPct.textContent = `${pct}%`;
+    setText(hudBodyPct, `${pct}%`);
     hudBodyPct.classList.toggle('warn', pct <= 60 && pct > 30);
     hudBodyPct.classList.toggle('crit', pct <= 30);
   }
@@ -1922,6 +1923,12 @@ function startRun(): void {
   endScreen.classList.add('hidden');
   hud.classList.remove('hidden');
   state = 'playing';
+  pacer.reset();
+  lastMinimapAt = 0;
+  hudCache.dist = hudCache.routeW = hudCache.notice = hudCache.clock = hudCache.score = hudCache.speed = hudCache.gear = hudCache.rpmW = hudCache.sweep = hudCache.navDest = '';
+  hudCache.noticeHidden = landmarkNotice.classList.contains('hidden');
+  hudCache.warn = clockChip.classList.contains('clock-warn');
+  hudCache.crit = clockChip.classList.contains('clock-crit');
   showKeyHints();
 }
 
@@ -2277,8 +2284,8 @@ function clearControls(): void {
   resetTouchControls();
 }
 window.addEventListener('blur', () => { clearControls(); pauseSolo(); });
-window.addEventListener('resize', () => overhead.resize());
-new ResizeObserver(() => overhead.resize()).observe(canvas);
+window.addEventListener('resize', () => { endScreenSettled = false; overhead.resize(); });
+new ResizeObserver(() => { endScreenSettled = false; overhead.resize(); }).observe(canvas);
 
 const touchControls = document.getElementById('touch-controls')!;
 const touchAuto = document.getElementById('touch-auto') as HTMLButtonElement;
@@ -2551,6 +2558,17 @@ sim.reset(selectedDiff, false);
 let nearbyTraffic = 0;
 let lastTrafficSample = 0;
 let lastTime = performance.now();
+let endScreenSettled = false;
+const pacer = new FramePacer(() => touchUI);
+/** 0 once the minimap is cleared. */
+let lastMinimapAt = 0;
+const MINIMAP_MS = 50;
+const ATTRACT_MIN_MS = 31;
+const navDestEl = document.querySelector<HTMLElement>('.nav-dest')!;
+const hudCache = {
+  dist: '', routeW: '', notice: '', noticeHidden: true,
+  clock: '', warn: false, crit: false, score: '', speed: '', gear: '', rpmW: '', sweep: '', navDest: '',
+};
 // The setup screen shows a race that drives itself, inside the poster area.
 const poster = document.querySelector<HTMLElement>('.race-poster')!;
 const canvasSlot = document.createComment('game canvas');
@@ -2570,7 +2588,9 @@ function placeCanvas(menu: boolean): void {
 }
 function runAttract(now: number): void {
   placeCanvas(true);
+  if (picker.open || settings.open || careerDialog.open) return;
   if (!canvas.clientWidth || !canvas.clientHeight) return;
+  if (attract && attractAt > 0 && now - attractAt < ATTRACT_MIN_MS) return;
   attract ??= new AttractRun(sim.course, sim.sky, demoRide());
   const dt = Math.min(0.1, Math.max(0, (now - attractAt) / 1000));
   attractAt = now;
@@ -2582,7 +2602,7 @@ function runAttract(now: number): void {
     }
     while (attract.elapsed < 5) attract.step(1 / 60);
   } else {
-    const steps = Math.ceil(dt * 60);
+    const steps = physicsSteps(dt);
     for (let i = 0; i < steps; i++) attract.step(dt / steps);
   }
   // The player's saved view stays as it is. The menu always watches from behind.
@@ -2591,8 +2611,10 @@ function runAttract(now: number): void {
   overhead.showMirror = false;
   overhead.showNames = false;
   overhead.opening = 0;
+  overhead.skipAdapt = true;
   canvas.style.opacity = String(1 - attract.dim);
   overhead.render(attract.sim, systemMotion.matches ? 0 : dt, now, attract.racers, false);
+  overhead.skipAdapt = false;
   overhead.setCamera(mode);
 }
 
@@ -2600,12 +2622,20 @@ function loop(now: number): void {
   requestAnimationFrame(loop);
   if (document.hidden || pauseDialog.open || (display.dialog.open && (!session || state === 'menu'))) return;
   if (state === 'menu' && !finalPose) {
+    endScreenSettled = false;
     lastTime = fpsWindowStart = now;
     fpsFrames = 0;
     runAttract(now);
     return;
   }
+  if (!pacer.due(now) && !overhead.replaying) return;
   placeCanvas(false);
+  if (state === 'playing' || overhead.replaying || session) {
+    endScreenSettled = false;
+  } else if (!endScreen.classList.contains('hidden') && sim.player.speed < 0.05 && sim.sparks.length === 0) {
+    if (endScreenSettled) { lastTime = now; return; }
+    endScreenSettled = true;
+  }
   if (session && state === 'playing') probePing(now);
   // Bound catch-up after a long stall. Never simulate time spent in the countdown.
   const from = session && state === 'playing' && now >= countdownAt ? Math.max(lastTime, countdownAt) : lastTime;
@@ -2646,7 +2676,7 @@ function loop(now: number): void {
   if (isPlaying) {
     if (session) stepLanInterpolation(dt, now);
     // Run collisions and scoring for every physics step, then update audio/HUD/replay once per frame.
-    const steps = Math.max(1, Math.ceil(dt * 60));
+    const steps = physicsSteps(dt);
     const step = dt / steps;
     for (let i = 1; i <= steps && state === 'playing'; i++) {
       const stepNow = now - (steps - i) * step * 1000;
@@ -2662,39 +2692,52 @@ function loop(now: number): void {
     }
     const { gear, rpmNorm } = sim.player;
     const kmh = sim.player.speed * 3.6;
-    // Update HUD
+    // Update HUD (dirty-checked to avoid redundant style/layout work each frame)
     const remKm = Math.max(0, (sim.roadLength - sim.player.s) / 1000);
-    hudDist.textContent = remKm.toFixed(2);
-    routeFill.style.width = `${Math.min(100, Math.max(0, (sim.player.s / sim.roadLength) * 100)).toFixed(1)}%`;
+    const distStr = remKm.toFixed(2);
+    if (hudCache.dist !== distStr) { hudCache.dist = distStr; setText(hudDist, distStr); }
+    const routeW = `${Math.min(100, Math.max(0, (sim.player.s / sim.roadLength) * 100)).toFixed(1)}%`;
+    if (hudCache.routeW !== routeW) { hudCache.routeW = routeW; routeFill.style.width = routeW; }
     while (nextLmIdx < markers.length && sim.player.s >= markers[nextLmIdx].s) {
       markers[nextLmIdx++].el.classList.add('passed');
     }
     const nextLm = markers[nextLmIdx];
     const lmRem = nextLm ? nextLm.s - sim.player.s : Infinity;
     const bend = sim.bendNotice;
+    let notice = '';
     if (sim.speedZone) {
-      landmarkNotice.textContent = sim.speedZone === 'SERVICE' ? 'SERVICE · 48 km/h' : 'SHOULDER · 66 km/h';
-      landmarkNotice.classList.remove('hidden');
+      notice = sim.speedZone === 'SERVICE' ? 'SERVICE · 48 km/h' : 'SHOULDER · 66 km/h';
     } else if (bend) {
-      landmarkNotice.textContent = bend;
-      landmarkNotice.classList.remove('hidden');
+      notice = bend;
     } else if (lmRem <= 240) {
-      landmarkNotice.textContent = `${nextLm.name} · ${Math.ceil(lmRem / 25) * 25} m`;
-      landmarkNotice.classList.remove('hidden');
-    } else {
+      notice = `${nextLm.name} · ${Math.ceil(lmRem / 25) * 25} m`;
+    }
+    if (notice) {
+      if (hudCache.notice !== notice) { hudCache.notice = notice; setText(landmarkNotice, notice); }
+      if (hudCache.noticeHidden) { hudCache.noticeHidden = false; landmarkNotice.classList.remove('hidden'); }
+    } else if (!hudCache.noticeHidden) {
+      hudCache.noticeHidden = true;
       landmarkNotice.classList.add('hidden');
     }
 
-    hudClock.textContent = formatTime(session || rivals ? elapsed : timeLeft);
-    clockChip.classList.toggle('clock-warn', !session && !rivals && timeLeft <= 15 && timeLeft > 7);
-    clockChip.classList.toggle('clock-crit', !session && !rivals && timeLeft <= 7);
-    hudScore.textContent = Math.round(score).toLocaleString();
-    hudSpeed.textContent = String(Math.round(Math.abs(sim.player.vLong) * 3.6));
-    hudGear.textContent = sim.player.reverse ? 'R' : String(gear);
-    hudRpm.style.width = `${Math.round(rpmNorm * 100)}%`;
+    const clockStr = formatTime(session || rivals ? elapsed : timeLeft);
+    if (hudCache.clock !== clockStr) { hudCache.clock = clockStr; setText(hudClock, clockStr); }
+    const warn = !session && !rivals && timeLeft <= 15 && timeLeft > 7;
+    if (hudCache.warn !== warn) { hudCache.warn = warn; clockChip.classList.toggle('clock-warn', warn); }
+    const crit = !session && !rivals && timeLeft <= 7;
+    if (hudCache.crit !== crit) { hudCache.crit = crit; clockChip.classList.toggle('clock-crit', crit); }
+    const scoreStr = Math.round(score).toLocaleString();
+    if (hudCache.score !== scoreStr) { hudCache.score = scoreStr; setText(hudScore, scoreStr); }
+    const speedStr = String(Math.round(Math.abs(sim.player.vLong) * 3.6));
+    if (hudCache.speed !== speedStr) { hudCache.speed = speedStr; setText(hudSpeed, speedStr); }
+    const gearStr = sim.player.reverse ? 'R' : String(gear);
+    if (hudCache.gear !== gearStr) { hudCache.gear = gearStr; setText(hudGear, gearStr); }
+    const rpmW = `${Math.round(rpmNorm * 100)}%`;
+    if (hudCache.rpmW !== rpmW) { hudCache.rpmW = rpmW; hudRpm.style.width = rpmW; }
     const dialMax = sim.spec.maxSpeedKmh;
     const sweepDeg = Math.min(246, (kmh / dialMax) * 246);
-    speedDial.style.setProperty('--speed-sweep', `${sweepDeg.toFixed(1)}deg`);
+    const sweepStr = `${(Math.round(sweepDeg * 2) / 2).toFixed(1)}deg`;
+    if (hudCache.sweep !== sweepStr) { hudCache.sweep = sweepStr; speedDial.style.setProperty('--speed-sweep', sweepStr); }
 
     if (toastTimer > 0) {
       toastTimer -= dt;
@@ -2709,56 +2752,63 @@ function loop(now: number): void {
   let activeGhost: Racer | false | undefined = false;
   if (!session && state === 'playing') {
     visible = rivals?.cars.filter(c => c.racer.status === 'racing').map(c => c.racer) ?? [];
-    if (rivals) document.querySelector('.nav-dest')!.textContent = ordinal(rivals.place(sim.player.s)) + ' / 4';
+    if (rivals) {
+      const dest = ordinal(rivals.place(sim.player.s)) + ' / 4';
+      if (hudCache.navDest !== dest) { hudCache.navDest = dest; setText(navDestEl, dest); }
+    }
     activeGhost = ghostCheck.checked && career.ghost(eventKey, elapsed);
     if (activeGhost) visible.push(activeGhost);
   }
   if (state === 'playing' && !overhead.replaying) {
-    const code = (name: string, fallback: string) =>
-      name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || fallback;
-    const mapRacers: MinimapRacer[] = [
-      { id: 'self', label: 'YOU', s: sim.player.s, color: '#ffd144', isSelf: true, slot: session?.room.racers.find(r => r.number === session?.room.number)?.gridSlot, status: session ? raceStatus : 'racing' },
-    ];
-    if (session) {
-      for (const peer of peers) {
-        mapRacers.push({
-          id: `p${peer.number}`, name: peer.name,
-          label: /^Driver \d+$/.test(peer.name) ? `D${peer.number}` : code(peer.name, `D${peer.number}`),
-          s: peer.place ? sim.roadLength : peer.pose?.s ?? gridPosition(peer.gridSlot ?? peer.number - 1).s,
-          place: peer.place, slot: peer.gridSlot,
-          color: DRIVER_COLORS[(peer.number - 1) % DRIVER_COLORS.length],
-          status: peer.status,
+    if (now - lastMinimapAt >= MINIMAP_MS) {
+      lastMinimapAt = now;
+      const code = (name: string, fallback: string) =>
+        name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || fallback;
+      const mapRacers: MinimapRacer[] = [
+        { id: 'self', label: 'YOU', s: sim.player.s, color: '#ffd144', isSelf: true, slot: session?.room.racers.find(r => r.number === session?.room.number)?.gridSlot, status: session ? raceStatus : 'racing' },
+      ];
+      if (session) {
+        for (const peer of peers) {
+          mapRacers.push({
+            id: `p${peer.number}`, name: peer.name,
+            label: /^Driver \d+$/.test(peer.name) ? `D${peer.number}` : code(peer.name, `D${peer.number}`),
+            s: peer.place ? sim.roadLength : peer.pose?.s ?? gridPosition(peer.gridSlot ?? peer.number - 1).s,
+            place: peer.place, slot: peer.gridSlot,
+            color: DRIVER_COLORS[(peer.number - 1) % DRIVER_COLORS.length],
+            status: peer.status,
+          });
+        }
+        for (const r of session.room.departedFinishers ?? []) {
+          mapRacers.push({ id: 'fin' + r.place, label: code(r.name, 'FIN'), name: r.name, s: sim.roadLength,
+            color: DRIVER_COLORS[(r.number - 1) % DRIVER_COLORS.length], status: 'finished', place: r.place });
+        }
+      } else if (rivals) {
+        const finishOrder = rivals.cars.some(c => c.racer.status === 'finished') ? rivals.positionOrder : undefined;
+        rivals.cars.forEach((c, idx) => {
+          mapRacers.push({
+            id: `r${idx}`, name: c.driver.name,
+            place: finishOrder && c.racer.status === 'finished' ? finishOrder.indexOf(c) + 1 : undefined,
+            label: code(c.driver.name, `R${idx + 1}`),
+            s: c.racer.status === 'finished' ? sim.roadLength : c.body.s,
+            color: DRIVER_COLORS[idx % DRIVER_COLORS.length],
+            status: c.racer.status,
+          });
         });
       }
-      for (const r of session.room.departedFinishers ?? []) {
-        mapRacers.push({ id: 'fin' + r.place, label: code(r.name, 'FIN'), name: r.name, s: sim.roadLength,
-          color: DRIVER_COLORS[(r.number - 1) % DRIVER_COLORS.length], status: 'finished', place: r.place });
-      }
-    } else if (rivals) {
-      const finishOrder = rivals.cars.some(c => c.racer.status === 'finished') ? rivals.positionOrder : undefined;
-      rivals.cars.forEach((c, idx) => {
+      if (activeGhost) {
         mapRacers.push({
-          id: `r${idx}`, name: c.driver.name,
-          place: finishOrder && c.racer.status === 'finished' ? finishOrder.indexOf(c) + 1 : undefined,
-          label: code(c.driver.name, `R${idx + 1}`),
-          s: c.racer.status === 'finished' ? sim.roadLength : c.body.s,
-          color: DRIVER_COLORS[idx % DRIVER_COLORS.length],
-          status: c.racer.status,
+          id: 'ghost',
+          label: 'GST',
+          s: activeGhost.pose?.s ?? 0,
+          color: '#cfc8b8',
+          isGhost: true,
+          status: 'racing',
         });
-      });
+      }
+      minimap.update(mapRacers);
     }
-    if (activeGhost) {
-      mapRacers.push({
-        id: 'ghost',
-        label: 'GST',
-        s: activeGhost.pose?.s ?? 0,
-        color: '#cfc8b8',
-        isGhost: true,
-        status: 'racing',
-      });
-    }
-    minimap.update(mapRacers);
-  } else {
+  } else if (lastMinimapAt) {
+    lastMinimapAt = 0;
     minimap.update([]);
   }
   overhead.showMirror = state === 'playing' && display.prefs.mirror;
@@ -2840,7 +2890,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
     sim.player.draftCharge = Math.min(1, sim.player.draftCharge + dt * 0.9);
     if (isLastStep) {
       hudDraftTag.classList.remove('hidden');
-      hudDraftTag.textContent = sim.player.draftCharge >= 0.7 ? 'PULL OUT!' : 'DRAFT';
+      setText(hudDraftTag, sim.player.draftCharge >= 0.7 ? 'PULL OUT!' : 'DRAFT');
     }
   } else {
     if (sim.player.draftCharge >= 0.7 && sim.player.boostTimer <= 0) {
@@ -2856,7 +2906,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
     if (isLastStep) {
       if (sim.player.boostTimer > 0) {
         hudDraftTag.classList.remove('hidden');
-        hudDraftTag.textContent = `BOOST ${sim.player.boostTimer.toFixed(1)}s`;
+        setText(hudDraftTag, `BOOST ${sim.player.boostTimer.toFixed(1)}s`);
       } else {
         hudDraftTag.classList.add('hidden');
       }
@@ -2866,7 +2916,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
     speedDial.classList.toggle('boosting', sim.player.boostTimer > 0);
     if (sim.recovery > .1 && !sim.speedZone && sim.player.boostTimer <= 0 && !sim.player.reverse && !res.isDrafting) {
       hudDraftTag.classList.remove('hidden');
-      hudDraftTag.textContent = 'CATCH UP';
+      setText(hudDraftTag, 'CATCH UP');
     }
   }
 
@@ -2899,7 +2949,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
     if (!session && !rivals) timeLeft += bonusSec;
     score += pts;
     sound.playChime(1 + combo * 0.08);
-    hudCombo.textContent = `×${combo}`;
+    setText(hudCombo, `×${combo}`);
     hudCombo.classList.remove('hidden');
     const reward = session || rivals ? `+${pts} pts` : `+${bonusSec.toFixed(1)}s`;
     showToast(`${dbl ? 'DOUBLE SQUEEZE' : 'NEAR MISS'} ×${combo} · ${reward}`);

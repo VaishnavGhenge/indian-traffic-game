@@ -288,6 +288,9 @@ class Batch {
   private matrix!: THREE.InstancedBufferAttribute;
   private data!: THREE.InstancedInterleavedBuffer;
   count = 0;
+  /** Instances at the front of the buffers that can shade the sun's shadow square; the shadow pass draws only these. */
+  private casters = 0;
+  private shadowCount = 0;
   private cap = 0;
 
   constructor(private readonly parent: THREE.Object3D, private readonly parts: VehiclePart[], private readonly rig: Rig,
@@ -324,13 +327,16 @@ class Batch {
       } else {
         // Solid vehicles cast and receive sun shadows (blended parts only receive); ghosts do neither.
         const mesh = add(this.materials.for(part.look, this.rig, false), 0);
-        mesh.castShadow = !blended;
+        mesh.userData.casts = !blended;
+        let all = 0;
+        mesh.onBeforeShadow = () => { all = mesh.count; mesh.count = this.shadowCount; };
+        mesh.onAfterShadow = () => { mesh.count = all; };
         mesh.receiveShadow = true;
       }
     }
   }
 
-  push(m: THREE.Matrix4, paint: THREE.Color, helmet: THREE.Color, jacket: THREE.Color, lamps: readonly number[], phase: number, shade: number, alpha: number) {
+  push(m: THREE.Matrix4, paint: THREE.Color, helmet: THREE.Color, jacket: THREE.Color, lamps: readonly number[], phase: number, shade: number, alpha: number, casts = true) {
     if (this.count >= this.cap) {
       const n = this.count;
       const matrices = this.matrix.array.slice(0, n * 16), data = this.data.array.slice(0, n * STRIDE);
@@ -346,10 +352,24 @@ class Batch {
     d[o + 4] = helmet.r; d[o + 5] = helmet.g; d[o + 6] = helmet.b; d[o + 7] = alpha;
     d[o + 8] = jacket.r; d[o + 9] = jacket.g; d[o + 10] = jacket.b; d[o + 11] = phase;
     d[o + 12] = lamps[0]; d[o + 13] = lamps[1]; d[o + 14] = lamps[2]; d[o + 15] = lamps[3];
+    if (casts) this.swap(i, this.casters++);
+  }
+
+  private swap(i: number, j: number) {
+    if (i === j) return;
+    for (const [a, size] of [[this.matrix.array, 16], [this.data.array, STRIDE]] as const) {
+      for (let k = 0; k < size; k++) { const t = a[i * size + k]; a[i * size + k] = a[j * size + k]; a[j * size + k] = t; }
+    }
   }
 
   flush() {
-    for (const m of this.meshes) { m.count = this.count; m.visible = this.count > 0; }
+    for (const m of this.meshes) {
+      m.count = this.count;
+      m.visible = this.count > 0;
+      m.castShadow = m.userData.casts === true && this.casters > 0;
+    }
+    this.shadowCount = this.casters;
+    this.casters = 0;
     if (!this.count) return;
     for (const [a, size] of [[this.matrix, 16], [this.data, STRIDE]] as const) {
       a.clearUpdateRanges();
@@ -401,9 +421,13 @@ export class VehicleLayer {
   private c3 = new THREE.Color();
   private grey = new THREE.Color();
   private lamps = [0, 0, 0, 0];
+  private cullSphere = new THREE.Sphere();
   night = false;
   /** Camera position and the distance beyond which vehicles use their far model; set per frame. */
   readonly eye = new THREE.Vector3();
+  readonly shadowCenter = new THREE.Vector3();
+  shadowReach = Infinity;
+  frustum?: THREE.Frustum;
   lodDistance = Infinity;
   /** See LOD_PIXELS_PER_METRE. */
   lodPixels = LOD_PIXELS_PER_METRE;
@@ -421,15 +445,19 @@ export class VehicleLayer {
     this.shadows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
       map: contactShadowTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
     }), 256);
+    this.shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.shadows.frustumCulled = false;
     this.shadows.renderOrder = 1;
     this.beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, -.5), new THREE.MeshBasicMaterial({
       map: beamTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: '#fff2c4',
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
     }), 256);
+    this.beams.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.beams.frustumCulled = false;
     this.beams.renderOrder = 3;
     this.group.add(this.wheels, this.shadows, this.beams);
+    // Every mesh here stays at the origin; instances carry the positions.
+    this.group.updateMatrixWorld = () => {};
   }
 
   private asset(kind: TDVehicleKind) {
@@ -494,16 +522,27 @@ export class VehicleLayer {
     const model = this.asset(v.kind);
     const lift = v.lift ?? 0;
     frame.point(v.s, v.lateral, lift, this.p);
+    this.v.set(this.p[0], this.p[1], this.p[2]);
+    const radius = Math.max(spec.length, spec.width) * .75 + 1.5;
+    const ghost = v.alpha < .99;
+    const shadowLim = this.shadowReach + radius;
+    const inShadow = !ghost && this.shadowReach > 0 &&
+      (this.shadowReach === Infinity || this.v.distanceToSquared(this.shadowCenter) <= shadowLim * shadowLim);
+    let inView = true;
+    if (this.frustum) {
+      this.cullSphere.center.set(this.p[0], this.p[1] + spec.height * .5, this.p[2]);
+      this.cullSphere.radius = radius + (this.night || v.highBeam ? (v.beamRange ?? 10) : 0);
+      inView = this.frustum.intersectsSphere(this.cullSphere);
+      if (!inView && !inShadow) return;
+    }
     const yaw = frame.heading(v.s) + v.heading + (v.direction === -1 ? Math.PI : 0);
     const grade = (frame.surface(v.s + 1, v.lateral) - frame.surface(v.s - 1, v.lateral)) / 2;
     const pitch = Math.atan(grade) * v.direction + (v.pitch ?? 0);
     const roll = -(v.lean) + (v.roll ?? 0);
     this.e.set(pitch, -yaw, roll, 'YXZ');
     this.q.setFromEuler(this.e);
-    this.v.set(this.p[0], this.p[1], this.p[2]);
-    const far = !!model.far && this.v.distanceToSquared(this.eye) > this.lodDistance * this.lodDistance;
+    const far = !!model.far && (!inView || this.v.distanceToSquared(this.eye) > this.lodDistance * this.lodDistance);
     this.m.compose(this.v, this.q, this.sc.set(1, 1, 1));
-    const ghost = v.alpha < .99;
     const blinkOn = Math.floor(nowMs / 220) % 2 === 0;
     const lamps = this.lamps;
     lamps[0] = v.braking ? 1.2 : this.night ? .45 : .08;
@@ -512,7 +551,7 @@ export class VehicleLayer {
     lamps[3] = v.highBeam ? 1.4 : this.night ? 1 : .04;
     const phase = v.wheelPhase * .34;
     const set = this.batches(v.kind, ghost);
-    (far ? set.far! : set.near).push(this.m, this.c1.set(v.color), this.c2.set(v.helmet), this.c3.set(v.jacket), lamps, phase, v.shade, v.alpha);
+    (far ? set.far! : set.near).push(this.m, this.c1.set(v.color), this.c2.set(v.helmet), this.c3.set(v.jacket), lamps, phase, v.shade, v.alpha, inShadow);
 
     // Procedural wheels: steer the front ones, spin all of them. Loaded models turn their own.
     if (!model.far) {
@@ -531,7 +570,7 @@ export class VehicleLayer {
     }
 
     // Contact shadow under the footprint (lies on the surface, not on the wreck).
-    if (this.shadowCount < 256 && lift < 1.5) {
+    if (inView && this.shadowCount < 256 && lift < 1.5) {
       frame.point(v.s, v.lateral, .02, this.p);
       this.e.set(Math.atan(grade) * v.direction, -yaw, 0, 'YXZ');
       this.q.setFromEuler(this.e);
@@ -541,7 +580,7 @@ export class VehicleLayer {
     }
 
     // Headlight footprint on the road ahead at night or on high beam.
-    if ((this.night || v.highBeam) && this.beamCount < 256 && lift < .5) {
+    if (inView && (this.night || v.highBeam) && this.beamCount < 256 && lift < .5) {
       const range = v.beamRange ?? 10;
       const front = -spec.length / 2;
       this.v.set(0, .03 - lift, front).applyMatrix4(this.m);
@@ -556,12 +595,30 @@ export class VehicleLayer {
     for (const map of [this.solid, this.ghost]) for (const b of map.values()) { b.near.flush(); b.far?.flush(); }
     this.wheels.count = this.wheelCount;
     this.wheels.visible = this.wheelCount > 0;
-    this.wheels.instanceMatrix.needsUpdate = true;
-    if (this.wheels.instanceColor) this.wheels.instanceColor.needsUpdate = true;
+    if (this.wheelCount > 0) {
+      this.wheels.instanceMatrix.clearUpdateRanges();
+      this.wheels.instanceMatrix.addUpdateRange(0, this.wheelCount * 16);
+      this.wheels.instanceMatrix.needsUpdate = true;
+      if (this.wheels.instanceColor) {
+        this.wheels.instanceColor.clearUpdateRanges();
+        this.wheels.instanceColor.addUpdateRange(0, this.wheelCount * 3);
+        this.wheels.instanceColor.needsUpdate = true;
+      }
+    }
     this.shadows.count = this.shadowCount;
-    this.shadows.instanceMatrix.needsUpdate = true;
+    this.shadows.visible = this.shadowCount > 0;
+    if (this.shadowCount > 0) {
+      this.shadows.instanceMatrix.clearUpdateRanges();
+      this.shadows.instanceMatrix.addUpdateRange(0, this.shadowCount * 16);
+      this.shadows.instanceMatrix.needsUpdate = true;
+    }
     this.beams.count = this.beamCount;
-    this.beams.instanceMatrix.needsUpdate = true;
+    this.beams.visible = this.beamCount > 0;
+    if (this.beamCount > 0) {
+      this.beams.instanceMatrix.clearUpdateRanges();
+      this.beams.instanceMatrix.addUpdateRange(0, this.beamCount * 16);
+      this.beams.instanceMatrix.needsUpdate = true;
+    }
     (this.beams.material as THREE.MeshBasicMaterial).opacity = this.night ? .55 : .3;
   }
 
