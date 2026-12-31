@@ -13,6 +13,7 @@ const PANORAMA: Record<Course, { file: string; horizon: number; sky: string; haz
   city: { file: 'city-skyline', horizon: .78, sky: '#7f9fbd', haze: '#d9b48f' },
   hills: { file: 'sahyadri', horizon: .49, sky: '#95b7cd', haze: '#c9c3a8' },
   coast: { file: 'coast-vista', horizon: .55, sky: '#8eb4cc', haze: '#cdd3c4' },
+  circuit: { file: 'city-skyline', horizon: .78, sky: '#7f9fbd', haze: '#d9b48f' },
 };
 
 const RADIUS = 1700;
@@ -253,6 +254,16 @@ export class Environment {
     this.hemi.intensity = night ? .55 : !skies ? (rainy ? 1.45 : 1.15) : rainy ? .45 : .35;
     this.sun.color.set(night ? '#8fa6d6' : rainy ? '#e6e9ec' : '#ffe2b8');
     this.sun.intensity = night ? .35 : rainy ? .9 : 2.9;
+    // The circuit races under floodlights.
+    if (this.course === 'circuit' && night) {
+      this.hemi.color.set('#cfdcf2'); this.hemi.groundColor.set('#3a3d42');
+      this.hemi.intensity = 1.9;
+      this.sun.color.set('#dfe8ff'); this.sun.intensity = .9;
+      this.envIntensity = .16;
+    }
+    const pools = this.pools?.material as THREE.MeshBasicMaterial | undefined;
+    pools?.color.set(this.course === 'circuit' ? '#c9d6ee' : '#ffbf63');
+    if (pools) pools.opacity = this.course === 'circuit' ? .16 : .42;
     // Night and overcast light is too flat to throw a readable shadow.
     this.sun.castShadow = this.shadows && !night && !rainy;
     if (this.glows) this.glows.visible = night;

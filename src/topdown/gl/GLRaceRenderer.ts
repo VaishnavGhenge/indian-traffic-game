@@ -3,6 +3,7 @@ import { context, float, mix, renderOutput, screenUV, texture, uniform, vec4 } f
 import type { PhotoFinish } from '../Highlights';
 import type { Pose, Racer } from '../LanProtocol';
 import { DRIVER_COLORS } from '../RaceGrid';
+import { lapGap } from '../Circuit';
 import { courses, type Course } from '../Courses';
 import { hairpinCurvature, sections } from '../RoadSections';
 import { drawBikeCockpit, drawCarCockpit, drawMirror, type CockpitState, type MirrorItem } from '../FirstPersonArt';
@@ -11,16 +12,21 @@ import { TopDownRenderer } from '../TopDownRenderer';
 import {
   TD_DIVIDER_X, TD_FORWARD_LANES, TD_MEDIAN_HALF, TD_PLAYER_SPECS, TD_VEHICLE_SPECS, type TDVehicleKind,
 } from '../TopDownTypes';
+import { CircuitWorld } from './CircuitWorld';
 import { displayColor, Environment, sprites } from './Environment';
 import type { PropAsset, PropName } from './PropAssets';
+import { RacingLine } from './RacingLine';
 import { ResolutionGovernor } from './ResolutionGovernor';
 import { Surfaces } from './Surfaces';
 import * as Tex from './Textures';
 import { VehicleLayer, type VehicleDraw } from './Vehicles';
 import { createWorldMaterials, World, type WorldMaterials } from './World';
 
-const FP_EYE: Partial<Record<TDVehicleKind, number>> = { swift: 1.14, i20: 1.08, creta: 1.3, fortuner: 1.48 };
-const ALL_KINDS = Object.keys(TD_VEHICLE_SPECS) as TDVehicleKind[];
+const FP_EYE: Partial<Record<TDVehicleKind, number>> = { swift: 1.14, i20: 1.08, creta: 1.3, fortuner: 1.48,
+  m5: 1.16, porsche: 1.02, gtr: 1.1, ferrari: .96, lambo: .92, f1: .82 };
+/** Never in traffic, so their models are only fetched when somebody drives one. */
+const SPORTS_CARS: readonly TDVehicleKind[] = ['m5', 'porsche', 'gtr', 'ferrari', 'lambo', 'f1'];
+const TRAFFIC_KINDS = (Object.keys(TD_VEHICLE_SPECS) as TDVehicleKind[]).filter(k => !SPORTS_CARS.includes(k));
 const VIEW_AHEAD = 650;
 const VIEW_BEHIND = 140;
 
@@ -52,6 +58,10 @@ export class GLRaceRenderer {
   replaying = false;
   showNames = true;
   showMirror = false;
+  /** Draw the best line round the circuit, coloured by how fast the car arrives. */
+  racingLine = true;
+  /** Lit lamps on the circuit's start gantry, 0 to 5. */
+  startLights = 0;
   compactHud = false;
   steadyCamera = false;
   skipAdapt = false;
@@ -74,6 +84,7 @@ export class GLRaceRenderer {
   private mats: WorldMaterials;
   private worlds = new Map<Course, World>();
   private world?: World;
+  private line?: RacingLine;
   private vehicles = new VehicleLayer();
   private sparks: THREE.Sprite;
   private sparkPos: THREE.InstancedBufferAttribute;
@@ -105,6 +116,7 @@ export class GLRaceRenderer {
   private lastStats = { calls: 0, triangles: 0, geometries: 0, textures: 0 };
   private shadowsOn = true;
   /** Loaded vehicle models: started after the first frame, see loadModels(). */
+  private sportsWanted: TDVehicleKind[] = [];
   private models = { state: 'idle' as 'idle' | 'loading' | 'done', loaded: [] as TDVehicleKind[], failed: [] as TDVehicleKind[], pending: 0 };
   /** Environment art (PBR textures, HDRI skies, roadside props), loaded after the first frame like the vehicles. */
   private art = {
@@ -154,7 +166,10 @@ export class GLRaceRenderer {
     this.scene.add(this.vehicles.group);
     // The scene never moves; left on, this re-derives every world matrix below it each frame.
     this.scene.matrixAutoUpdate = false;
-    this.vehicles.warm(ALL_KINDS);
+    this.vehicles.warm(TRAFFIC_KINDS);
+    this.vehicles.onFirstUse = kind => {
+      if (this.models.state === 'idle') this.sportsWanted.push(kind); else this.loadModels([kind]);
+    };
 
     const sparks = sprites(new Float32Array(3 * 256), {
       color: '#ffb347', size: .22, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -292,7 +307,7 @@ export class GLRaceRenderer {
   private worldFor(course: Course): World {
     let w = this.worlds.get(course);
     if (!w) {
-      w = new World(course, this.mats, this.aniso);
+      w = course === 'circuit' ? new CircuitWorld(course, this.mats, this.aniso) : new World(course, this.mats, this.aniso);
       if (this.art.state === 'done') w.useProps(this.art.props, this.billboardTexture());
       this.worlds.set(course, w);
       // Keep two courses at most: the menu race and the one being driven.
@@ -360,7 +375,9 @@ export class GLRaceRenderer {
     const focalPx = this.height * Math.min(this.dpr, 1.5) / (2 * Math.tan(this.camera.fov * Math.PI / 360));
     this.vehicles.lodDistance = focalPx / this.vehicles.lodPixels;
     world.cull(this.camera.position, this.vehicles.lodDistance, this.frustum, this.env.shadowCenter, this.env.shadowReach);
-    const near = (s: number) => s > focus.s - VIEW_BEHIND && s < focus.s + VIEW_AHEAD;
+    // Cars a lap apart can be side by side.
+    const gap = (s: number) => sim.circuit ? lapGap(s, focus.s) : s - focus.s;
+    const near = (s: number) => { const d = gap(s); return d > -VIEW_BEHIND && d < VIEW_AHEAD; };
     const blinkLit = true;
     for (const a of sim.agents) {
       if (!near(a.s) || (frame.onPass(a.s) && a.lateral > 0)) continue;
@@ -369,7 +386,7 @@ export class GLRaceRenderer {
     for (const r of peers) {
       const pose = r.pose;
       if (!pose || !near(pose.s)) continue;
-      if (fpv && pose === focus) continue;
+      if (fpv && pose === focus && focusKind !== 'f1') continue;
       const tint = r.number === 0 ? '#82eefe' : DRIVER_COLORS[(r.number - 1) % DRIVER_COLORS.length];
       const kind = r.kind ?? TD_PLAYER_SPECS[r.ride].kind;
       const d = this.reset(kind, tint, pose.s, pose.lateral);
@@ -378,27 +395,28 @@ export class GLRaceRenderer {
       d.helmet = tint; d.jacket = '#1e293b'; d.lean = pose.lean ?? 0;
       d.alpha = r.number === 0 ? .33 : pose === focus || (sim.solidRivals && r.status === 'racing') ? 1 : .64;
       d.shade = this.shadeAt(frame, pose.s, pose.lateral);
-      d.beamRange = 12;
+      d.beamRange = 12; d.hero = pose === focus;
       this.vehicles.add(frame, d, nowMs);
-      if (this.showNames && pose !== focus && pose.s - focus.s < (fpv ? 70 : 50) && pose.s > focus.s - 20) {
+      if (this.showNames && pose !== focus && gap(pose.s) < (fpv ? 70 : 50) && gap(pose.s) > -20) {
         const top = frame.point(pose.s, pose.lateral, this.vehicles.height(kind) + .5, this.p);
         this.vehicles.anchors.push({ x: top[0], y: top[1], z: top[2], tag: r.number === 0 ? 'PB' : r.name || 'P' + r.number, color: tint });
       }
     }
-    if (!(fpv && own)) {
+    if (!(fpv && own) || focusKind === 'f1') {
       const d = this.reset(p.kind, p.paint, p.s, p.lateral);
       d.heading = p.heading + p.spin; d.steer = p.steeringAngle; d.braking = p.braking; d.wheelPhase = p.wheelPhase;
       d.helmet = '#facc15'; d.jacket = '#1e293b'; d.lean = p.lean; d.highBeam = p.dipperOn;
       d.pitch = motion ? -p.bodyPitch * .025 : 0; d.roll = motion ? -p.bodyRoll * .03 : 0;
-      d.shade = this.shadeAt(frame, p.s, p.lateral); d.beamRange = 18;
+      d.shade = this.shadeAt(frame, p.s, p.lateral); d.beamRange = 18; d.hero = own;
       this.vehicles.add(frame, d, nowMs);
     }
     this.vehicles.end();
     this.updateEffects(frame, sim);
+    this.updateLine(world, sim, focus);
 
     const hud = this.drawHud(sim, peers, focus, own, focusKind, bike, fpv, touchRace, nowMs, inside, watched);
     this.present(hud);
-    if (this.ready && this.models.state === 'idle') this.loadModels();
+    if (this.ready && this.models.state === 'idle') this.loadModels([...TRAFFIC_KINDS, ...this.sportsWanted]);
     if (this.ready && this.art.state === 'idle') this.loadArt();
   }
 
@@ -440,25 +458,26 @@ export class GLRaceRenderer {
    * decoded and its pipelines compiled. Kinds without a file, or whose file fails,
    * keep the procedural model.
    */
-  private loadModels() {
-    this.models.state = 'loading';
-    import('./VehicleAssets').then(async ({ vehicleModelUrls, loadVehicleAsset }) => {
-      const urls = Object.entries(vehicleModelUrls()) as [TDVehicleKind, string][];
-      this.models.pending = urls.length;
-      await Promise.all(urls.map(async ([kind, url]) => {
-        try {
-          const asset = await loadVehicleAsset(url, this.aniso);
-          await this.compile(this.vehicles.preview(asset));
-          this.vehicles.useAsset(kind, asset);
-          this.models.loaded.push(kind);
-        } catch (e) {
-          console.warn(`Vehicle model ${kind} not loaded, keeping the built-in one.`, e);
-          this.models.failed.push(kind);
-        } finally {
-          this.models.pending--;
-        }
+  private loadModels(kinds: readonly TDVehicleKind[]) {
+    const m = this.models;
+    m.state = 'loading';
+    m.pending += kinds.length;
+    const each = (kind: TDVehicleKind, work: Promise<void>) => work.then(() => { m.loaded.push(kind); }, e => {
+      console.warn(`Vehicle model ${kind} not loaded, keeping the built-in one.`, e);
+      m.failed.push(kind);
+    }).finally(() => { if (--m.pending === 0) m.state = 'done'; });
+    const loader = import('./VehicleAssets');
+    for (const kind of kinds) {
+      each(kind, loader.then(async ({ vehicleModelUrls, loadVehicleAsset }) => {
+        const url = vehicleModelUrls()[kind];
+        if (!url) throw new Error('no model file');
+        const asset = await loadVehicleAsset(url, this.aniso);
+        // A full grid of Formula 1 cars would otherwise all wear the same colours.
+        if (kind === 'f1') for (const part of [...asset.parts, ...asset.mid ?? [], ...asset.far ?? []]) if (part.look?.map) part.look.livery = true;
+        await this.compile(this.vehicles.preview(asset));
+        this.vehicles.useAsset(kind, asset);
       }));
-    }, e => console.warn('Vehicle model loader unavailable.', e)).finally(() => { this.models.state = 'done'; });
+    }
   }
 
   /** Compiles a preview group for the scene pass, so new materials do not stall a frame. */
@@ -479,7 +498,7 @@ export class GLRaceRenderer {
     const d = this.draw;
     d.kind = kind; d.color = color; d.s = s; d.lateral = lateral; d.heading = 0; d.direction = 1; d.braking = false;
     d.blinker = 0; d.lean = 0; d.wheelPhase = 0; d.steer = 0; d.helmet = '#fff'; d.jacket = '#fff'; d.alpha = 1;
-    d.lift = 0; d.roll = 0; d.pitch = 0; d.highBeam = false; d.beamRange = 10; d.shade = 1;
+    d.lift = 0; d.roll = 0; d.pitch = 0; d.highBeam = false; d.beamRange = 10; d.shade = 1; d.hero = false;
     return d;
   }
 
@@ -586,13 +605,15 @@ export class GLRaceRenderer {
     const boost = !!player && player.boostTimer > 0 && motion;
     const targetF = Math.max(.62 * w, .6 * h) * (1 - rush * .05 - (boost ? .05 : 0));
     this.focal += (targetF - this.focal) * (snap ? 1 : 1 - Math.exp(-6 * dt));
-    const eyeH = bike ? 1.3 : FP_EYE[kind] ?? 1.14;
-    const eyeS = focus.s + (bike ? .2 : .1);
+    // Formula 1 is watched from the camera on the airbox, with the real car in the picture.
+    const pod = kind === 'f1';
+    const eyeH = bike ? 1.3 : pod ? 1.32 : FP_EYE[kind] ?? 1.14;
+    const eyeS = focus.s + (bike ? .2 : pod ? -.62 : .1);
     const yawVeh = player ? player.heading + player.spin * .5 : focus.heading;
     const aim = Math.max(-.55, Math.min(.55, yawVeh)) +
       (motion ? Math.atan(hairpinCurvature(frame.course, eyeS + 7) * Math.min(7, focus.speed * .35)) : 0);
     this.fpYaw += (aim - this.fpYaw) * (snap ? 1 : 1 - Math.exp(-14 * dt));
-    const seat = bike ? 0 : .36;
+    const seat = bike ? 0 : pod ? -.62 * Math.sin(yawVeh) : .36;
     const eye = frame.point(eyeS, focus.lateral + seat, eyeH, this.p);
     const yaw = frame.heading(eyeS) + this.fpYaw;
     const grade = Math.atan(frame.surface(eyeS + 4, focus.lateral) - frame.surface(eyeS - 1, focus.lateral)) / 5;
@@ -612,6 +633,15 @@ export class GLRaceRenderer {
   }
 
   // ------------------------------------------------------------------ effects
+
+  private updateLine(world: World, sim: TopDownSim, focus: Pose) {
+    if (world instanceof CircuitWorld) world.setStartLights(this.startLights);
+    const on = sim.circuit && this.racingLine && !this.replaying;
+    if (on && !this.line) this.scene.add((this.line = new RacingLine(world.frame)).mesh);
+    if (!this.line) return;
+    this.line.mesh.visible = on;
+    if (on) this.line.update(sim.speedPlan, focus.s, focus.speed);
+  }
 
   private updateEffects(frame: World['frame'], sim: TopDownSim) {
     const pos = this.sparkPos;
@@ -634,7 +664,7 @@ export class GLRaceRenderer {
     let k = 0;
     for (const mark of sim.skids) {
       if (k >= 512) break;
-      if (Math.abs(mark.s1 - this.camS) > 200) continue;
+      if (Math.abs(sim.circuit ? lapGap(mark.s1, this.camS) : mark.s1 - this.camS) > 200) continue;
       const a = frame.point(mark.s1, mark.lat1, .015, this.skidA);
       const b = frame.point(mark.s2, mark.lat2, .015, this.skidB);
       const len = Math.hypot(b[0] - a[0], b[2] - a[2]);
@@ -727,7 +757,7 @@ export class GLRaceRenderer {
         }
       }
     }
-    if (fpv) {
+    if (fpv && focusKind !== 'f1') {
       begin();
       const boosting = own && p.boostTimer > 0;
       if (boosting && motion) {
@@ -771,7 +801,7 @@ export class GLRaceRenderer {
       begin();
       const items: MirrorItem[] = [];
       const add = (kind: TDVehicleKind, color: string, s: number, lateral: number, rival: boolean) => {
-        const d = focus.s - s;
+        const d = sim.circuit ? lapGap(focus.s, s) : focus.s - s;
         if (d < 1.5 || d > 95 || (lateral < TD_DIVIDER_X) !== (focus.lateral < TD_DIVIDER_X)) return;
         const spec = TD_VEHICLE_SPECS[kind];
         items.push({ x: lateral - focus.lateral, d, w: spec.width, h: spec.height, color, lamps: this.env.night || inside, rival });

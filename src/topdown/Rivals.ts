@@ -4,24 +4,30 @@ import { wet } from './Courses';
 import type { Drive2DSim } from './Drive2DSim';
 import { contact, type Body, type Kick } from './HighwayContact';
 import type { Racer, Pose } from './LanProtocol';
-import { TD_FORWARD_LANES as lanes, TD_METRO_WORK_END, TD_METRO_WORK_START, TD_PLAYER_SPECS, TD_VEHICLE_SPECS } from './TopDownTypes';
+import { TD_FORWARD_LANES as lanes, TD_METRO_WORK_END, TD_METRO_WORK_START, TD_PLAYER_SPECS, TD_VEHICLE_SPECS, type TDPlayerRideId } from './TopDownTypes';
 
-const grid = [
+const grid: readonly Driver[] = [
   { name: 'Mira', ride: 'i20', pace: 41, gap: .56, patience: .62, lane: 2 },
   { name: 'Dev', ride: 'fortuner', pace: 35, gap: 1.01, patience: 1.3, lane: 0 },
   { name: 'Adi', ride: 'swift', pace: 37, gap: .79, patience: .85, lane: 1 },
-] as const;
+];
+export interface Driver { name: string; ride: TDPlayerRideId; pace: number; gap: number; patience: number; lane: number }
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
 export class Rivals {
-  cars = grid.map((driver, i) => {
+  readonly cars;
+  constructor(field = grid, start = (driver: Driver, i: number) => ({ s: i === 2 ? 9 : 16, lateral: lanes[driver.lane], speed: 15 })) {
+    this.cars = field.map((driver, i) => this.enter(driver, i, start(driver, i)));
+  }
+  private enter(driver: Driver, i: number, start: { s: number; lateral: number; speed: number }) {
     const spec = TD_PLAYER_SPECS[driver.ride], size = TD_VEHICLE_SPECS[spec.kind];
-    const pose: Pose = { s: i === 2 ? 9 : 16, lateral: lanes[driver.lane], speed: 15,
-      heading: 0, steeringAngle: 0, wheelPhase: 0, braking: false };
+    const pose: Pose = { ...start, heading: 0, steeringAngle: 0, wheelPhase: 0, braking: false };
     const racer: Racer = { name: driver.name, ride: driver.ride, number: i + 1, status: 'racing', host: false, ready: true, pose };
     const body: Body = { ...pose, vs: pose.speed, vl: 0, mass: spec.massKg, halfW: size.width * .46, halfL: size.length * .47 };
-    return { driver, body, racer, pose, target: Number(driver.lane), delay: 0, stun: 0 };
-  });
+    return { driver, body, racer, pose, target: driver.lane, delay: 0, stun: 0 };
+  }
+  /** Cars in the race, the player's included. */
+  get size() { return this.cars.length + 1; }
   get positionOrder() { return [...this.cars].sort((a,b) => (a.racer.timeMs ?? Infinity) - (b.racer.timeMs ?? Infinity) || b.body.s - a.body.s); }
   place(s: number) { return 1 + this.cars.filter(c => c.racer.timeMs !== undefined || c.body.s > s).length; }
 
@@ -33,7 +39,7 @@ export class Rivals {
       if (!this.cars.some(c => sim.roadLength - c.body.s < 15)) break;
       this.step(sim, 1/60, elapsed + i/60, true);
     }
-    const you: Racer = { number: 4, name: 'You', ride: sim.spec.id, kind: sim.player.kind,
+    const you: Racer = { number: this.size, name: 'You', ride: sim.spec.id, kind: sim.player.kind,
       host: false, ready: true, status: 'finished', timeMs: Math.round(crossing * 1000), pose: { ...sim.player } };
     return [...this.positionOrder.map(c => c.racer), you]
       .sort((a,b) => (a.timeMs ?? Infinity) - (b.timeMs ?? Infinity))
@@ -107,7 +113,7 @@ export class Rivals {
     sim.externalObstacles = active.filter(c => c.racer.status === 'racing').map(({body}) => ({ ...body, speed: body.vs }));
   }
 
-  private shove(car: Rivals['cars'][number], hit: Kick) {
+  protected shove(car: Rivals['cars'][number], hit: Kick) {
     const b = car.body;
     b.s += hit.ds;
     b.lateral += hit.dl;

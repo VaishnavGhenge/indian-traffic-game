@@ -135,7 +135,7 @@ def render(kind, out_dir, objs, paint_hex, bounds, res=(1200, 760), samples=48, 
     _ground(scene)
     # hide LOD1 in the previews
     for o in bpy.data.objects:
-        if o.name.startswith("LOD1"):
+        if o.name.startswith(("LOD1", "LOD2", "midwheel_")):
             o.hide_render = True
 
     size = Vector(bounds["size"])

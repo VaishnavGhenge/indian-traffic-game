@@ -41,6 +41,39 @@ const PROFILES: Record<TDPlayerRideId, EngineProfile> = {
     idleRpm: 1150, redlineRpm: 8200, firing: [1, 0.72, 0.96, 0.79], pulseDecay: 0.022,
     resonanceHz: 510, resonanceDb: 5, cutoffHz: 1700, level: 0.18, turbo: 1,
   },
+  // Twin-turbo V8 with a low cross-plane burble.
+  m5: {
+    clip: 'turbo', idleRate: .5,
+    idleRpm: 750, redlineRpm: 7200, firing: [1, 0.7, 0.94, 0.88, 0.72, 1, 0.8, 0.92], pulseDecay: 0.02,
+    resonanceHz: 210, resonanceDb: 5.5, cutoffHz: 1350, level: 0.175, turbo: 0.55,
+  },
+  // Flat six that sings to 9,000 rpm, no turbo.
+  porsche: {
+    clip: 'boxer', idleRate: .6,
+    idleRpm: 900, redlineRpm: 9000, firing: [1, 0.92, 0.97, 0.9, 0.98, 0.93], pulseDecay: 0.018,
+    resonanceHz: 560, resonanceDb: 5, cutoffHz: 2100, level: 0.17, turbo: 0,
+  },
+  gtr: {
+    clip: 'turbo', idleRate: .48,
+    idleRpm: 850, redlineRpm: 7100, firing: [1, 0.84, 0.95, 0.82, 0.96, 0.86], pulseDecay: 0.02,
+    resonanceHz: 330, resonanceDb: 5, cutoffHz: 1500, level: 0.175, turbo: 0.85,
+  },
+  ferrari: {
+    clip: 'turbo', idleRate: .5,
+    idleRpm: 950, redlineRpm: 8000, firing: [1, 0.96, 0.98, 0.95, 0.99, 0.96, 0.98, 0.95], pulseDecay: 0.014,
+    resonanceHz: 620, resonanceDb: 5, cutoffHz: 2200, level: 0.175, turbo: 0.4,
+  },
+  // Naturally aspirated V12.
+  lambo: {
+    clip: 'turbo', idleRate: .52,
+    idleRpm: 900, redlineRpm: 8700, firing: [1, 0.97, 0.99, 0.96, 0.98, 0.97, 1, 0.96, 0.99, 0.97, 0.98, 0.96], pulseDecay: 0.011,
+    resonanceHz: 700, resonanceDb: 5, cutoffHz: 2500, level: 0.175, turbo: 0,
+  },
+  f1: {
+    clip: 'turbo', idleRate: .4,
+    idleRpm: 3500, redlineRpm: 12500, firing: [1, 0.94, 0.98, 0.93, 0.97, 0.95], pulseDecay: 0.014,
+    resonanceHz: 820, resonanceDb: 5.5, cutoffHz: 2800, level: 0.17, turbo: 0.7,
+  },
   // One firing pulse every two crank revolutions gives the bike its thump.
   pulsar: {
     clip: 'bike', idleRate: .86,

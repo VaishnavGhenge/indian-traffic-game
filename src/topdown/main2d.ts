@@ -12,6 +12,9 @@ import { loadChoices, saveChoices, type Camera2D } from './Preferences';
 import { RaceMinimap, type MinimapRacer } from './RaceMinimap';
 import { AttractRun } from './Attract';
 import { Rivals } from './Rivals';
+import { LAP, lapAt, lapDistance, LAPS, LINE_AT } from './Circuit';
+import { CircuitRivals, PLAYER_SLOT } from './CircuitRivals';
+import { lampsAt, LapPanel, StartLights } from './CircuitHud';
 import '../style.css';
 import '../race2d.css';
 import '../setup2d.css';
@@ -54,6 +57,10 @@ import {
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const screenFlash = document.getElementById('screen-flash');
 const countdownBanner = document.getElementById('countdown-banner')!;
+const countdownValue = document.getElementById('countdown-value')!;
+const lampRow = countdownBanner.querySelector('.start-lights')!;
+const lapPanel = new LapPanel(document.getElementById('lap-panel')!);
+const startLights = new StartLights();
 const startScreen = document.getElementById('start-screen')!;
 const hud = document.getElementById('hud')!;
 const endScreen = document.getElementById('end-screen')!;
@@ -143,6 +150,7 @@ let selectedDiff: TDDifficulty = savedChoices.difficulty ?? 'moderate';
 const handlingBtns = document.querySelectorAll<HTMLButtonElement>('#handling-buttons .seg-btn');
 /** The player's own solo choice. Multiplayer rooms override it without saving. */
 let soloHandling: TDHandling = savedChoices.handling ?? 'easy';
+let soloLaps = savedChoices.laps ?? LAPS;
 const sim = new Drive2DSim(selectedRide);
 const overhead = createRaceRenderer(canvas);
 /** The self-driving race behind the setup screen. Created on the first menu frame. */
@@ -245,7 +253,7 @@ function syncRules(room: RoomView) {
   sprint.disabled=recovery.disabled=!canEditRoom(room);
   championship.disabled=!canEditRoom(room) || !!(series?.heat && !series.completed);
   board.textContent = (room.publicRace ? 'Public race · ' : room.host ? '' : 'Set by host · ') +
-    (room.sprint ? '2 km sprint' : 'Full route') + (room.playerContact ? ' · Contact' : ' · Ghosts') +
+    (sim.circuit ? sim.sprint ? '1 lap' : LAPS + ' laps' : room.sprint ? '2 km sprint' : 'Full route') + (room.playerContact ? ' · Contact' : ' · Ghosts') +
     (room.catchUp === false ? ' · No catch-up' : '') + (series ? ' · Championship' : '');
   if (series?.standings.length) {
     board.append(seriesTable(room, series.completed ? 'Final standings' : 'Next race ' + (series.heat + 1) + '/3'));
@@ -735,6 +743,8 @@ let soloCar: string = savedSoloCar && (
   (Object.prototype.hasOwnProperty.call(specials, savedSoloCar) && career.data.owned.includes(savedSoloCar))
 ) ? savedSoloCar : selectedRide;
 let rivals: Rivals | undefined;
+/** A solo run against the clock. Races and laps of the circuit have no time limit. */
+let timed = false;
 let eventKey = '';
 let tour = false;
 for (const [id, route] of Object.entries(courses)) {
@@ -752,26 +762,53 @@ let soloEvent: 'solo' | 'race' = savedChoices.event ?? 'solo';
 const DIFF_LABEL: Record<TDDifficulty, string> = { none: 'No traffic', light: 'Light', moderate: 'Moderate', heavy: 'Rush hour' };
 const trafficNote = document.querySelector<HTMLParagraphElement>('#traffic-note');
 
+if (graphicsNow !== 'webgl') {
+  // Only the 3D renderer can draw a closed lap.
+  const option = courseSelect.querySelector<HTMLOptionElement>('[value="circuit"]')!;
+  option.disabled = true;
+  option.text += ' (3D graphics only)';
+  if (savedChoices.course === 'circuit') delete savedChoices.course;
+}
 if (savedChoices.course) sim.course = savedChoices.course;
+sim.laps = soloLaps;
 if (savedChoices.sky) sim.sky = savedChoices.sky;
-eventSelect.value = selectedDiff === 'none' ? 'solo' : soloEvent;
+syncEventSelect();
 if (typeof savedChoices.ghost === 'boolean') ghostCheck.checked = savedChoices.ghost;
 
+/** Rivals need traffic to race through on the roads. The circuit never has any. */
+function syncEventSelect() {
+  const alone = selectedDiff === 'none' && !sim.circuit;
+  eventSelect.disabled = alone;
+  eventSelect.value = alone ? 'solo' : soloEvent;
+}
+const racing = () => eventSelect.value === 'race' && (sim.circuit || selectedDiff !== 'none');
+const raceText = () => `Race ${sim.circuit ? 7 : 3} rivals`;
+const raceLabel = () => racing() ? raceText() : sim.circuit ? 'Start laps' : 'Start drive';
+const lapsText = () => { const n = sim.sprint ? 1 : sim.laps; return n + (n === 1 ? ' lap' : ' laps'); };
 function boardKey() {
-  const ev = selectedDiff === 'none' ? 'solo' : eventSelect.value;
-  return [sim.course, sim.sky, selectedDiff, ev].join('/');
+  const ev = racing() ? 'race' : 'solo';
+  return sim.circuit ? [sim.course, sim.sky, 'none', ev, sim.laps].join('/') : [sim.course, sim.sky, selectedDiff, ev].join('/');
 }
 function refreshEvent() {
   const route = courses[sim.course];
-  minimap.setRoute(sim.roadLength, sim.course === 'hills' ? s => route.x(s)+mapOffset(s) : route.x);
+  const { circuit } = sim;
+  document.body.classList.toggle('on-circuit', circuit);
+  document.getElementById('laps-options')!.classList.toggle('hidden', !circuit || !!session);
+  document.getElementById('traffic-options')!.classList.toggle('hidden', circuit);
+  document.getElementById('sprint-label')!.textContent = circuit ? 'Sprint · 1 lap' : 'Sprint · 2 km';
+  document.getElementById('race-option')!.textContent = raceText();
+  if (!session) syncEventSelect();
+  updateSettingsSummary();
+  if (circuit) minimap.setCircuit(sim.roadLength);
+  else minimap.setRoute(sim.roadLength, sim.course === 'hills' ? s => route.x(s)+mapOffset(s) : route.x);
   courseSelect.value = sim.course;
   skySelect.value = sim.sky;
   attract?.retarget(sim.course, sim.sky, demoRide());
   document.querySelectorAll('.route-shield').forEach(el => el.textContent = route.code);
-  document.querySelector('.board-origin')!.textContent = 'River Bridge → ' + route.name;
+  document.querySelector('.board-origin')!.textContent = circuit ? route.name : 'River Bridge → ' + route.name;
   document.querySelector('.board-distance')!.textContent = route.detail;
   document.querySelector('.board-km strong')!.textContent = (sim.roadLength / 1000).toFixed(1);
-  const stops = ['River Bridge', ...route.detail.split(' · ').filter(stop => !/^river bridge$/i.test(stop)), route.name];
+  const stops = circuit ? [...route.detail.split(' · '), lapsText()] : ['River Bridge', ...route.detail.split(' · ').filter(stop => !/^river bridge$/i.test(stop)), route.name];
   document.querySelector('.route-strip')!.replaceChildren(...stops.map((stop, i) => {
     const li = document.createElement('li');
     li.textContent = stop;
@@ -782,9 +819,15 @@ function refreshEvent() {
     }
     return li;
   }));
-  document.querySelector('.navigation-strip')!.setAttribute('aria-label', 'Route to ' + route.name);
+  document.querySelector('.navigation-strip')!.setAttribute('aria-label', circuit ? 'Race progress' : 'Route to ' + route.name);
   document.querySelector('.nav-dest')!.textContent = route.name;
   markers.forEach((m,i) => {
+    if (circuit) {
+      // The bar shows one lap, with a mark at the end of each sector.
+      m.el.classList.toggle('hidden', i > 1);
+      m.el.style.setProperty('--marker-position', (100 * (i + 1) / 3) + '%');
+      return;
+    }
     if (i === 1) m.name = route.work;
     if (i === 2) m.name = route.landmark;
     if (i === markers.length - 1) { m.s = sim.roadLength; m.name = route.name; }
@@ -798,7 +841,7 @@ function refreshEvent() {
   bestLabel.classList.toggle('hidden', !best || activeTab === 'lan');
   bestLabel.textContent = best ? 'Best ' + formatTime(best.time) + ' · ' + best.car : '';
   document.getElementById('wallet')!.textContent = career.data.credits + ' CR';
-  startBtn.firstChild!.textContent = selectedDiff !== 'none' && eventSelect.value === 'race' ? 'Race 3 rivals ' : 'Start drive ';
+  startBtn.firstChild!.textContent = raceLabel() + ' ';
 }
 
 function chooseEvent() {
@@ -816,6 +859,22 @@ function chooseEvent() {
   refreshEvent();
 }
 for (const el of [courseSelect, skySelect, eventSelect]) el.addEventListener('change', chooseEvent);
+const lapBtns = document.querySelectorAll<HTMLButtonElement>('#laps-buttons .seg-btn');
+function syncLaps() {
+  lapBtns.forEach(btn => {
+    const on = Number(btn.dataset.laps) === soloLaps;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+}
+syncLaps();
+lapBtns.forEach(btn => btn.addEventListener('click', () => {
+  if (session) return;
+  sim.laps = soloLaps = Number(btn.dataset.laps);
+  saveChoices({ laps: soloLaps });
+  syncLaps();
+  refreshEvent();
+}));
 ghostCheck.addEventListener('change', () => saveChoices({ ghost: ghostCheck.checked }));
 
 function detail(tag: string, text: string, parent = careerBody) {
@@ -937,11 +996,11 @@ document.getElementById('garage')!.onclick = showGarage;
 document.getElementById('records')!.onclick = () => {
   openPanel('Leaderboard');
   detail('h3', courses[sim.course].name + ' · ' + skies[sim.sky]);
-  detail('p', (selectedDiff === 'none' ? 'No traffic' : DIFF_LABEL[selectedDiff] + ' traffic') + ' · ' + eventSelect.selectedOptions[0].text + ' · Fastest five on this device');
+  detail('p', (sim.circuit ? lapsText() : selectedDiff === 'none' ? 'No traffic' : DIFF_LABEL[selectedDiff] + ' traffic') + ' · ' + eventSelect.selectedOptions[0].text + ' · Fastest five on this device');
   const rows = career.data.boards[boardKey()]?.rows ?? [];
   if (!rows.length) {
     emptyPanel('No times yet', 'Finish this event to set your best time and unlock a replay ghost.');
-    panelButton(selectedDiff !== 'none' && eventSelect.value === 'race' ? 'Race 3 rivals' : 'Start drive', () => {
+    panelButton(raceLabel(), () => {
       careerDialog.close();
       startBtn.click();
     }, true);
@@ -949,7 +1008,7 @@ document.getElementById('records')!.onclick = () => {
   rows.forEach((entry,i) => {
     const row = detail('div','');
     row.className = 'career-row';
-    detail('span', (i+1) + '. ' + entry.car + ' · ' + entry.score + ' pts', row);
+    detail('span', (i+1) + '. ' + entry.car + (sim.circuit ? '' : ' · ' + entry.score + ' pts'), row);
     detail('strong', formatTime(entry.time), row);
   });
 };
@@ -992,10 +1051,26 @@ function setLanError(msg: string | null): void {
   }
 }
 
+const credits = document.getElementById('credits')!;
+credits.addEventListener('toggle', async () => {
+  const list = document.getElementById('credit-list')!;
+  if (list.childElementCount) return;
+  const { default: models } = await import('../../art/sources.json');
+  list.replaceChildren(...models.map(m => {
+    const li = document.createElement('li'), link = document.createElement('a');
+    link.href = m.url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = m.title;
+    li.append(link, ` by ${m.author} (${m.licence}), adapted for the game`);
+    return li;
+  }));
+});
+
 function updateSettingsSummary() {
   const handling = activeTab === 'lan' && !session ? '' : TD_HANDLING[sim.handling].label + ' · ';
   document.querySelector('#open-settings small')!.textContent = session?.room.host ? 'Race settings' : 'Settings';
-  document.getElementById('view-choice')!.textContent = handling + DIFF_LABEL[selectedDiff] +
+  document.getElementById('view-choice')!.textContent = handling + (sim.circuit ? lapsText() : DIFF_LABEL[selectedDiff]) +
     (overhead.cameraMode === 'fpv' ? ' · FPV' : '');
 }
 
@@ -1009,8 +1084,7 @@ function syncDiffUI(diff: TDDifficulty, disabled: boolean): void {
     trafficNote.hidden = !noTraffic;
   }
   if (!session) {
-    eventSelect.disabled = noTraffic;
-    eventSelect.value = noTraffic ? 'solo' : soloEvent;
+    syncEventSelect();
   }
   diffBtns.forEach((btn) => {
     const isAct = btn.dataset.difficulty === diff;
@@ -1296,6 +1370,7 @@ function acceptRoom(room: RoomView): void {
   if (!session) return;
   session.room = room;
   sim.sprint = !!room.sprint;
+  sim.laps = LAPS;
   sim.course = room.course ?? 'city';
   sim.sky = room.sky ?? 'clear';
   // Everyone in the room races on the host's driving difficulty.
@@ -1611,6 +1686,8 @@ function backToMenu(): void {
   sound.stopEngine();
   resetTouchControls();
   countdownBanner.classList.add('hidden');
+  startLights.stop();
+  lapPanel.end();
   endScreen.classList.add('hidden');
   hud.classList.add('hidden');
   startScreen.classList.remove('hidden');
@@ -1646,6 +1723,7 @@ function leaveLan(message?: string): void {
   tabSolo.disabled = false;
   courseSelect.disabled = skySelect.disabled = false;
   sim.sprint = false;
+  sim.laps = soloLaps;
   syncHandlingUI(soloHandling);
   lanRoom.classList.add('hidden');
   playerContact.parentElement!.classList.add('hidden');
@@ -1786,7 +1864,7 @@ display.dialog.oncancel = e => { e.preventDefault(); closeDisplay(); };
 
 document.getElementById('open-display')!.onclick = () => {
   const sample = new Drive2DSim(selectedRide);
-  sample.course = sim.course;
+  sample.course = sim.circuit ? 'city' : sim.course;
   sample.sky = sim.sky;
   sample.loadout = activeTab === 'solo' ? career.build(soloCar) : undefined;
   sample.setPlayerRide(sample.loadout?.id ?? selectedRide);
@@ -1833,7 +1911,7 @@ function pauseSolo(): void {
   sound.stopEngine();
   sound.setHorn(false);
   document.getElementById('pause-stats')!.textContent =
-    `${((sim.roadLength - sim.player.s) / 1000).toFixed(2)} km left · ${rivals ? formatTime(elapsed) + " elapsed" : formatTime(timeLeft) + " remaining"}`;
+    `${sim.circuit ? lapLabel() : ((sim.roadLength - sim.player.s) / 1000).toFixed(2) + ' km left'} · ${timed ? formatTime(timeLeft) + ' remaining' : formatTime(elapsed) + ' elapsed'}`;
   pauseDialog.showModal();
 }
 function resumeSolo(): void {
@@ -1845,6 +1923,13 @@ pauseDialog.addEventListener('cancel', e => { e.preventDefault(); resumeSolo(); 
 document.getElementById('race-resume')!.addEventListener('click', resumeSolo);
 document.getElementById('race-retry')!.addEventListener('click', () => { resumeSolo(); startRun(); });
 document.getElementById('race-menu')!.addEventListener('click', () => { resumeSolo(); backToMenu(); });
+
+const lapLabel = () => `Lap ${Math.min(lapAt(sim.player.s) + 1, sim.sprint ? 1 : sim.laps)} of ${sim.sprint ? 1 : sim.laps}`;
+/** Solo circuit starts wait on the grid for the lights. */
+function lineUp() {
+  Object.assign(sim.player, gridPosition(racing() ? PLAYER_SLOT : 0));
+  startLights.begin();
+}
 
 function startRun(): void {
   // Leave the poster before the start screen hides, so the canvas never measures 0×0.
@@ -1860,7 +1945,8 @@ function startRun(): void {
   resetSpectate();
   resetTouchControls();
   sound.init();
-  director = new RaceDirector();
+  director = new RaceDirector(!sim.circuit);
+  startLights.stop();
   cupResults.classList.add('hidden');
   const localRacer = session?.room.racers.find(racer => racer.number === session?.room.number);
   sim.loadout = session ? undefined : career.build(soloCar);
@@ -1868,7 +1954,8 @@ function startRun(): void {
   sim.setPlayerRide(activeRide);
   sound.setRide(activeRide);
   sound.setVehicleProfile(TD_PLAYER_SPECS[activeRide].soundProfile);
-  sim.reset(session?.room.difficulty ?? selectedDiff, !session);
+  sim.reset(session?.room.difficulty ?? selectedDiff, !session && !sim.circuit);
+  if (sim.circuit && !session) lineUp();
   shoves.clear();
   lastContact = 0;
   pendingAckFlush = false;
@@ -1890,8 +1977,19 @@ function startRun(): void {
       ack: lastContact,
     });
   } : undefined;
-  rivals = !session && selectedDiff !== 'none' && eventSelect.value === 'race' ? new Rivals() : undefined;
+  rivals = session || !racing() ? undefined : sim.circuit ? new CircuitRivals(sim) : new Rivals();
+  timed = !session && !rivals && !sim.circuit;
   eventKey = boardKey();
+  if (sim.circuit) lapPanel.begin([sim.sky, sim.spec.name].join('/'), sim.sprint ? 1 : sim.laps);
+  else lapPanel.end();
+  setText(distUnit, sim.circuit ? 'lap' : 'km');
+  if (sim.circuit) {
+    setText(hudDist, '1/' + lapPanel.timer!.total);
+    routeFill.style.width = '0%';
+    if (!session) setText(navDestEl, rivals ? ordinal(PLAYER_SLOT + 1) + ' / ' + rivals.size : 'Time trial');
+  }
+  dialMid.textContent = String(Math.round(sim.spec.maxSpeedKmh / 2));
+  dialMaxEl.textContent = String(Math.round(sim.spec.maxSpeedKmh));
   if (!session) career.start(sim.player);
   sim.solidRivals = !!rivals || !!session?.room.playerContact;
   summary.classList.add('hidden');
@@ -1901,7 +1999,7 @@ function startRun(): void {
   }
   lanRaceHud.classList.toggle('hidden', !session);
   lanResults.classList.toggle('hidden', !session);
-  document.querySelector('#clock-chip .metric-label')!.textContent = session || rivals ? 'RACE TIME' : 'CLOCK';
+  document.querySelector('#clock-chip .metric-label')!.textContent = timed ? 'CLOCK' : 'RACE TIME';
   elapsed = 0;
   timeLeft = Math.round(TD_DIFFICULTIES[selectedDiff].timeLimitSec * sim.roadLength / TD_ROAD_LENGTH * (wet(sim.sky) ? 1.15 : 1) * (selectedDiff === 'heavy' ? 1.23 : 1) * TD_HANDLING[sim.handling].time);
   score = 0;
@@ -1910,12 +2008,12 @@ function startRun(): void {
   nearMisses = 0;
   lastNearMissAt = -10;
   integrity = 100;
-  speedCamDone = false;
+  speedCamDone = sim.circuit;
   toastTimer = 0;
-  nextLmIdx = 0;
+  nextLmIdx = sim.circuit ? markers.length : 0;
   markers.forEach((m) => m.el.classList.remove('passed'));
   updateIntegrity();
-  hudClock.textContent = formatTime(session || rivals ? 0 : timeLeft);
+  hudClock.textContent = formatTime(timed ? timeLeft : 0);
   hudCombo.classList.add('hidden');
   hudDraftTag.classList.add('hidden');
   toastBanner.classList.add('hidden');
@@ -1984,7 +2082,8 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout', crossing = elapsed)
     endBadge.textContent = 'Wrecked';
     endBadge.classList.add('crash');
     endTitle.textContent = 'Drive ended';
-    endSubtitle.textContent = 'Watch for wrong-way scooters and cones near ' + courses[sim.course].work + '.';
+    endSubtitle.textContent = sim.circuit ? 'The walls cost more than a slow corner. Brake where the line turns red.'
+      : 'Watch for wrong-way scooters and cones near ' + courses[sim.course].work + '.';
   } else if (outcome === 'timeout') {
     endBadge.textContent = 'Time up';
     endBadge.classList.add('crash');
@@ -1993,7 +2092,7 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout', crossing = elapsed)
       ? 'Race time limit reached after the leader finished.'
       : 'Thread near-misses (+1.5s) and use the service road to beat the jam!';
   } else {
-    const bonus = session || rivals ? 0 : Math.round(timeLeft * 40);
+    const bonus = timed ? Math.round(timeLeft * 40) : 0;
     score += bonus;
     endBadge.textContent = 'Complete';
     endBadge.classList.remove('crash');
@@ -2008,9 +2107,10 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout', crossing = elapsed)
     if (results) setPhoto(photoFinish(results));
 
     if (rivals && finished) {
-      endTitle.textContent = ordinal(place!) + ' of 4 · ' + formatTime(elapsed);
+      endTitle.textContent = ordinal(place!) + ' of ' + rivals.size + ' · ' + formatTime(elapsed);
       endSubtitle.textContent = courses[sim.course].name + ' · ' + skies[sim.sky];
     }
+    if (sim.circuit && finished) endSubtitle.textContent = [courses.circuit.name, skies[sim.sky], lapsText()].join(' · ');
     const order: string[] = rivals?.positionOrder.map(c => c.driver.name) ?? [];
     if (place) order.splice(place - 1, 0, 'You');
     const { earned, best, messages, result } = career.finish(eventKey, sim.spec, elapsed, score, sim.player.s - 16,
@@ -2053,6 +2153,8 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout', crossing = elapsed)
       summary.append(orderRow);
     }
 
+    if (sim.circuit) summary.append(lapSummary());
+
     if (messages.length) {
       const bonuses = document.createElement('div');
       bonuses.className = 'summary-bonuses';
@@ -2083,10 +2185,13 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout', crossing = elapsed)
     }
     summary.classList.remove('hidden');
   }
-  statScore.textContent = Math.round(score).toLocaleString();
+  const { timer } = lapPanel, circuit = !!timer;
+  statScore.previousElementSibling!.textContent = circuit ? 'Best lap' : 'Score';
+  statNearMiss.previousElementSibling!.textContent = circuit ? 'Laps' : 'Near misses';
+  statScore.textContent = circuit ? timer!.fastestLap ? preciseTime(timer!.fastestLap) : '-' : Math.round(score).toLocaleString();
   statTime.textContent = formatTime(elapsed);
   statTopSpeed.textContent = `${Math.round(sim.player.topSpeedKmh)} km/h`;
-  statNearMiss.textContent = String(nearMisses);
+  statNearMiss.textContent = circuit ? timer!.done + ' / ' + timer!.total : String(nearMisses);
   statDist.textContent = `${(Math.min(sim.roadLength, Math.max(0, sim.player.s - 16)) / 1000).toFixed(2)} km`;
 
   if (session) {
@@ -2095,6 +2200,28 @@ function endRun(outcome: 'finished' | 'crashed' | 'timeout', crossing = elapsed)
     // Crashed out with others still driving: go straight to watching them
     if (outcome !== 'finished' && !raceOver(session.room)) setResultsMinimised(true);
   }
+}
+
+/** Every lap of the race, with the fastest lap of the field. */
+function lapSummary() {
+  const list = document.createElement('ol'), { timer } = lapPanel;
+  list.className = 'lap-list';
+  const add = (label: string, ms: number, best: boolean) => {
+    const li = document.createElement('li'), name = document.createElement('span'), time = document.createElement('strong');
+    name.textContent = label;
+    time.textContent = preciseTime(ms);
+    li.classList.toggle('best', best);
+    li.append(name, time);
+    list.append(li);
+  };
+  const mine = timer?.fastestLap;
+  timer?.laps.forEach((ms, i) => add('Lap ' + (i + 1), ms, ms === mine));
+  if (rivals instanceof CircuitRivals) {
+    const field = rivals.cars.map(c => ({ name: c.driver.name, ms: (rivals as CircuitRivals).best.get(c.racer.number) ?? Infinity }));
+    const top = [...field, { name: 'You', ms: mine ?? Infinity }].sort((a, b) => a.ms - b.ms)[0];
+    if (Number.isFinite(top.ms)) add('Fastest lap · ' + top.name, top.ms, true);
+  }
+  return list;
 }
 
 function updateRideCard(ride: TDPlayerRideId): void {
@@ -2119,12 +2246,12 @@ function updateRideCard(ride: TDPlayerRideId): void {
   specName.textContent = activeTab !== 'lan' && specials[soloCar] ? pSpec.name : vSpec.name;
   specDrive.textContent = pSpec.drivetrain.toUpperCase();
   specMass.textContent = `${pSpec.massKg.toLocaleString()} kg`;
-  barSpeed.style.width = `${Math.round((pSpec.maxSpeedKmh / 220) * 100)}%`;
+  barSpeed.style.width = `${Math.round((pSpec.maxSpeedKmh / 260) * 100)}%`;
   valSpeed.textContent = `${pSpec.maxSpeedKmh} km/h`;
   const brakeG = pSpec.brakeDecel / 9.81;
-  barBrake.style.width = `${Math.round((brakeG / 1.38) * 100)}%`;
+  barBrake.style.width = `${Math.round((brakeG / 1.6) * 100)}%`;
   valBrake.textContent = `${brakeG.toFixed(2)} G`;
-  barGrip.style.width = `${Math.round((pSpec.tireGrip / 1.35) * 100)}%`;
+  barGrip.style.width = `${Math.round((pSpec.tireGrip / 1.55) * 100)}%`;
   valGrip.textContent = `${pSpec.tireGrip.toFixed(2)} μ`;
   dialMid.textContent = String(Math.round(pSpec.maxSpeedKmh / 2));
   dialMaxEl.textContent = String(pSpec.maxSpeedKmh);
@@ -2564,6 +2691,7 @@ const pacer = new FramePacer(() => touchUI);
 let lastMinimapAt = 0;
 const MINIMAP_MS = 50;
 const ATTRACT_MIN_MS = 31;
+const distUnit = document.querySelector('.navigation-line strong small')!;
 const navDestEl = document.querySelector<HTMLElement>('.nav-dest')!;
 const hudCache = {
   dist: '', routeW: '', notice: '', noticeHidden: true,
@@ -2610,6 +2738,7 @@ function runAttract(now: number): void {
   overhead.setCamera('chase');
   overhead.showMirror = false;
   overhead.showNames = false;
+  overhead.startLights = 0;
   overhead.opening = 0;
   overhead.skipAdapt = true;
   canvas.style.opacity = String(1 - attract.dim);
@@ -2650,16 +2779,30 @@ function loop(now: number): void {
   }
 
   const countdown = session && state === 'playing' ? Math.max(0, countdownAt - now) : 0;
-  if (countdown > 0) {
-    countdownBanner.textContent = String(Math.ceil(countdown / 1000));
+  if (!session && state === 'playing' && startLights.waiting) startLights.step(Math.min(dt, .1));
+  const holding = !session && state === 'playing' && startLights.waiting;
+  const lamps = !sim.circuit || state !== 'playing' ? 0 : session ? lampsAt(countdown) : startLights.lit;
+  if (lamps !== (overhead.startLights ?? 0)) {
+    // One beep for each lamp, a higher one when they go out.
+    if (state === 'playing') sound.playChime(lamps ? .6 : 1.5);
+    overhead.startLights = lamps;
+    [...lampRow.children].forEach((lamp, i) => lamp.classList.toggle('on', i < lamps));
+  }
+  const grid = sim.circuit && (countdown > 0 || holding);
+  lampRow.classList.toggle('hidden', !grid);
+  if (grid) {
+    setText(countdownValue, '');
+    countdownBanner.classList.remove('hidden');
+  } else if (countdown > 0) {
+    setText(countdownValue, String(Math.ceil(countdown / 1000)));
     countdownBanner.classList.remove('hidden');
   } else if (session && state === 'playing' && now < goBannerUntil) {
-    countdownBanner.textContent = 'GO!';
+    setText(countdownValue, 'GO!');
     countdownBanner.classList.remove('hidden');
   } else {
     countdownBanner.classList.add('hidden');
   }
-  const isPlaying = state === 'playing' && !countdown;
+  const isPlaying = state === 'playing' && !countdown && !holding;
   if (session && state !== 'playing' && lanSocket && finalPose && raceStatus !== 'racing' && raceRound > 0 &&
              session.room.round === raceRound && now - lastPoseSent >= 300) {
     // Keep reporting our finish/crash until the server's room view no longer shows us racing
@@ -2694,9 +2837,11 @@ function loop(now: number): void {
     const kmh = sim.player.speed * 3.6;
     // Update HUD (dirty-checked to avoid redundant style/layout work each frame)
     const remKm = Math.max(0, (sim.roadLength - sim.player.s) / 1000);
-    const distStr = remKm.toFixed(2);
+    const { timer } = lapPanel;
+    const distStr = timer ? `${timer.lap}/${timer.total}` : remKm.toFixed(2);
+    lapPanel.draw(elapsed);
     if (hudCache.dist !== distStr) { hudCache.dist = distStr; setText(hudDist, distStr); }
-    const routeW = `${Math.min(100, Math.max(0, (sim.player.s / sim.roadLength) * 100)).toFixed(1)}%`;
+    const routeW = `${Math.min(100, Math.max(0, (timer ? sim.player.s < LINE_AT ? 0 : lapDistance(sim.player.s) / LAP : sim.player.s / sim.roadLength) * 100)).toFixed(1)}%`;
     if (hudCache.routeW !== routeW) { hudCache.routeW = routeW; routeFill.style.width = routeW; }
     while (nextLmIdx < markers.length && sim.player.s >= markers[nextLmIdx].s) {
       markers[nextLmIdx++].el.classList.add('passed');
@@ -2706,7 +2851,7 @@ function loop(now: number): void {
     const bend = sim.bendNotice;
     let notice = '';
     if (sim.speedZone) {
-      notice = sim.speedZone === 'SERVICE' ? 'SERVICE · 48 km/h' : 'SHOULDER · 66 km/h';
+      notice = sim.speedZone === 'OFF TRACK' ? 'OFF TRACK · Rejoin when clear' : sim.speedZone === 'SERVICE' ? 'SERVICE · 48 km/h' : 'SHOULDER · 66 km/h';
     } else if (bend) {
       notice = bend;
     } else if (lmRem <= 240) {
@@ -2720,11 +2865,11 @@ function loop(now: number): void {
       landmarkNotice.classList.add('hidden');
     }
 
-    const clockStr = formatTime(session || rivals ? elapsed : timeLeft);
+    const clockStr = formatTime(timed ? timeLeft : elapsed);
     if (hudCache.clock !== clockStr) { hudCache.clock = clockStr; setText(hudClock, clockStr); }
-    const warn = !session && !rivals && timeLeft <= 15 && timeLeft > 7;
+    const warn = timed && timeLeft <= 15 && timeLeft > 7;
     if (hudCache.warn !== warn) { hudCache.warn = warn; clockChip.classList.toggle('clock-warn', warn); }
-    const crit = !session && !rivals && timeLeft <= 7;
+    const crit = timed && timeLeft <= 7;
     if (hudCache.crit !== crit) { hudCache.crit = crit; clockChip.classList.toggle('clock-crit', crit); }
     const scoreStr = Math.round(score).toLocaleString();
     if (hudCache.score !== scoreStr) { hudCache.score = scoreStr; setText(hudScore, scoreStr); }
@@ -2753,9 +2898,10 @@ function loop(now: number): void {
   if (!session && state === 'playing') {
     visible = rivals?.cars.filter(c => c.racer.status === 'racing').map(c => c.racer) ?? [];
     if (rivals) {
-      const dest = ordinal(rivals.place(sim.player.s)) + ' / 4';
+      const dest = ordinal(rivals.place(sim.player.s)) + ' / ' + rivals.size;
       if (hudCache.navDest !== dest) { hudCache.navDest = dest; setText(navDestEl, dest); }
     }
+    if (!rivals && sim.circuit && hudCache.navDest !== 'Time trial') setText(navDestEl, hudCache.navDest = 'Time trial');
     activeGhost = ghostCheck.checked && career.ghost(eventKey, elapsed);
     if (activeGhost) visible.push(activeGhost);
   }
@@ -2765,7 +2911,7 @@ function loop(now: number): void {
       const code = (name: string, fallback: string) =>
         name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || fallback;
       const mapRacers: MinimapRacer[] = [
-        { id: 'self', label: 'YOU', s: sim.player.s, color: '#ffd144', isSelf: true, slot: session?.room.racers.find(r => r.number === session?.room.number)?.gridSlot, status: session ? raceStatus : 'racing' },
+        { id: 'self', label: 'YOU', s: sim.player.s, color: '#ffd144', isSelf: true, slot: session ? session.room.racers.find(r => r.number === session?.room.number)?.gridSlot : sim.circuit ? PLAYER_SLOT - .5 : undefined, status: session ? raceStatus : 'racing' },
       ];
       if (session) {
         for (const peer of peers) {
@@ -2786,7 +2932,7 @@ function loop(now: number): void {
         const finishOrder = rivals.cars.some(c => c.racer.status === 'finished') ? rivals.positionOrder : undefined;
         rivals.cars.forEach((c, idx) => {
           mapRacers.push({
-            id: `r${idx}`, name: c.driver.name,
+            id: `r${idx}`, name: c.driver.name, slot: idx,
             place: finishOrder && c.racer.status === 'finished' ? finishOrder.indexOf(c) + 1 : undefined,
             label: code(c.driver.name, `R${idx + 1}`),
             s: c.racer.status === 'finished' ? sim.roadLength : c.body.s,
@@ -2836,11 +2982,17 @@ function loop(now: number): void {
 function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = true): void {
   rivals?.step(sim, dt, elapsed + dt);
   if (session) sim.updateRecovery(session.room.catchUp===false ? [] : peers);
-  else if (rivals) sim.updateRecovery(rivals.cars.map(car => car.racer));
+  else if (rivals && !sim.circuit) sim.updateRecovery(rivals.cars.map(car => car.racer));
   const before = sim.player.s;
   const res = sim.step(dt, frameInput, true, !!session);
   if (!session) career.record(elapsed + dt, sim.player);
   elapsed = session ? (now - countdownAt) / 1000 : elapsed + dt;
+  const lap = lapPanel.timer?.update(sim.player.s, elapsed);
+  if (lap !== undefined) {
+    const { timer } = lapPanel, left = timer!.total - timer!.done;
+    sound.playChime(1.2);
+    showToast(`${left === 1 ? 'FINAL LAP · ' : ''}${preciseTime(lap)}${timer!.best?.ms === lap ? ' · BEST LAP' : ''}`);
+  }
   // Reverse is a held brake, which nobody finds while wedged against traffic. Say so.
   const pinned = frameInput.throttle && !sim.player.reverse && Math.abs(sim.player.vLong) < 0.6 && elapsed > 2;
   stuckFor = pinned ? stuckFor + dt : 0;
@@ -2848,7 +3000,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
     stuckHintAt = now;
     showToast(touchUI ? 'STUCK? HOLD BRAKE TO REVERSE' : 'STUCK? HOLD S TO REVERSE');
   }
-  if (!session && !rivals) timeLeft = Math.max(0, timeLeft - dt);
+  if (timed) timeLeft = Math.max(0, timeLeft - dt);
   const kmh = sim.player.speed * 3.6;
 
   if (isLastStep) {
@@ -2883,7 +3035,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
     sound.playPassWhoosh(res.passEvent.heavy, res.passEvent.pan, res.passEvent.relSpeed);
   }
 
-  if (kmh > 75) score += (kmh - 65) * 0.16 * combo * dt;
+  if (kmh > 75 && !sim.circuit) score += (kmh - 65) * 0.16 * combo * dt;
 
   // Slipstream draft & slingshot boost
   if (res.isDrafting && sim.player.boostTimer <= 0) {
@@ -2899,7 +3051,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
       sim.player.draftCharge = 0;
       sound.playBoost();
       score += 150 * combo;
-      showToast(`SLIPSTREAM BOOST! +${150 * combo}`);
+      showToast(sim.circuit ? 'SLIPSTREAM BOOST!' : `SLIPSTREAM BOOST! +${150 * combo}`);
     } else {
       sim.player.draftCharge = Math.max(0, sim.player.draftCharge - dt * 1.4);
     }
@@ -2946,12 +3098,12 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
     comboTimer = 4.6;
     const bonusSec = dbl ? 3.0 : 1.5;
     const pts = (dbl ? 300 : 150) * combo;
-    if (!session && !rivals) timeLeft += bonusSec;
+    if (timed) timeLeft += bonusSec;
     score += pts;
     sound.playChime(1 + combo * 0.08);
     setText(hudCombo, `×${combo}`);
     hudCombo.classList.remove('hidden');
-    const reward = session || rivals ? `+${pts} pts` : `+${bonusSec.toFixed(1)}s`;
+    const reward = timed ? `+${bonusSec.toFixed(1)}s` : `+${pts} pts`;
     showToast(`${dbl ? 'DOUBLE SQUEEZE' : 'NEAR MISS'} ×${combo} · ${reward}`);
   }
 
@@ -2959,10 +3111,10 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
   if (!speedCamDone && sim.player.s >= TD_SPEED_CAM_S) {
     speedCamDone = true;
     if (kmh <= 105) {
-      if (!session && !rivals) timeLeft += 2.0;
+      if (timed) timeLeft += 2.0;
       score += 500;
       sound.playChime(1.25);
-      showToast(session || rivals ? 'CLEAN SPEED PASS · +500 pts' : 'CLEAN SPEED PASS · +2.0s  +500');
+      showToast(timed ? 'CLEAN SPEED PASS · +2.0s  +500' : 'CLEAN SPEED PASS · +500 pts');
     } else {
       flash('cam-flash');
       sound.playCameraFlash();
@@ -2997,7 +3149,7 @@ function advanceRace(dt: number, now: number, frameInput: TDInput, isLastStep = 
       sound.playChime(1.4);
       const overshoot = Math.max(0, sim.player.s - sim.roadLength);
       endRun('finished', elapsed - dt * Math.min(1, overshoot / Math.max(.001, sim.player.s - before)));
-    } else if (!session && !rivals && timeLeft <= 0) {
+    } else if (timed && timeLeft <= 0) {
       endRun('timeout');
     }
   }

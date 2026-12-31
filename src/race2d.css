@@ -598,3 +598,45 @@ body:not(.touch-active) #hud .speedo-cluster {
 #clip-status:not(:empty) { width: 100%; text-align: center; color: #c5cad3; font-size: 13px; }
 .watching-replay #exit-replay { top: max(4px, env(safe-area-inset-top)); padding: 10px 14px; }
 .watching-replay.photo-replay #exit-replay { top: max(8%, env(safe-area-inset-top)); }
+
+/* Circuit: lap times take the place of the score, and the map shows the whole lap */
+.on-circuit #hud .score-chip {display:none}
+.lap-panel {min-width:168px;padding:9px 11px 8px;background:#0b0c0ee8;border-left:4px solid #e10600;color:#fff;font-family:var(--body)}
+.lap-panel.hidden {display:none}
+.lap-now {display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.lap-now strong {font:800 1.5rem/1 var(--body);font-variant-numeric:tabular-nums}
+.lap-now em {font:800 .92rem/1 var(--body);font-variant-numeric:tabular-nums}
+.lap-now em.up {color:#4be07b}
+.lap-now em.down {color:#ffd23f}
+.lap-sectors {display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin:8px 0 7px}
+.lap-sectors i {height:15px;background:#33353b;color:#b9bcc4;font:800 10px/15px var(--body);text-align:center;border-radius:1px}
+.lap-sectors .now {box-shadow:inset 0 -2px #fff}
+.lap-sectors .purple {background:#b138dd;color:#fff}
+.lap-sectors .green {background:#23a552;color:#fff}
+.lap-sectors .yellow {background:#ffd23f;color:#0b0c0e}
+.lap-panel dl {display:grid;gap:3px;margin:0}
+.lap-panel dl div {display:flex;justify-content:space-between;font:700 .8rem/1.2 var(--body)}
+.lap-panel dt {color:#a9adb8}
+.lap-panel dd {margin:0;font-variant-numeric:tabular-nums}
+body:not(.touch-active) .lap-panel {position:fixed;top:152px;right:24px}
+#hud .race-minimap.is-lap {width:150px;top:274px}
+.touch-active.on-circuit #hud-clock,.touch-active.on-circuit #clock-chip .metric-label {display:none}
+#hud .race-minimap.is-lap .minimap-svg {height:auto}
+.touch-active .lap-panel {min-width:112px;padding:5px 7px;border-left-width:3px}
+.touch-active .lap-now strong {font-size:1rem}
+.touch-active .lap-now em {font-size:.75rem}
+.touch-active .lap-sectors {margin:4px 0 0}
+.touch-active .lap-panel dl {display:none}
+.touch-active #hud .race-minimap.is-lap {width:86px}
+.lap-list {list-style:none;margin:10px 0 0;padding:0;display:grid;gap:1px;max-height:190px;overflow:auto}
+.lap-list li {display:flex;justify-content:space-between;padding:6px 9px;background:#00000010;font:600 .86rem/1.2 var(--body);font-variant-numeric:tabular-nums}
+.lap-list .best strong {color:#d27bff}
+/* On phones the lap times sit beside the mirror (landscape) or above the standings (portrait) */
+.touch-active.on-circuit #hud .minimap-gaps:not(:empty) {top:calc(var(--touch-top-inset) + 112px)}
+@media(orientation:landscape) {
+  .touch-active .lap-panel {position:fixed;top:var(--touch-top-inset);left:calc(50% + 74px)}
+  .touch-active.on-circuit #hud .minimap-gaps:not(:empty) {top:calc(var(--touch-top-inset) + 62px)}
+}
+#credit-list {margin:6px 0 10px;padding:0;list-style:none;display:grid;gap:7px}
+#credits li,#credits p {font:500 12px/1.45 var(--body);color:var(--muted)}
+#credits a {color:var(--text)}

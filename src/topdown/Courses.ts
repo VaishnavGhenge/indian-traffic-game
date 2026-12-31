@@ -1,3 +1,4 @@
+import { LAPS, raceLength } from './Circuit';
 import { roadBends, tdRoadCenterX, TD_ROAD_LENGTH } from './TopDownTypes';
 
 export const courses = {
@@ -13,6 +14,8 @@ export const courses = {
       [2270,59],[2450,102],[2730,18],[3080,138],[3310,64],[3500,106],
       [3650,73],[3890,142],[4120,81],
     ]) },
+  // The lap bends through its curvature alone (see hairpinCurvature), so x stays 0.
+  circuit: { code: 'GP', work: '', landmark: '', name: 'Buddh Circuit', length: raceLength(LAPS), detail: '16 turns · 1 km back straight · No traffic', x: (_s: number) => 0 },
 };
 export type Course = keyof typeof courses;
 export const skies = { clear: 'Daylight', rain: 'Monsoon', night: 'Night', storm: 'Night rain' };

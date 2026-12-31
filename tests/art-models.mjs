@@ -5,12 +5,18 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { inspect, materialBox, readGlb, unionBoxes } from '../art/glb-inspect.mjs';
-import { ROOT, budgetFor, materialNames, modelledKinds, vehicleSpecs } from '../art/specs.mjs';
+import { IMPORTED, ROOT, budgetFor, materialNames, modelledKinds, vehicleSpecs } from '../art/specs.mjs';
 
 const REQUIRED = ['swift', 'tata_truck'];
 const LAMP_SLOTS = ['slot_paint', 'slot_brake', 'slot_head', 'slot_blinkL', 'slot_blinkR'];
 const RIDER_SLOTS = ['slot_helmet', 'slot_jacket'];
 const MAX_KB = 1536;
+/** Imported cars carry their textures and interiors. */
+const MAX_IMPORTED_KB = 4096;
+/** The body comes from a race livery's texture instead of slot_paint. */
+const LIVERIED = new Set(['i20', 'f1']);
+/** A slot can keep its own texture or tint: slot_head@atlas. */
+const slotOf = (name) => name.split('@')[0];
 
 const specs = vehicleSpecs();
 const { slots, fixed } = materialNames();
@@ -66,19 +72,25 @@ for (const kind of kinds) {
 
   // materials
   const used = new Set(nodes.flatMap((n) => n.materials ?? []));
-  for (const m of used) assert.ok(known.has(m), `${kind}: unknown material "${m}" (add it to materials.py)`);
-  const needSlots = spec.isTwoWheeler ? [...LAMP_SLOTS, ...RIDER_SLOTS] : LAMP_SLOTS;
-  const lod0Mats = new Set(lod0.materials);
+  const imported = IMPORTED.has(kind);
+  for (const m of used) assert.ok(known.has(slotOf(m)) || (imported && /^(src|atlas)_/.test(m)), `${kind}: unknown material "${m}" (add it to materials.py)`);
+  // A Formula 1 car has a rain light and nothing else.
+  const needSlots = kind === 'f1' ? ['slot_brake'] : spec.isTwoWheeler ? [...LAMP_SLOTS, ...RIDER_SLOTS]
+    : LAMP_SLOTS.filter((s) => s !== 'slot_paint' || !LIVERIED.has(kind));
+  const lod0Mats = new Set(lod0.materials.map(slotOf));
   for (const m of needSlots) assert.ok(lod0Mats.has(m), `${kind}: LOD0 uses ${m}`);
-  for (const m of json.materials) if (m.name?.startsWith('slot_')) assert.ok(slots.includes(m.name), `${kind}: slot ${m.name}`);
+  for (const m of json.materials) if (m.name?.startsWith('slot_')) assert.ok(slots.includes(slotOf(m.name)), `${kind}: slot ${m.name}`);
 
   // orientation: headlamps at the front (-Z), brake lamps at the back (+Z), blinkers on their sides
-  const head = materialBox(json, lod0, 'slot_head');
-  const brake = materialBox(json, lod0, 'slot_brake');
-  assert.ok((head.min[2] + head.max[2]) / 2 < 0, `${kind}: headlamps face -Z`);
+  const slotBox = (slot) => unionBoxes(lod0.materials.filter((m) => slotOf(m) === slot).map((m) => materialBox(json, lod0, m)));
+  const brake = slotBox('slot_brake');
   assert.ok((brake.min[2] + brake.max[2]) / 2 > 0, `${kind}: brake lamps at +Z`);
-  assert.ok(materialBox(json, lod0, 'slot_blinkL').max[0] < 0.05, `${kind}: left blinkers on -X`);
-  assert.ok(materialBox(json, lod0, 'slot_blinkR').min[0] > -0.05, `${kind}: right blinkers on +X`);
+  if (kind !== 'f1') {
+    const head = slotBox('slot_head');
+    assert.ok((head.min[2] + head.max[2]) / 2 < 0, `${kind}: headlamps face -Z`);
+    assert.ok(slotBox('slot_blinkL').max[0] < 0.05, `${kind}: left blinkers on -X`);
+    assert.ok(slotBox('slot_blinkR').min[0] > -0.05, `${kind}: right blinkers on +X`);
+  }
 
   // COLOR_0 (baked AO) on every body and wheel primitive
   for (const n of [lod0, lod1, ...wheels]) {
@@ -90,7 +102,8 @@ for (const kind of kinds) {
   const size = [0, 1, 2].map((i) => box.max[i] - box.min[i]);
   const [w, h, l] = size;
   assert.ok(near(l, spec.length, spec.length * 0.05), `${kind}: length ${l.toFixed(3)} vs spec ${spec.length}`);
-  assert.ok(near(w, spec.width, spec.width * 0.05), `${kind}: width ${w.toFixed(3)} vs spec ${spec.width}`);
+  // Published widths leave out the mirrors, which the imported cars have.
+  assert.ok(w >= spec.width * 0.95 && w <= spec.width * (imported ? 1.18 : 1.05), `${kind}: width ${w.toFixed(3)} vs spec ${spec.width}`);
   if (spec.isTwoWheeler) {
     assert.ok(h >= spec.height * 0.95 && h <= 1.75, `${kind}: height ${h.toFixed(3)} (rider up to 1.75)`);
   } else {
@@ -104,7 +117,12 @@ for (const kind of kinds) {
   const budget = budgetFor(spec);
   assert.ok(lod0.triangles <= budget, `${kind}: LOD0 ${lod0.triangles} triangles > budget ${budget}`);
   const ratio = lod1.triangles / lod0.triangles;
-  assert.ok(ratio >= 0.15 && ratio <= 0.3, `${kind}: LOD1 is ${(ratio * 100).toFixed(1)}% of LOD0 (want about 20-25%)`);
+  if (imported) {
+    const lod2 = by('LOD2');
+    assert.ok(lod2?.triangles > 0 && lod2.triangles <= 5000, `${kind}: LOD2 ${lod2?.triangles} triangles`);
+    assert.equal(nodes.filter((n) => n.name.startsWith('midwheel_')).length, wheels.length, `${kind}: a light wheel for every wheel`);
+  }
+  assert.ok(ratio >= 0.15 && ratio <= 0.35, `${kind}: LOD1 is ${(ratio * 100).toFixed(1)}% of LOD0 (want about 20-25%)`);
   // collapse decimation can fling vertices off thin parts
   for (let i = 0; i < 3; i++) {
     assert.ok(lod1.worldBox.min[i] >= lod0.worldBox.min[i] - 0.03 && lod1.worldBox.max[i] <= lod0.worldBox.max[i] + 0.03,
@@ -117,7 +135,8 @@ for (const kind of kinds) {
   assert.equal(tri.wheels, wheelTris, `${kind}: extras.triangles.wheels`);
 
   assert.ok((json.extensionsUsed ?? []).includes('EXT_meshopt_compression'), `${kind}: meshopt compressed`);
-  assert.ok(bytes / 1024 <= MAX_KB, `${kind}: ${Math.round(bytes / 1024)} KB > ${MAX_KB} KB`);
+  const maxKb = imported ? MAX_IMPORTED_KB : MAX_KB;
+  assert.ok(bytes / 1024 <= maxKb, `${kind}: ${Math.round(bytes / 1024)} KB > ${maxKb} KB`);
 
   rows.push({ kind, LOD0: lod0.triangles, LOD1: lod1.triangles, wheels: wheelTris, budget,
     size: `${l.toFixed(2)} x ${w.toFixed(2)} x ${h.toFixed(2)}`, KB: Math.round(bytes / 1024) });

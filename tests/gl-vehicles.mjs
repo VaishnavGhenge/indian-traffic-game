@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { IMPORTED } from '../art/specs.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'gl-vehicles-'));
@@ -219,23 +220,24 @@ try {
   assert.deepEqual(Object.keys(report).sort(), files.sort(), 'every .glb in public/models/vehicles should load');
   for (const [kind, r] of Object.entries(report)) {
     const { size, spec, slots, slotIds: S } = r;
-    for (const axis of ['length', 'width']) {
-      assert.ok(Math.abs(size[axis] - spec[axis]) <= spec[axis] * tol, `${kind} glTF: ${axis} ${size[axis].toFixed(3)} vs spec ${spec[axis]}`);
-    }
+    assert.ok(Math.abs(size.length - spec.length) <= spec.length * tol, `${kind} glTF: length ${size.length.toFixed(3)} vs spec ${spec.length}`);
+    // Published widths leave out the mirrors, which the imported cars have.
+    assert.ok(size.width >= spec.width * (1 - tol) && size.width <= spec.width * (IMPORTED.has(kind) ? 1.18 : 1 + tol), `${kind} glTF: width ${size.width.toFixed(3)} vs spec ${spec.width}`);
     if (spec.two) assert.ok(size.height >= spec.height * (1 - tol) && size.height <= 1.75, `${kind} glTF: height ${size.height.toFixed(3)} outside spec to 1.75 m with rider`);
     else assert.ok(Math.abs(size.height - spec.height) <= spec.height * tol, `${kind} glTF: height ${size.height.toFixed(3)} vs spec ${spec.height}`);
     assert.ok(Math.abs(size.minY) < .03, `${kind} glTF: lowest point ${size.minY.toFixed(3)} should be on the ground`);
     assert.ok(Math.abs(size.cx) <= spec.width * tol && Math.abs(size.cz) <= spec.length * tol, `${kind} glTF: footprint not centred`);
     // Slot materials found and mapped, lamps facing the right way.
-    assert.ok(slots[S.paint]?.n > 0, `${kind} glTF: no slot_paint`);
-    assert.ok(slots[S.head]?.n > 0 && slots[S.head].z < 0, `${kind} glTF: slot_head missing or not at the front`);
+    const f1 = kind === 'f1'; // A rain light is its only lamp, and it has no glass.
+    assert.ok(slots[S.paint]?.n > 0 || f1 || kind === 'i20', `${kind} glTF: no slot_paint`);
+    assert.ok(f1 || slots[S.head]?.n > 0 && slots[S.head].z < 0, `${kind} glTF: slot_head missing or not at the front`);
     assert.ok(slots[S.brake]?.n > 0 && slots[S.brake].z > 0, `${kind} glTF: slot_brake missing or not at the back`);
-    if (!spec.two) {
+    if (!spec.two && !f1) {
       assert.ok(slots[S.blinkL]?.n > 0 && slots[S.blinkL].maxX < 0, `${kind} glTF: slot_blinkL missing or not on the left (-X)`);
       assert.ok(slots[S.blinkR]?.n > 0 && slots[S.blinkR].minX > 0, `${kind} glTF: slot_blinkR missing or not on the right (+X)`);
     }
     if (spec.two) assert.ok(slots[S.helmet]?.n > 0 && slots[S.jacket]?.n > 0, `${kind} glTF: rider needs slot_helmet and slot_jacket`);
-    assert.ok(r.clearVerts > 0 || spec.two, `${kind} glTF: no glass found`);
+    assert.ok(r.clearVerts > 0 || spec.two || f1, `${kind} glTF: no glass found`);
     // Wheels from the file: count, steering at the front, resting on the ground, rigged in the near model.
     const n = spec.two ? want.two : want[kind] ?? 4;
     assert.equal(r.wheels.length, n, `${kind} glTF: wheel count`);

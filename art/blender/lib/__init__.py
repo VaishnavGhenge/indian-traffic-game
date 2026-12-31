@@ -18,6 +18,12 @@ Space
   front is -Z and +Y is up. Origin on the ground plane under the centre of
   the footprint. The vehicle's left is -X in both.
 
+Imported cars (art/sources.json, lib/imported.py)
+  Converted from downloaded models, so they also have: mirrors outside the spec
+  width, LOD2 for the far distance, midwheel_<pos> wheels to go with LOD1, up to
+  60k triangles, textures packed in atlases (atlas_*), source materials (src_*)
+  and slots that keep their own texture or tint (slot_head@atlas).
+
 Nodes
   <kind>      root node, extras { "kind": "<kind>", "triangles": {LOD0, LOD1, wheels} }
   LOD0        full detail body (everything except wheels), one mesh

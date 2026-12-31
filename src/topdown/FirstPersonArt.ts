@@ -79,6 +79,12 @@ const CAR_SHAPES: Partial<Record<TDVehicleKind, [belt: number, clear: number, ca
   creta: [.98, .24, -.47, .14],
   fortuner: [1.12, .3, -.48, .14],
   nano: [.9, .2, -.48, .3],
+  m5: [.92, .16, -.38, .14],
+  porsche: [.82, .13, -.42, .16],
+  gtr: [.86, .14, -.36, .12],
+  ferrari: [.76, .12, -.3, .2],
+  lambo: [.74, .11, -.28, .24],
+  f1: [.6, .08, -.2, .04],
 };
 
 /** Paint one traffic vehicle as seen from the road. */

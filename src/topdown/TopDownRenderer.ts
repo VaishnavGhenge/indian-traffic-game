@@ -29,7 +29,8 @@ import {
 } from './TopDownTypes';
 
 /** Driver eye height above the road in metres. */
-const FP_EYE: Partial<Record<TDVehicleKind, number>> = { swift: 1.14, i20: 1.08, creta: 1.3, fortuner: 1.48 };
+const FP_EYE: Partial<Record<TDVehicleKind, number>> = { swift: 1.14, i20: 1.08, creta: 1.3, fortuner: 1.48,
+  m5: 1.16, porsche: 1.02, gtr: 1.1, ferrari: .96, lambo: .92, f1: .82 };
 
 interface BuildingProp {
   s: number;

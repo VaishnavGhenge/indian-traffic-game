@@ -1,3 +1,4 @@
+import { corners, insideGain, lapGap, LAPS, offTrack, onTrack, raceLength, speedPlan, walls, wrap, type SpeedPlan } from './Circuit';
 import { cornerSpeed, deckHeight, hairpinCurvature, incidents, insetAt, sections } from './RoadSections';
 import { courses, wet, type Course, type Sky } from './Courses';
 import { contact, type Body, type Kick } from './HighwayContact';
@@ -246,10 +247,19 @@ export class TopDownSim {
   loadout?: TDPlayerSpec;
   damage = 0;
   sprint = false;
-  get roadLength() { return this.sprint ? 2000 : courses[this.course].length; }
+  /** Laps of a circuit race. A sprint is one lap. */
+  laps = LAPS;
+  get circuit() { return this.course === 'circuit'; }
+  get roadLength() {
+    if (this.circuit) return raceLength(this.sprint ? 1 : this.laps);
+    return this.sprint ? 2000 : courses[this.course].length;
+  }
   /** No-traffic mode seals all slip ramps so drivers stay on the main highway. */
   get serviceRoadClosed() { return this.difficulty === 'none'; }
-  get spec() { return this.loadout ?? TD_PLAYER_SPECS[this.player.rideId]; }
+  get spec(): TDPlayerSpec {
+    const spec = this.loadout ?? TD_PLAYER_SPECS[this.player.rideId];
+    return this.circuit && spec.trackSpeed ? onTrack(spec) : spec;
+  }
   agents: TDAgent[] = [];
   skids: TDSkidMark[] = [];
   sparks: TDSpark[] = [];
@@ -288,7 +298,7 @@ export class TopDownSim {
   handling: TDHandling = 'easy';
   recovery = 0;
   edgeTime = 0;
-  speedZone: 'SERVICE' | 'SHOULDER' | null = null;
+  speedZone: 'SERVICE' | 'SHOULDER' | 'OFF TRACK' | null = null;
 
   // On a straight, unwind a lane change promptly. As the road curves the
   // driver must supply the turn. Hard leaves heading entirely to the driver.
@@ -300,9 +310,30 @@ export class TopDownSim {
     return 1 - (1 - settle) * smoothstep(bend, 0, .095);
   }
 
+  /** Grip multiplier from the wings at this speed. */
+  protected wings(speed: number) { return 1 + (this.spec.downforce ?? 0) * Math.min(1, (speed / 70) ** 2); }
+
+  private planned?: { key: string; plan: SpeedPlan };
+  /** The fastest speeds round the circuit for this car in this weather. */
+  get speedPlan() {
+    const { spec, handling } = this;
+    const key = [spec.id, spec.maxSpeedKmh, spec.tireGrip, spec.brakeDecel, spec.engineAccel, handling, wet(this.sky)].join();
+    if (this.planned?.key !== key) {
+      this.planned = { key, plan: speedPlan(spec, handling, wet(this.sky), v => this.forwardBrake(spec.brakeDecel, v)) };
+    }
+    return this.planned.plan;
+  }
+
   get bendNotice() {
     const { s, vLong, reverse } = this.player;
     if (reverse) return '';
+    if (this.circuit) {
+      const at = wrap(s), next = corners().find(c => c.end > at) ?? corners()[0];
+      const apex = this.speedPlan.at(next.apex);
+      if (lapGap(next.start, s) > Math.max(70, vLong * 2.6) || apex * 3.6 > this.spec.maxSpeedKmh * .93) return '';
+      const label = `TURN ${next.number} · ${Math.round(apex * .36) * 10} km/h`;
+      return next.dir > 0 ? label + ' ›' : '‹ ' + label;
+    }
     const { x } = courses[this.course];
     if (this.specialRoad) {
       let next: TDAgent | undefined;
@@ -392,6 +423,7 @@ export class TopDownSim {
   }
 
   reset(difficulty: TDDifficulty, rollingStart: boolean): void {
+    if (this.circuit) difficulty = 'none';
     this.difficulty = difficulty;
     this.damage = 0;
     this.externalObstacles = [];
@@ -987,10 +1019,14 @@ export class TopDownSim {
 
   /** True when the left bound at s is the bridge-approach taper (a soft guide, not a wall). */
   private inBridgeFunnel(s: number): boolean {
-    return s >= BRIDGE_FUNNEL_START && s < BRIDGE_FUNNEL_END;
+    return !this.circuit && s >= BRIDGE_FUNNEL_START && s < BRIDGE_FUNNEL_END;
   }
 
   protected playerLateralBounds(s: number, curLat: number, halfW: number): [number, number] {
+    if (this.circuit) {
+      const [left, right] = walls(s);
+      return [left + halfW + .35, right - halfW - .35];
+    }
     const maxRight = -TD_MEDIAN_HALF - 0.15 - halfW;
     const highwayMin = TD_DIVIDER_X + 0.35 + halfW + (this.specialRoad ? insetAt(this.course,s) : 0);
     if (this.serviceRoadClosed) {
@@ -1053,19 +1089,20 @@ export class TopDownSim {
       const isBike = pSpec.drivetrain === 'bike';
       const isBoost = p.boostTimer > 0;
 
-      const onService = p.lateral < TD_DIVIDER_X && tdHasServiceRoad(p.s);
-      const onBridge = p.s >= TD_MULA_START && p.s <= TD_MULA_END;
-      const onShoulder = !onService && (p.lateral < -12.5 + (this.specialRoad ? insetAt(this.course,p.s) : 0) || p.lateral > -2.78);
+      const { circuit } = this;
+      const onService = !circuit && p.lateral < TD_DIVIDER_X && tdHasServiceRoad(p.s);
+      const onBridge = !circuit && p.s >= TD_MULA_START && p.s <= TD_MULA_END;
+      const onShoulder = circuit ? offTrack(p.lateral, p.halfW) > 0 : !onService && (p.lateral < -12.5 + (this.specialRoad ? insetAt(this.course,p.s) : 0) || p.lateral > -2.78);
       // Briefly crossing the paint is fine. Dipping a tyre back in every
       // few frames should not reset a sustained shoulder run.
       this.edgeTime = onShoulder ? Math.min(.8, this.edgeTime + dt) : Math.max(0, this.edgeTime - 2 * dt);
-      this.speedZone = onService ? 'SERVICE' : onShoulder && this.edgeTime > .48 ? 'SHOULDER' : null;
+      this.speedZone = onService ? 'SERVICE' : onShoulder && this.edgeTime > .48 ? circuit ? 'OFF TRACK' : 'SHOULDER' : null;
       const recovery = onService || onShoulder || p.reverse ? 0 : this.recovery;
       const maxSpeed = (pSpec.maxSpeedKmh + Math.max(isBoost ? 18 : 0, recovery * 20)) / 3.6;
       // Crossing a shoulder to dodge a car is fine. Sustained edge running
       // loses drive progressively, without snapping speed or locking steering.
-      const edgeLimit = onService ? 48 / 3.6 : this.speedZone ? 66 / 3.6 : Infinity;
-      const surfaceGrip = (onService ? 0.86 : onShoulder ? 0.80 : onBridge ? 0.94 : 1.0)
+      const edgeLimit = onService ? 48 / 3.6 : this.speedZone ? (circuit ? 80 : 66) / 3.6 : Infinity;
+      const surfaceGrip = this.wings(p.vLong) * (onService ? 0.86 : onShoulder ? (circuit ? 0.62 : 0.80) : onBridge ? 0.94 : 1.0)
         * (wet(this.sky) ? .72 : 1) * (1 - this.damage * .18) * TD_HANDLING[this.handling].grip;
 
       const steerInput =
@@ -1134,7 +1171,7 @@ export class TopDownSim {
         const topEndTaper = clamp(1 - Math.pow(speedRatio, 3.2), 0, 1);
 
         const aeroDrag = pSpec.aeroDrag * p.vLong * Math.abs(p.vLong);
-        const rollingDrag = (onService ? 0.48 : onShoulder ? 0.55 : 0.26) + (input.throttle ? 0 : 0.55);
+        const rollingDrag = (onService ? 0.48 : onShoulder ? (circuit ? 2.4 : 0.55) : 0.26) + (input.throttle ? 0 : 0.55);
 
         let aLong = 0;
         if (p.reverse) {
@@ -1173,7 +1210,8 @@ export class TopDownSim {
 
         // Integrate the change in road tangent in the player’s local frame.
         const { x } = courses[this.course];
-        const kappa = hairpinCurvature(this.course,p.s) + (x(p.s + 4) - 2 * x(p.s) + x(p.s - 4)) / 16;
+        const gain = circuit ? insideGain(p.s, p.lateral) : 1;
+        const kappa = gain * hairpinCurvature(this.course,p.s) + (x(p.s + 4) - 2 * x(p.s) + x(p.s - 4)) / 16;
         const follow = TD_HANDLING[this.handling].follow;
         const settle = this.steeringReturn();
         const aCentrifugal = -p.vLong * p.vLong * kappa * 0.52 * follow;
@@ -1307,7 +1345,7 @@ export class TopDownSim {
         // Project body velocity (vLong, vLat) into highway (s, lateral)
         const cosH = Math.cos(p.heading);
         const sinH = Math.sin(p.heading);
-        const ds = (p.vLong * cosH - p.vLat * sinH) * subDt;
+        const ds = (p.vLong * cosH - p.vLat * sinH) * gain * subDt;
         const dLat = (p.vLong * sinH + p.vLat * cosH) * subDt;
 
         p.s = Math.max(2, p.s + (p.reverse ? ds : Math.max(0, ds)));
@@ -1362,7 +1400,7 @@ export class TopDownSim {
       p.bodyPitch = damp(p.bodyPitch, clamp(-lastLongAccel / 11, -0.8, 1.0), 9, dt);
 
       // Metro Line 3 barricade closure in Lane 2 (right fast lane)
-      if (!this.freeCollisions && p.s + p.halfL > TD_METRO_WORK_START && p.s - p.halfL < TD_METRO_WORK_END) {
+      if (!this.circuit && !this.freeCollisions && p.s + p.halfL > TD_METRO_WORK_START && p.s - p.halfL < TD_METRO_WORK_END) {
         const taper = clamp((p.s + p.halfL - TD_METRO_WORK_START) / 26, 0, 1);
         const barEdge = -TD_MEDIAN_HALF - 0.35 + taper * (TD_FORWARD_LANES[2] - 1.75 + TD_MEDIAN_HALF + 0.35);
         if (p.lateral + p.halfW > barEdge) {

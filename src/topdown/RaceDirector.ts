@@ -23,6 +23,9 @@ export class RaceDirector {
   private lastSplit = 0;
   private nextCheck = 0;
 
+  /** Without splits the race has its own sector times, as on the circuit. */
+  constructor(splits = true) { if (!splits) { this.sector = 2; this.lastAlert = 0; } }
+
   // Require a complete, clean pass at speed. Oscillating beside one car
   // or overtaking a recycled vehicle cannot repeatedly earn boost.
   reward(p: TDPlayer, agents: TDAgent[], time: number, hit: boolean, near: boolean) {

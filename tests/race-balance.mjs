@@ -17,7 +17,8 @@ try {
     Object.assign(sim.player,{s,lateral,speed:speed/3.6,vLong:speed/3.6});
     return sim;
   }
-  for (const [course,{x,length}] of Object.entries(courses)) {
+  // The circuit has no lanes to hold: tests/circuit.mjs laps it.
+  for (const [course,{x,length}] of Object.entries(courses).filter(([id]) => id !== 'circuit')) {
     for (const mode of ['easy','medium','hard']) {
       const free = drive(course,mode);
       let drift=0;

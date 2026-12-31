@@ -1,3 +1,4 @@
+import { CENTRE, HALF_WIDTH, LAP, trackAt, walls, wrap } from '../Circuit';
 import { courses, type Course } from '../Courses';
 import { deckHeight, firstHairpin, insetAt, lastHairpin, sections, turnProfile } from '../RoadSections';
 import {
@@ -32,10 +33,32 @@ export class RoadFrame {
   private readonly zs: Float64Array;
   private readonly psis: Float64Array;
   private readonly es: Float64Array;
+  /** A closed lap: distance wraps and everything repeats. */
+  readonly loop: boolean;
+  private readonly step: number = STEP;
 
   constructor(course: Course) {
     this.course = course;
     this.length = courses[course].length;
+    this.loop = course === 'circuit';
+    if (this.loop) {
+      const n = Math.round(LAP / STEP);
+      this.sMax = LAP;
+      this.step = LAP / n;
+      this.xs = new Float64Array(n + 1); this.zs = new Float64Array(n + 1);
+      this.psis = new Float64Array(n + 1); this.es = new Float64Array(n + 1);
+      let psi = trackAt(0).psi;
+      for (let i = 0; i <= n; i++) {
+        const t = trackAt(i * this.step);
+        psi += Math.atan2(Math.sin(t.psi - psi), Math.cos(t.psi - psi));
+        // Lateral 0 is the highway's median, so the reference line runs beside the track.
+        this.xs[i] = t.x - Math.cos(psi) * CENTRE;
+        this.zs[i] = t.z - Math.sin(psi) * CENTRE;
+        this.psis[i] = psi;
+        this.es[i] = t.y;
+      }
+      return;
+    }
     this.sMax = this.length + TAIL;
     const route = courses[course];
     const n = Math.ceil((this.sMax - S_MIN) / STEP) + 1;
@@ -78,6 +101,10 @@ export class RoadFrame {
   }
 
   private index(s: number): [number, number] {
+    if (this.loop) {
+      const t = Math.min(this.xs.length - 1.000001, wrap(s) / this.step), i = Math.floor(t);
+      return [i, t - i];
+    }
     const t = Math.max(0, Math.min(this.xs.length - 1.000001, (s - S_MIN) / STEP));
     const i = Math.floor(t);
     return [i, t - i];
@@ -96,7 +123,7 @@ export class RoadFrame {
   ground(s: number) { const [i, f] = this.index(s); return this.es[i] + (this.es[i + 1] - this.es[i]) * f; }
 
   /** Flyover deck height above ground (main carriageways only). */
-  deck(s: number) { return this.course === 'hills' ? 0 : deckHeight(this.course, s); }
+  deck(s: number) { return this.course === 'hills' || this.loop ? 0 : deckHeight(this.course, s); }
 
   /** Is this lateral position on the elevated main carriageways? */
   onDeck(lateral: number) { return lateral > TD_DIVIDER_X && lateral < -TD_DIVIDER_X; }
@@ -120,16 +147,16 @@ export class RoadFrame {
   }
 
   /** Left edge of the main forward carriageway (lanes narrow before portals and decks). */
-  mainLeft(s: number) { return TD_MAIN_LEFT_EDGE + insetAt(this.course, s); }
+  mainLeft(s: number) { return this.loop ? CENTRE - HALF_WIDTH : TD_MAIN_LEFT_EDGE + insetAt(this.course, s); }
 
   onPass(s: number) { return this.course === 'hills' && s >= firstHairpin - 45 && s <= lastHairpin + 15; }
 
   /** True where the oncoming carriageway exists (the mountain pass is one-way). */
-  twoWay(s: number) { return !this.onPass(s); }
+  twoWay(s: number) { return !this.loop && !this.onPass(s); }
 
-  hasService(s: number) { return s < TD_MULA_START - 12 || s > TD_MULA_END + 12; }
+  hasService(s: number) { return !this.loop && (s < TD_MULA_START - 12 || s > TD_MULA_END + 12); }
 
-  onBridge(s: number) { return s > TD_MULA_START - 4 && s < TD_MULA_END + 4; }
+  onBridge(s: number) { return !this.loop && s > TD_MULA_START - 4 && s < TD_MULA_END + 4; }
 
   tunnelAt(s: number) {
     return sections[this.course].find(z => z.kind === 'tunnel' && s >= z.start && s <= z.end);
@@ -137,6 +164,7 @@ export class RoadFrame {
 
   /** Lateral extent of paved road at s, used to flatten the terrain. */
   corridor(s: number): [number, number] {
+    if (this.loop) return walls(s);
     const svc = this.hasService(s);
     const left = svc ? TD_SERVICE_OUTER - .6 : TD_MAIN_LEFT_EDGE - .8;
     const right = !this.twoWay(s) ? -.6 : svc ? -TD_SERVICE_OUTER + .6 : -TD_MAIN_LEFT_EDGE + .8;

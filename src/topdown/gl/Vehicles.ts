@@ -1,7 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  array, attribute, cos, cross, dot, float, int, max, normalLocal, positionLocal, renderGroup, select, sin, texture, uniform,
-  varying, vec2, vec3, vec4,
+  mix, smoothstep, clamp, array, attribute, cos, cross, dot, float, int, max, normalLocal, positionLocal, renderGroup, select, sin, texture, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { TD_VEHICLE_SPECS, type TDVehicleKind } from '../TopDownTypes';
 import { buildVehicleModel, buildWheelGeometry, SLOT, type VehicleModel, type WheelSpot } from './VehicleModels';
@@ -29,6 +28,8 @@ export interface VehicleDraw {
   lift?: number;
   roll?: number;
   pitch?: number;
+  /** The car the camera follows: always the full model. */
+  hero?: boolean;
   highBeam?: boolean;
   beamRange?: number;
   shade: number;
@@ -55,9 +56,11 @@ export interface PartLook {
   /** Blended at this opacity; no shadow, no depth write. Untextured glass instead packs its opacity per vertex. */
   opacity?: number;
   doubleSided?: boolean;
-  /** Base colour from this texture times `tint`; slotColor is then (u, v, ao, code). */
+  /** Base colour from this texture times `tint`; slotColor is then (u, v, ao, code). Its alpha cuts holes, and lamp slots light it up. */
   map?: THREE.Texture;
   tint?: THREE.Color;
+  /** The texture's navy areas take the car's paint: a whole grid can share one team livery. */
+  livery?: boolean;
 }
 
 export interface VehiclePart { geometry: THREE.BufferGeometry; look?: PartLook }
@@ -85,7 +88,9 @@ export function emptyRig(): Rig {
 export interface VehicleAsset {
   /** Full detail (LOD0). */
   parts: VehiclePart[];
-  /** Low detail for distance (LOD1). */
+  /** Between the two, for models detailed enough to need it. */
+  mid?: VehiclePart[];
+  /** Low detail for distance. */
   far?: VehiclePart[];
   wheels: WheelSpot[];
   rig: Rig;
@@ -234,14 +239,24 @@ function vehicleMaterial(look: PartLook, rig: RigNodes | undefined, ghost: boole
           select(is(GLOW), base, vec3(0))))));
   const shade = varying(vec2(inst('iA').w, inst('iB').w));
   let rgb = varying(color).mul(shade.x);
+  let glow: THREE.Node<'vec3'> = varying(emit);
+  let opacity: THREE.Node<'float'> = shade.y.mul(varying(clear.div(15).oneMinus()));
   if (look.map) {
     const t = look.tint ?? new THREE.Color(1, 1, 1);
-    rgb = rgb.mul(texture(look.map, varying(packed.xy)).rgb).mul(vec3(t.r, t.g, t.b));
+    const texel = texture(look.map, varying(packed.xy));
+    let painted: THREE.Node<'vec3'> = texel.rgb;
+    if (look.livery) {
+      const navy = smoothstep(.004, .014, texel.b.sub(max(texel.r, texel.g).mul(1.5))).mul(smoothstep(.1, .2, texel.b).oneMinus());
+      painted = mix(texel.rgb, varying(inst('iA').xyz).mul(clamp(texel.b.div(.045), .4, 1.1)), navy);
+    }
+    rgb = rgb.mul(painted).mul(vec3(t.r, t.g, t.b));
+    // A lit lamp keeps the reflector's own pattern of bright and dark.
+    glow = glow.mul(max(texel.r, max(texel.g, texel.b)).mul(1.4).add(.12));
+    opacity = opacity.mul(texel.a);
   }
   mat.colorNode = vec4(rgb, 1);
-  const opacity = shade.y.mul(varying(clear.div(15).oneMinus()));
   mat.opacityNode = blended ? opacity.mul(look.opacity!) : opacity;
-  mat.emissiveNode = varying(emit);
+  mat.emissiveNode = glow;
   const surf = varying(vec2(rq.div(15), mq.div(15)));
   mat.roughnessNode = surf.x;
   mat.metalnessNode = surf.y;
@@ -250,7 +265,7 @@ function vehicleMaterial(look: PartLook, rig: RigNodes | undefined, ghost: boole
 
 function lookKey(look: PartLook | undefined) {
   if (!look) return '';
-  return [look.opacity ?? 1, look.doubleSided ? 2 : 1, look.map?.uuid ?? '', look.tint?.getHexString() ?? ''].join('|');
+  return [look.opacity ?? 1, look.doubleSided ? 2 : 1, look.map?.uuid ?? '', look.tint?.getHexString() ?? '', look.livery ? 1 : 0].join('|');
 }
 
 class Materials {
@@ -386,13 +401,15 @@ class Batch {
   }
 }
 
-interface KindBatches { near: Batch; far?: Batch }
+interface KindBatches { near: Batch; mid?: Batch; far?: Batch }
 
 /**
  * Pixels per metre on screen below which a vehicle switches to its far model.
  * At 32 the far model's decimation error (2 to 3 cm) covers at most one pixel.
  */
 export const LOD_PIXELS_PER_METRE = 32;
+/** The same for the switch from the full model to the middle one. */
+export const MID_PIXELS_PER_METRE = 95;
 
 /** Every vehicle in the scene: traffic, rivals, ghosts and the player. */
 export class VehicleLayer {
@@ -429,6 +446,8 @@ export class VehicleLayer {
   shadowReach = Infinity;
   frustum?: THREE.Frustum;
   lodDistance = Infinity;
+  /** Called the first time a kind is drawn, to fetch models only the races that use them need. */
+  onFirstUse?: (kind: TDVehicleKind) => void;
   /** See LOD_PIXELS_PER_METRE. */
   lodPixels = LOD_PIXELS_PER_METRE;
   /** Positions for name tags: filled during the frame for vehicles that asked for one. */
@@ -462,7 +481,10 @@ export class VehicleLayer {
 
   private asset(kind: TDVehicleKind) {
     let a = this.assets.get(kind);
-    if (!a) this.assets.set(kind, a = assetFromModel(buildVehicleModel(kind)));
+    if (!a) {
+      this.assets.set(kind, a = assetFromModel(buildVehicleModel(kind)));
+      this.onFirstUse?.(kind);
+    }
     return a;
   }
 
@@ -476,6 +498,7 @@ export class VehicleLayer {
   private build(parent: THREE.Object3D, asset: VehicleAsset, ghost: boolean): KindBatches {
     return {
       near: new Batch(parent, asset.parts, asset.rig, this.materials, ghost),
+      mid: asset.mid && new Batch(parent, asset.mid, asset.rig, this.materials, ghost),
       far: asset.far && new Batch(parent, asset.far, asset.rig, this.materials, ghost),
     };
   }
@@ -489,7 +512,7 @@ export class VehicleLayer {
     this.assets.set(kind, asset);
     for (const map of [this.solid, this.ghost]) {
       const b = map.get(kind);
-      b?.near.dispose(); b?.far?.dispose();
+      b?.near.dispose(); b?.mid?.dispose(); b?.far?.dispose();
       map.delete(kind);
     }
     if (warm) this.batches(kind, false);
@@ -503,12 +526,12 @@ export class VehicleLayer {
     const group = new THREE.Group();
     const b = this.build(group, asset, false);
     const one = new THREE.Color(1, 1, 1);
-    for (const batch of [b.near, b.far]) {
+    for (const batch of [b.near, b.mid, b.far]) {
       if (!batch) continue;
       batch.push(new THREE.Matrix4(), one, one, one, [0, 0, 0, 0], 0, 1, 1);
       batch.flush();
     }
-    return { group, dispose: () => { b.near.dispose(); b.far?.dispose(); } };
+    return { group, dispose: () => { b.near.dispose(); b.mid?.dispose(); b.far?.dispose(); } };
   }
 
   begin(nowMs = 0) {
@@ -541,7 +564,9 @@ export class VehicleLayer {
     const roll = -(v.lean) + (v.roll ?? 0);
     this.e.set(pitch, -yaw, roll, 'YXZ');
     this.q.setFromEuler(this.e);
-    const far = !!model.far && (!inView || this.v.distanceToSquared(this.eye) > this.lodDistance * this.lodDistance);
+    const d2 = this.v.distanceToSquared(this.eye), midDistance = this.lodDistance * this.lodPixels / MID_PIXELS_PER_METRE;
+    const far = !!model.far && !v.hero && (!inView || d2 > this.lodDistance * this.lodDistance);
+    const mid = !!model.mid && !v.hero && !far && d2 > midDistance * midDistance;
     this.m.compose(this.v, this.q, this.sc.set(1, 1, 1));
     const blinkOn = Math.floor(nowMs / 220) % 2 === 0;
     const lamps = this.lamps;
@@ -551,7 +576,7 @@ export class VehicleLayer {
     lamps[3] = v.highBeam ? 1.4 : this.night ? 1 : .04;
     const phase = v.wheelPhase * .34;
     const set = this.batches(v.kind, ghost);
-    (far ? set.far! : set.near).push(this.m, this.c1.set(v.color), this.c2.set(v.helmet), this.c3.set(v.jacket), lamps, phase, v.shade, v.alpha, inShadow);
+    (far ? set.far! : mid ? set.mid! : set.near).push(this.m, this.c1.set(v.color), this.c2.set(v.helmet), this.c3.set(v.jacket), lamps, phase, v.shade, v.alpha, inShadow);
 
     // Procedural wheels: steer the front ones, spin all of them. Loaded models turn their own.
     if (!model.far) {
@@ -579,12 +604,15 @@ export class VehicleLayer {
       this.shadows.setMatrixAt(this.shadowCount++, this.w);
     }
 
-    // Headlight footprint on the road ahead at night or on high beam.
-    if (inView && (this.night || v.highBeam) && this.beamCount < 256 && lift < .5) {
+    // Headlight footprint on the road ahead at night or on high beam. An F1 car has no headlights.
+    if (inView && v.kind !== 'f1' && (this.night || v.highBeam) && this.beamCount < 256 && lift < .5) {
       const range = v.beamRange ?? 10;
       const front = -spec.length / 2;
-      this.v.set(0, .03 - lift, front).applyMatrix4(this.m);
-      this.e.set(Math.atan(grade) * v.direction, -yaw, 0, 'YXZ');
+      this.v.set(0, .04 - lift, front).applyMatrix4(this.m);
+      // Follows the road it covers, not the slope under the car, and rises a little so a crest doesn't cut through it.
+      const along = Math.cos(v.heading) * v.direction, from = v.s - along * front;
+      const rise = frame.surface(from + along * range, v.lateral) - frame.surface(from, v.lateral) + .1;
+      this.e.set(Math.atan(rise / range), -yaw, 0, 'YXZ');
       this.q.setFromEuler(this.e);
       this.w.compose(this.v, this.q, this.sc.set(Math.max(3.2, spec.width * 2.2), 1, range));
       this.beams.setMatrixAt(this.beamCount++, this.w);
@@ -592,7 +620,7 @@ export class VehicleLayer {
   }
 
   end() {
-    for (const map of [this.solid, this.ghost]) for (const b of map.values()) { b.near.flush(); b.far?.flush(); }
+    for (const map of [this.solid, this.ghost]) for (const b of map.values()) { b.near.flush(); b.mid?.flush(); b.far?.flush(); }
     this.wheels.count = this.wheelCount;
     this.wheels.visible = this.wheelCount > 0;
     if (this.wheelCount > 0) {

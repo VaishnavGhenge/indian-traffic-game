@@ -276,6 +276,12 @@ const CARS: Partial<Record<TDVehicleKind, CarDef>> = {
   creta: { belt: .96, clear: .24, r: .33, tw: .22, nose: .12, ws0: -.76, ws1: -.14, roof1: 1.92, rear0: 2.07, windows: 3, roofDrop: .045 },
   i20: { belt: .82, clear: .17, r: .31, tw: .22, nose: .16, ws0: -.56, ws1: .08, roof1: 1.5, rear0: 1.94, windows: 2, roofDrop: .06 },
   nano: { belt: .86, clear: .2, r: .26, tw: .17, nose: .2, ws0: -1.05, ws1: -.47, roof1: 1.26, rear0: 1.5, windows: 2 },
+  m5: { belt: .92, clear: .16, r: .35, tw: .27, nose: .16, ws0: -.95, ws1: -.2, roof1: 1.15, rear0: 1.85, windows: 2 },
+  porsche: { belt: .82, clear: .13, r: .35, tw: .29, nose: .16, ws0: -.95, ws1: -.2, roof1: .75, rear0: 1.9, windows: 2 },
+  gtr: { belt: .88, clear: .14, r: .35, tw: .27, nose: .16, ws0: -.75, ws1: -.05, roof1: .8, rear0: 1.7, windows: 2 },
+  ferrari: { belt: .76, clear: .12, r: .34, tw: .28, nose: .18, ws0: -1.05, ws1: -.2, roof1: .5, rear0: 1.8, windows: 2 },
+  lambo: { belt: .74, clear: .11, r: .34, tw: .3, nose: .2, ws0: -1.4, ws1: -.25, roof1: .4, rear0: 1.9, windows: 2 },
+  f1: { belt: .6, clear: .08, r: .36, tw: .36, nose: .18, ws0: -.3, ws1: .1, roof1: .5, rear0: 1.6, windows: 2 },
 };
 
 function buildCar(kind: TDVehicleKind): VehicleModel {

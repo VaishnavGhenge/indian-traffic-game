@@ -37,15 +37,15 @@ const _s = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const v3 = (p: ArrayLike<number>) => new THREE.Vector3(p[0], p[1], p[2]);
 const chunkOf = (s: number) => Math.floor((s - S_MIN) / CHUNK);
-const smooth = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+export const smooth = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 /** Opaque scenery draws after the vehicles (order 0) and roughly front to back, so hidden ground is never shaded. */
-const DRAW_ORDER: Record<string, number> = { solid: .1, kerb: .1, tunnelInner: .1, road: .2, tunnelRoad: .2, service: .2, verge: .3, facade: .3, facadeBrick: .3 };
+const DRAW_ORDER: Record<string, number> = { track: .2, gravel: .3, solid: .1, kerb: .1, tunnelInner: .1, road: .2, tunnelRoad: .2, service: .2, verge: .3, facade: .3, facadeBrick: .3 };
 const TERRAIN_ORDER = .4;
 const TUNNEL_H = 5.4;
 const MOUND_H = 7.8;
 const PARAPET_H = .95;
 
-function hash(n: number) {
+export function hash(n: number) {
   n = Math.imul(n ^ 61, 0x27d4eb2d) ^ (n >>> 15);
   n = Math.imul(n, 0x165667b1);
   return ((n ^ (n >>> 13)) >>> 0) / 4294967296;
@@ -59,7 +59,7 @@ function noise2(x: number, z: number) {
   const a = h(xi, zi), b = h(xi + 1, zi), c = h(xi, zi + 1), d = h(xi + 1, zi + 1);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
-function fbm(x: number, z: number) {
+export function fbm(x: number, z: number) {
   return noise2(x, z) * .55 + noise2(x * 2.1 + 17, z * 2.1 - 9) * .3 + noise2(x * 4.3 - 5, z * 4.3 + 3) * .15;
 }
 
@@ -74,29 +74,37 @@ export class World {
   readonly group = new THREE.Group();
   readonly frame: RoadFrame;
   /** Divider walls across service merges: shown only when the service road is closed. */
-  private mergeWalls = new THREE.Group();
-  private finish = new THREE.Group();
-  private finishLength = -1;
+  protected mergeWalls = new THREE.Group();
+  protected finish = new THREE.Group();
+  protected finishLength = -1;
   readonly lampHeads: THREE.Vector3[] = [];
   readonly lampPools: { s: number; lat: number }[] = [];
   readonly tunnelLights: THREE.Mesh[] = [];
-  private speedCamLamp?: THREE.Mesh;
-  private disposables: { dispose(): void }[] = [];
+  protected speedCamLamp?: THREE.Mesh;
+  protected disposables: { dispose(): void }[] = [];
   /** Where each glTF prop goes; filled while building, instanced by useProps(). */
-  private placements = new Map<PropName, Placed[]>();
+  protected placements = new Map<PropName, Placed[]>();
   /** Procedural stand-ins, removed when the prop's model arrives. */
-  private fallbacks = new Map<PropName, THREE.Object3D[]>();
-  private singles: Single[] = [];
-  private buildingSpots: BuildingSpot[] = [];
-  private propBatches: PropBatch[] = [];
-  private statics: StaticBatch[] = [];
-  private propsUsed = false;
-  private assets?: ReadonlyMap<PropName, PropAsset>;
-  private p = [0, 0, 0];
-  private q = [0, 0, 0];
+  protected fallbacks = new Map<PropName, THREE.Object3D[]>();
+  protected singles: Single[] = [];
+  protected buildingSpots: BuildingSpot[] = [];
+  protected propBatches: PropBatch[] = [];
+  protected statics: StaticBatch[] = [];
+  protected propsUsed = false;
+  protected assets?: ReadonlyMap<PropName, PropAsset>;
+  protected p = [0, 0, 0];
+  protected q = [0, 0, 0];
 
-  constructor(readonly course: Course, private readonly mats: WorldMaterials, private readonly aniso: number) {
+  constructor(readonly course: Course, protected readonly mats: WorldMaterials, protected readonly aniso: number) {
     this.frame = new RoadFrame(course);
+    this.build();
+    this.group.add(this.mergeWalls, this.finish);
+    this.setShadows();
+    this.settle();
+  }
+
+  protected build() {
+    const course = this.course;
     const b = new Buckets();
     this.buildRoad(b);
     this.buildMedian(b);
@@ -117,18 +125,15 @@ export class World {
     this.buildWater();
     this.buildProps();
     this.buildSigns();
-    this.group.add(this.mergeWalls, this.finish);
-    this.setShadows();
-    this.settle();
   }
 
   /** Nothing here moves: compute world matrices once, and spare the renderer walking the scenery every frame. */
-  private settle() {
+  protected settle() {
     THREE.Object3D.prototype.updateMatrixWorld.call(this.group, true);
     this.group.updateMatrixWorld = () => {};
   }
 
-  private addStatic(pieces: Piece[], material: THREE.Material, renderOrder = 0) {
+  protected addStatic(pieces: Piece[], material: THREE.Material, renderOrder = 0) {
     const batch = new StaticBatch(pieces, material);
     batch.mesh.renderOrder = renderOrder;
     this.disposables.push(batch.mesh.geometry);
@@ -141,10 +146,10 @@ export class World {
    * Who takes part in the sun shadow pass. Ground surfaces only receive; walls,
    * decks, buildings and props also cast. Decals, glows and water do neither.
    */
-  private setShadows() {
+  protected setShadows() {
     const m = this.mats;
     const c = this.course;
-    const ground = new Set<THREE.Material>([m.road, m.service, m.kerb, m.verge, m.terrain(c, true), m.terrain(c, false)]);
+    const ground = new Set<THREE.Material>([m.road, m.service, m.kerb, m.verge, m.track, m.gravel, m.terrain(c, true), m.terrain(c, false)]);
     // The bore casts so the sun cannot reach the road under it.
     const casters = new Set<THREE.Material>([m.solid, m.facade, m.facadeBrick, m.tunnelInner]);
     this.group.traverse(o => {
@@ -157,12 +162,12 @@ export class World {
 
   // ---------------------------------------------------------------- helpers
 
-  private pt(s: number, lat: number, h = 0, deck?: boolean) {
+  protected pt(s: number, lat: number, h = 0, deck?: boolean) {
     return this.frame.point(s, lat, h, [0, 0, 0], deck);
   }
 
   /** Paved strip between two lateral edges, textured across u and along v. */
-  private ribbon(g: Geom, s0: number, s1: number, left: (s: number) => number, right: (s: number) => number,
+  protected ribbon(g: Geom, s0: number, s1: number, left: (s: number) => number, right: (s: number) => number,
     opts: { lift?: number; deck?: boolean; color?: THREE.ColorRepresentation; u?: [number, number]; vScale?: number; step?: number } = {}) {
     const step = opts.step ?? 2;
     const lift = opts.lift ?? 0;
@@ -179,7 +184,7 @@ export class World {
   }
 
   /** Vertical strip along the road at lateral(s), from h0 to h1 above the surface. */
-  private wall(g: Geom, s0: number, s1: number, lat: (s: number) => number, h0: number, h1: number,
+  protected wall(g: Geom, s0: number, s1: number, lat: (s: number) => number, h0: number, h1: number,
     color: THREE.ColorRepresentation | ((s: number) => THREE.ColorRepresentation), deck?: boolean, step = 2) {
     const n = Math.max(1, Math.ceil((s1 - s0) / step));
     for (let i = 0; i < n; i++) {
@@ -190,7 +195,7 @@ export class World {
   }
 
   /** Solid rail with a top and two faces, e.g. kerbs, parapets, divider walls. */
-  private rail(g: Geom, s0: number, s1: number, lat: (s: number) => number, width: number, h0: number, h1: number,
+  protected rail(g: Geom, s0: number, s1: number, lat: (s: number) => number, width: number, h0: number, h1: number,
     color: THREE.ColorRepresentation | ((s: number) => THREE.ColorRepresentation), top: THREE.ColorRepresentation, deck?: boolean, step = 2) {
     const l = (s: number) => lat(s) - width / 2, r = (s: number) => lat(s) + width / 2;
     this.wall(g, s0, s1, l, h0, h1, color, deck, step);
@@ -199,7 +204,7 @@ export class World {
   }
 
   /** Split [a, b] into per-chunk pieces so each mesh stays small enough to cull. */
-  private *spans(a: number, b: number): Generator<[number, number, number]> {
+  protected *spans(a: number, b: number): Generator<[number, number, number]> {
     let s = a;
     while (s < b) {
       const c = chunkOf(s + 1e-6);
@@ -210,7 +215,7 @@ export class World {
   }
 
   /** Ranges where a predicate holds, sampled every metre. */
-  private ranges(a: number, b: number, test: (s: number) => boolean): [number, number][] {
+  protected ranges(a: number, b: number, test: (s: number) => boolean): [number, number][] {
     const out: [number, number][] = [];
     let start: number | null = null;
     for (let s = a; s <= b; s += 1) {
@@ -223,7 +228,7 @@ export class World {
 
   // ---------------------------------------------------------------- road
 
-  private buildRoad(b: Buckets) {
+  protected buildRoad(b: Buckets) {
     const f = this.frame, end = f.sMax;
     // Inside a bore the asphalt is unlit; its vertex colour sets how bright the tunnel lamps make it.
     for (const lit of [true, false]) {
@@ -258,7 +263,7 @@ export class World {
     }
   }
 
-  private buildMedian(b: Buckets) {
+  protected buildMedian(b: Buckets) {
     const f = this.frame;
     for (const [x, y] of this.ranges(S_MIN, f.sMax, s => f.twoWay(s) && !f.tunnelAt(s))) {
       for (const [c, a, z] of this.spans(x, y)) {
@@ -281,7 +286,7 @@ export class World {
     }
   }
 
-  private buildService(b: Buckets) {
+  protected buildService(b: Buckets) {
     const f = this.frame;
     for (const [x, y] of this.ranges(S_MIN, f.sMax, s => f.hasService(s))) {
       for (const [c, a, z] of this.spans(x, y)) {
@@ -297,7 +302,7 @@ export class World {
     }
   }
 
-  private buildDividers(b: Buckets) {
+  protected buildDividers(b: Buckets) {
     const f = this.frame;
     const merge = (s: number) => TD_SERVICE_MERGES.some(m => s >= m.start && s <= m.end);
     const wallOk = (s: number) => f.hasService(s) && !f.tunnelAt(s);
@@ -330,7 +335,7 @@ export class World {
 
   // ---------------------------------------------------------------- structures
 
-  private buildBridge(b: Buckets) {
+  protected buildBridge(b: Buckets) {
     const f = this.frame;
     const a = TD_MULA_START - 4, z = TD_MULA_END + 4;
     const outer = (s: number) => f.mainLeft(s) - .7;
@@ -356,7 +361,7 @@ export class World {
     }
   }
 
-  private buildFlyover(b: Buckets, z: Section) {
+  protected buildFlyover(b: Buckets, z: Section) {
     const f = this.frame;
     const outer = (s: number) => f.mainLeft(s) - .45;
     const s0 = z.start, s1 = z.end;
@@ -396,7 +401,7 @@ export class World {
     }
   }
 
-  private buildTunnel(b: Buckets, z: Section) {
+  protected buildTunnel(b: Buckets, z: Section) {
     const f = this.frame;
     const s0 = z.start, s1 = z.end;
     const boxL = TD_DIVIDER_X, boxR = -TD_DIVIDER_X;
@@ -458,7 +463,7 @@ export class World {
     }
   }
 
-  private portalSign(s: number, l: number, r: number, top: number) {
+  protected portalSign(s: number, l: number, r: number, top: number) {
     const tex = Tex.labelTexture('↓   TUNNEL   ↓', { w: 512, h: 64, bg: '#1c2630', fg: '#ffe87b', aniso: this.aniso });
     this.disposables.push(tex);
     const width = Math.abs(r - l) * .8;
@@ -469,7 +474,7 @@ export class World {
     this.group.add(plane);
   }
 
-  private buildHairpin(b: Buckets, z: Section) {
+  protected buildHairpin(b: Buckets, z: Section) {
     // Chevron boards on the outside of the turn, pointing the way it bends, and a curve warning before it.
     // The models point right; direction -1 bends left.
     const f = this.frame;
@@ -490,7 +495,7 @@ export class World {
   }
 
   /** Guardrails on the pass wherever the ground falls away from the road edge. */
-  private buildPassRails(b: Buckets) {
+  protected buildPassRails(b: Buckets) {
     if (this.course !== 'hills') return;
     const f = this.frame;
     for (const side of [-1, 1]) {
@@ -516,7 +521,7 @@ export class World {
     }
   }
 
-  private buildHazards(b: Buckets) {
+  protected buildHazards(b: Buckets) {
     const f = this.frame;
     if (f.sMax < TD_METRO_WORK_START) return;
     // Metro works: cones along the taper and barricade blocks in the closed lane.
@@ -555,7 +560,7 @@ export class World {
     }
   }
 
-  private cone(g: Geom, s: number, lat: number) {
+  protected cone(g: Geom, s: number, lat: number) {
     const p = this.pt(s, lat, 0);
     const base = v3(p);
     const pts = 6, r0 = .22, h = .72;
@@ -568,7 +573,7 @@ export class World {
     }
   }
 
-  private buildMetro(b: Buckets) {
+  protected buildMetro(b: Buckets) {
     // Pune Metro Line 3 viaduct running beside the highway.
     const f = this.frame;
     const lat = -TD_MAIN_LEFT_EDGE + 12.5;
@@ -599,7 +604,7 @@ export class World {
    * Towers stay procedural (plaster or brick facades); everything up to about
    * 15 m uses the Blender buildings, placed after the terrain exists (see placeBuildings).
    */
-  private buildBuildings(b: Buckets) {
+  protected buildBuildings(b: Buckets) {
     if (this.course === 'hills') return;
     const f = this.frame;
     const city = this.course === 'city';
@@ -658,11 +663,11 @@ export class World {
     return h;
   }
 
-  private buildTerrain() {
+  protected buildTerrain() {
     const f = this.frame;
     // Road samples every 2 m in a 25 m spatial hash.
     const samples: { s: number; x: number; z: number; c: number; sn: number }[] = [];
-    for (let s = S_MIN; s <= f.sMax; s += 2) {
+    for (let s = f.loop ? 0 : S_MIN; s <= f.sMax; s += 2) {
       const fr = f.frame(s);
       samples.push({ s, x: fr.x, z: fr.z, c: Math.cos(fr.psi), sn: Math.sin(fr.psi) });
     }
@@ -728,13 +733,13 @@ export class World {
       // Cut the road corridor in: flat just below the pavement, blending out over 30 m.
       if (!f.onBridge(n.s)) {
         const out = Math.max(0, edge - 3);
-        const w = 1 - smooth(out / 30);
+        const w = 1 - smooth(out / (f.loop ? 14 : 30));
         h += (f.ground(n.s) - .35 - h) * w;
       }
       return { h, edge, n };
     };
     const maxRing = Math.ceil(REACH / CELL) + 1;
-    const base = this.course === 'hills' ? ['#4c7a2f', '#6a913a', '#7a6848'] : this.course === 'coast' ? ['#7fa24a', '#a3a865', '#e6cf96'] : ['#7c9645', '#9a8a58', '#6c9142'];
+    const base = this.course === 'hills' ? ['#4c7a2f', '#6a913a', '#7a6848'] : this.course === 'circuit' ? ['#6d9440', '#8c9a50', '#5f8a3a'] : this.course === 'coast' ? ['#7fa24a', '#a3a865', '#e6cf96'] : ['#7c9645', '#9a8a58', '#6c9142'];
     const col = new THREE.Color(), tint = new THREE.Color();
     const fine = { step: 5, keep: (e: number[]) => e.every(v => v < NEAR) };
     const coarse = { step: 15, keep: (e: number[]) => e.every(v => v < Infinity) && !e.every(v => v < NEAR - 12) };
@@ -851,7 +856,7 @@ export class World {
 
   nearestRoad: (x: number, z: number) => Nearest | null = () => null;
 
-  private buildWater() {
+  protected buildWater() {
     const f = this.frame;
     const g = new Geom();
     // River: a wide strip across the road under the bridge.
@@ -877,7 +882,7 @@ export class World {
   // ---------------------------------------------------------------- props
 
   /** A matrix at (s, lat) on the ground, yawed `yaw` from facing down the road (local -Z forward). */
-  private facing(s: number, lat: number, yaw: number, scale = 1, h?: number) {
+  protected facing(s: number, lat: number, yaw: number, scale = 1, h?: number) {
     const f = this.frame;
     const p = f.point(s, lat, 0, this.p, false);
     const y = h ?? (this.terrainSampler(p[0], p[2]) ?? p[1]);
@@ -885,12 +890,12 @@ export class World {
     return new THREE.Matrix4().compose(_v.set(p[0], y, p[2]), _q, _s.set(scale, scale, scale));
   }
 
-  private place(name: PropName, item: Placed) {
+  protected place(name: PropName, item: Placed) {
     if (item.mirror) item.m.multiply(MIRROR_X);
     (this.placements.get(name) ?? this.placements.set(name, []).get(name)!).push(item);
   }
 
-  private addFallback(name: PropName, obj: THREE.Object3D) {
+  protected addFallback(name: PropName, obj: THREE.Object3D) {
     (this.fallbacks.get(name) ?? this.fallbacks.set(name, []).get(name)!).push(obj);
   }
 
@@ -902,7 +907,7 @@ export class World {
    * curves too. `roadSide` is +1 when the road lies at higher lateral than the
    * line; the tile's front (-Z) is turned towards it.
    */
-  private tile(name: PropName, tile: number, s0: number, s1: number, lat: (s: number) => number, roadSide: number,
+  protected tile(name: PropName, tile: number, s0: number, s1: number, lat: (s: number) => number, roadSide: number,
     opts: { deck?: boolean; parent?: THREE.Group } = {}) {
     const f = this.frame;
     const pts: THREE.Vector3[] = [], ss: number[] = [], acc: number[] = [0];
@@ -938,7 +943,7 @@ export class World {
     }
   }
 
-  private buildProps() {
+  protected buildProps() {
     const f = this.frame;
     const route = courses[this.course];
     const city = this.course === 'city', coast = this.course === 'coast', hills = this.course === 'hills';
@@ -1077,7 +1082,7 @@ export class World {
   }
 
   /** Lamp heads and the pools of light they throw, from the lamp's light positions. */
-  private setLampHeads(lights: readonly (readonly [number, number, number])[]) {
+  protected setLampHeads(lights: readonly (readonly [number, number, number])[]) {
     this.lampHeads.length = 0;
     this.lampPools.length = 0;
     for (const { s, m } of this.placements.get('street_lamp') ?? []) {
@@ -1090,7 +1095,7 @@ export class World {
   }
 
   /** Buildings on the terrain, fronts (-Z) to the road, with their procedural boxes as fallbacks. */
-  private placeBuildings() {
+  protected placeBuildings() {
     const f = this.frame;
     const fallback = new Map<PropName, Geom>();
     for (const spot of this.buildingSpots) {
@@ -1118,7 +1123,7 @@ export class World {
   }
 
   /** Procedural stand-ins: one InstancedMesh per stretch of road, so the frustum test can drop the ones off screen. */
-  private instanced(geo: THREE.BufferGeometry, mat: THREE.Material, items: Placed[]) {
+  protected instanced(geo: THREE.BufferGeometry, mat: THREE.Material, items: Placed[]) {
     const chunks = new Map<number, Placed[]>();
     for (const it of items) {
       const k = Math.floor(it.s / PROP_CHUNK);
@@ -1176,8 +1181,8 @@ export class World {
     this.settle();
   }
 
-  private labelCache = new Map<string, THREE.Material>();
-  private labelled(base: THREE.MeshStandardNodeMaterial, label: THREE.Texture) {
+  protected labelCache = new Map<string, THREE.Material>();
+  protected labelled(base: THREE.MeshStandardNodeMaterial, label: THREE.Texture) {
     const key = base.uuid + label.uuid;
     let m = this.labelCache.get(key);
     if (!m) { m = labelMaterial(base, label); this.labelCache.set(key, m); this.disposables.push(m); }
@@ -1185,8 +1190,8 @@ export class World {
   }
 
   /** Mirrored instances turn their faces inside out: draw the other side. */
-  private mirrorCache = new Map<THREE.Material, THREE.Material>();
-  private mirrored(m: THREE.Material) {
+  protected mirrorCache = new Map<THREE.Material, THREE.Material>();
+  protected mirrored(m: THREE.Material) {
     let out = this.mirrorCache.get(m);
     if (!out) {
       out = m.clone();
@@ -1198,7 +1203,7 @@ export class World {
   }
 
   /** A one-off labelled prop (gantry, km stone): its glTF parts with its own label, or its fallback. */
-  private buildSingle(single: Single, asset?: PropAsset) {
+  protected buildSingle(single: Single, asset?: PropAsset) {
     if (!asset || single.built) return;
     single.built = true;
     single.fallback?.removeFromParent();
@@ -1216,7 +1221,7 @@ export class World {
     for (const b of this.propBatches) b.update(eye, lodDistance, frustum, shadowCenter, shadowReach);
   }
 
-  private buildSigns() {
+  protected buildSigns() {
     const f = this.frame, route = courses[this.course];
     const boards: { s: number; label: string; bg?: string }[] = [
       { s: 115, label: `${route.code}  |  ${route.name.toUpperCase()} ${((f.length - 115) / 1000).toFixed(1)} KM` },
@@ -1238,7 +1243,7 @@ export class World {
    * left column stands in line with the divider barrier and its right one on the
    * median, so the board covers all three lanes and the shoulder.
    */
-  private gantry(parent: THREE.Object3D, s: number, label: string, bg = '#0c6639') {
+  protected gantry(parent: THREE.Object3D, s: number, label: string, bg = '#0c6639') {
     const f = this.frame;
     const labelTex = () => Tex.labelTexture(label, {
       w: 1024, h: 205, bg, border: '#f8fafc', font: '800 64px system-ui, sans-serif', aniso: this.aniso,
@@ -1271,7 +1276,7 @@ export class World {
     else this.singles.push(single);
   }
 
-  private stencil(parent: THREE.Object3D, s: number, lat: number, text: string, color = 'rgba(241,245,249,.8)') {
+  protected stencil(parent: THREE.Object3D, s: number, lat: number, text: string, color = 'rgba(241,245,249,.8)') {
     const tex = Tex.labelTexture(text, { w: 512, h: 96, fg: color, aniso: this.aniso });
     const mat = this.mats.decal.clone();
     mat.map = tex;
@@ -1332,7 +1337,7 @@ export class World {
     propGlow.value = night ? 1 : 0;
   }
 
-  private mesh(g: Geom, mat: THREE.Material) {
+  protected mesh(g: Geom, mat: THREE.Material) {
     const geo = g.build();
     this.disposables.push(geo);
     const m = new THREE.Mesh(geo, mat);
@@ -1341,9 +1346,10 @@ export class World {
   }
 
   /** Bucket names are a material, optionally `@prop` for a prop's procedural stand-in. */
-  private emit(b: Buckets) {
+  protected emit(b: Buckets) {
     const mats: Record<string, THREE.Material> = {
       road: this.mats.road, tunnelRoad: this.mats.tunnelRoad, tunnelInner: this.mats.tunnelInner, service: this.mats.service,
+      track: this.mats.track, gravel: this.mats.gravel,
       kerb: this.mats.kerb, solid: this.mats.solid, facade: this.mats.facade, facadeBrick: this.mats.facadeBrick, verge: this.mats.verge,
     };
     const pieces = new Map<string, Piece[]>();
@@ -1401,7 +1407,7 @@ function merge(parts: THREE.BufferGeometry[]) {
   return g;
 }
 
-type Placed = { s: number; m: THREE.Matrix4; c?: THREE.Color; mirror?: boolean; parent?: THREE.Group };
+export type Placed = { s: number; m: THREE.Matrix4; c?: THREE.Color; mirror?: boolean; parent?: THREE.Group };
 interface Single { name: PropName; parent: THREE.Object3D; m: THREE.Matrix4; c?: THREE.Color; label: () => THREE.Texture; fallback?: THREE.Object3D; built?: boolean }
 interface BuildingSpot { s: number; lat: number; side: number; name: PropName; color: string; box: { depth: number; width: number; height: number } }
 
