@@ -1,6 +1,6 @@
 // Browser checks, through the real loaders, for the roadside art: every prop in
 // public/models/props loads into near and far parts that stand on the ground,
-// PropChunk switches between those parts by distance, every texture set in
+// PropBatch switches between those parts by distance, every texture set in
 // public/textures resolves at its textures.json size, and both HDRI skies decode.
 // Run with `node tests/gl-props.mjs`.
 import assert from 'node:assert/strict';
@@ -29,7 +29,7 @@ try {
   const report = await page.evaluate(async () => {
     const { Surfaces, SURFACES } = await import('/src/topdown/gl/Surfaces.ts');
     const { loadPropAsset, propModelUrls } = await import('/src/topdown/gl/PropAssets.ts');
-    const { PropChunk } = await import('/src/topdown/gl/World.ts');
+    const { PropBatch } = await import('/src/topdown/gl/World.ts');
     const { loadSkies } = await import('/src/topdown/gl/Sky.ts');
 
     const surfaces = new Surfaces(1);
@@ -55,10 +55,10 @@ try {
       }));
       // Bare 'three' imports do not resolve in page.evaluate: take the classes from loaded objects.
       const Vector3 = asset.box.min.constructor;
-      const probe = new PropChunk([{ s: 0, m: { elements: new Array(16).fill(0) } }], asset, p => p.material);
+      const probe = new PropBatch([{ s: 0, m: { elements: new Array(16).fill(0) } }], asset, p => p.material);
       const Matrix4 = probe.near[0].matrix.constructor;
       // One instance at the origin, drawn up to 400 m; LOD switch at 60 m. The eye walks out and back.
-      const chunk = new PropChunk([{ s: 0, m: new Matrix4() }], asset, p => p.material, 400);
+      const chunk = new PropBatch([{ s: 0, m: new Matrix4() }], asset, p => p.material, 400);
       const shown = list => list.filter(m => m.visible && m.count > 0);
       const at = d => {
         chunk.update(new Vector3(d, 1.5, 0), 60);

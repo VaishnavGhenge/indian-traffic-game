@@ -13,6 +13,7 @@ export interface RaceRenderer {
   showMirror: boolean;
   compactHud: boolean;
   steadyCamera: boolean;
+  skipAdapt?: boolean;
   cameraMode: 'chase' | 'fpv';
   toggleCamera(): 'chase' | 'fpv';
   setCamera(mode: 'chase' | 'fpv'): 'chase' | 'fpv';

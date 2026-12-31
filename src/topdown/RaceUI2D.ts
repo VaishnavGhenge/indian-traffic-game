@@ -72,6 +72,14 @@ export function pointsTable(title: string, rows: Entry[], final: boolean, shared
 }
 
 // Reuse cells as positions change. Distances are to the leader, in metres.
+/** Edits the existing text node: replacing it is a child-list change, which re-evaluates every :has() rule on the HUD. */
+export function setText(el: Element, text: string) {
+  const node = el.firstChild;
+  if (node instanceof Text && !node.nextSibling) {
+    if (node.data !== text) node.data = text;
+  } else el.textContent = text;
+}
+
 export function updateTower(list: HTMLElement, field: MinimapRacer[]) {
   const count = field.length > 1 ? field.length : 0;
   while (list.childElementCount > count) list.lastElementChild!.remove();
@@ -91,8 +99,6 @@ export function updateTower(list: HTMLElement, field: MinimapRacer[]) {
       : gap >= 1000 ? '+' + (gap / 1000).toFixed(2) + 'k' : '+' + gap + 'm';
     const name = racer.name && !/^Driver \d+$/.test(racer.name) ? racer.name : racer.label;
     const cells = [String(i + 1), racer.isSelf ? 'YOU' : name, value];
-    cells.forEach((text, j) => {
-      if (row.children[j].textContent !== text) row.children[j].textContent = text;
-    });
+    cells.forEach((text, j) => setText(row.children[j], text));
   }
 }

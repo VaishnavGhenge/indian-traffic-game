@@ -1462,8 +1462,11 @@ export class TopDownSim {
       if (!sharedTraffic) {
         let farFromPlayers = false;
         if (!a.wreck && !a.parked) {
-          if (active && !this.sharedHost && this.externalObstacles.length === 0) {
+          if (active && !this.sharedHost) {
             farFromPlayers = Math.abs(a.s - p.s) > 340;
+            for (let k = 0; farFromPlayers && k < this.externalObstacles.length; k++) {
+              farFromPlayers = Math.abs(a.s - this.externalObstacles[k].s) > 340;
+            }
           } else if (this.sharedHost && !active && this.externalObstacles.length > 0) {
             farFromPlayers = true;
             for (let k = 0; k < this.externalObstacles.length; k++) {

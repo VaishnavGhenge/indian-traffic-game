@@ -43,9 +43,8 @@ export class SurfaceSet {
       t.minFilter = THREE.LinearMipmapLinearFilter;
       t.generateMipmaps = true;
     }
-    // Most of this is ground seen at grazing angles, where anisotropic taps cost the most:
-    // the albedo keeps some, normal and ORM detail may blur with distance.
-    this.albedo.anisotropy = Math.min(anisotropy, 4);
+    // Sharper ground textures at grazing highway angles while keeping normal/ORM cheap.
+    this.albedo.anisotropy = Math.min(anisotropy, 8);
   }
 
   /** Albedo at `uv`, the flat mean colour until the set has loaded. */

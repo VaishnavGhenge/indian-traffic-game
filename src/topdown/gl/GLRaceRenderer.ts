@@ -13,6 +13,7 @@ import {
 } from '../TopDownTypes';
 import { displayColor, Environment, sprites } from './Environment';
 import type { PropAsset, PropName } from './PropAssets';
+import { ResolutionGovernor } from './ResolutionGovernor';
 import { Surfaces } from './Surfaces';
 import * as Tex from './Textures';
 import { VehicleLayer, type VehicleDraw } from './Vehicles';
@@ -53,6 +54,7 @@ export class GLRaceRenderer {
   showMirror = false;
   compactHud = false;
   steadyCamera = false;
+  skipAdapt = false;
   cameraMode: 'chase' | 'fpv' = 'chase';
 
   private gl: THREE.WebGPURenderer;
@@ -86,10 +88,7 @@ export class GLRaceRenderer {
   private height = 720;
   private dpr = 1;
   private maxDpr = Math.min(window.devicePixelRatio || 1, 2);
-  private budget: number;
-  private frameTimes: number[] = [];
-  private slowWindows = 0;
-  private fastWindows = 0;
+  private governor: ResolutionGovernor;
   private spectateTarget: number | null = null;
   private resized = true;
   /** Fixed: the GPU's limit is only known after the async start. Both backends clamp it. */
@@ -119,6 +118,8 @@ export class GLRaceRenderer {
   private skidE = new THREE.Euler(0, 0, 0, 'YXZ');
   private skidA = [0, 0, 0];
   private skidB = [0, 0, 0];
+  private frustum = new THREE.Frustum();
+  private projScreen = new THREE.Matrix4();
   private draw: VehicleDraw = {
     kind: 'swift', color: '#fff', s: 0, lateral: 0, heading: 0, direction: 1, braking: false, blinker: 0, lean: 0,
     wheelPhase: 0, steer: 0, helmet: '#fff', jacket: '#fff', alpha: 1, shade: 1,
@@ -145,12 +146,14 @@ export class GLRaceRenderer {
     this.gl.info.autoReset = false;
     // Phones get a lower starting resolution; the frame-time governor adjusts from there.
     const phone = window.matchMedia('(pointer: coarse)').matches;
-    this.budget = phone ? Math.min(this.maxDpr, 1.5) : this.maxDpr;
+    this.governor = new ResolutionGovernor(phone ? Math.min(this.maxDpr, 1.5) : this.maxDpr, this.maxDpr);
     this.surfaces = new Surfaces(this.aniso);
     this.mats = createWorldMaterials(this.aniso, this.surfaces);
     this.env = new Environment(this.scene, this.aniso);
     this.scene.environment = skyReflection();
     this.scene.add(this.vehicles.group);
+    // The scene never moves; left on, this re-derives every world matrix below it each frame.
+    this.scene.matrixAutoUpdate = false;
     this.vehicles.warm(ALL_KINDS);
 
     const sparks = sprites(new Float32Array(3 * 256), {
@@ -163,7 +166,9 @@ export class GLRaceRenderer {
       color: '#0b0c0e', transparent: true, opacity: .42, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -3,
     }), 512);
+    this.skids.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.skids.frustumCulled = false;
+    this.skids.visible = false;
     this.skids.renderOrder = 1;
     this.scene.add(this.sparks, this.skids);
 
@@ -259,7 +264,7 @@ export class GLRaceRenderer {
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;
     this.width = this.canvas.clientWidth;
     this.height = this.canvas.clientHeight;
-    this.dpr = Math.min(this.maxDpr, this.budget);
+    this.dpr = Math.min(this.maxDpr, this.governor.scale);
     this.gl.setPixelRatio(this.dpr);
     this.gl.setSize(this.width, this.height, false);
     this.camera.aspect = this.width / this.height;
@@ -275,27 +280,10 @@ export class GLRaceRenderer {
     this.resized = true;
   }
 
-  /** Resolution governor. Needs several consecutive slow or fast seconds before
-   * it changes anything, so the image does not breathe between two sizes. */
   private adapt(dt: number) {
-    if (dt <= 0 || dt > .25) return;
-    this.frameTimes.push(dt);
-    let sum = 0;
-    for (const t of this.frameTimes) sum += t;
-    if (sum < 1.5) return;
-    const sorted = [...this.frameTimes].sort((a, b) => a - b);
-    const p90 = sorted[Math.floor(sorted.length * .9)];
-    this.frameTimes.length = 0;
-    if (p90 > 1 / 42) { this.slowWindows++; this.fastWindows = 0; }
-    else if (p90 < 1 / 58) { this.fastWindows++; this.slowWindows = 0; }
-    else { this.slowWindows = this.fastWindows = 0; }
-    let next = this.budget;
-    if (this.slowWindows >= 2) { next = Math.max(.6, this.budget - .25); this.slowWindows = 0; }
-    else if (this.fastWindows >= 4) { next = Math.min(this.maxDpr, this.budget + .125); this.fastWindows = 0; }
-    if (next !== this.budget) { this.budget = next; this.resize(); }
-    // Still slow at the lowest resolution: give up sun shadows for the session.
+    if (this.governor.push(dt)) this.resize();
     // Not switched back on, because each switch recompiles every shader.
-    if (this.budget <= .6 && this.shadowsOn) {
+    if (this.governor.exhausted && this.shadowsOn) {
       this.shadowsOn = this.env.shadows = false;
       this.gl.shadowMap.enabled = false;
     }
@@ -320,7 +308,7 @@ export class GLRaceRenderer {
   render(sim: TopDownSim, dt: number, nowMs: number, peers: Racer[] = [], touchRace = false): void {
     if (this.fallback) { this.sync(this.fallback).render(sim, dt, nowMs, peers, touchRace); return; }
     // Frame times before the GPU is up say nothing about its speed.
-    if (this.ready) this.adapt(dt);
+    if (this.ready && !this.skipAdapt) this.adapt(dt);
     const world = this.worldFor(sim.course);
     if (world !== this.world) {
       if (this.world) this.scene.remove(this.world.group);
@@ -353,16 +341,25 @@ export class GLRaceRenderer {
     if (fpv) this.fpvCamera(frame, focus, own ? p : undefined, focusKind, bike, dt, snap, motion, touchRace);
     else this.chaseCamera(frame, focus, own ? p : undefined, dt, snap, motion, touchRace, nowMs);
     this.camS = focus.s;
+    this.camera.updateMatrixWorld();
+    this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.projScreen);
+    this.env.update(this.camera, dt, inside, focus.speed);
 
     // Vehicles.
     const night = this.env.night;
     this.vehicles.night = night;
     this.vehicles.begin(nowMs);
     this.vehicles.eye.copy(this.camera.position);
+    this.vehicles.shadowCenter.copy(this.env.shadowCenter);
+    this.vehicles.shadowReach = this.env.shadowReach;
+    this.vehicles.frustum = this.frustum;
     // Far models once a metre covers fewer than lodPixels pixels of the drawing buffer.
-    const focalPx = this.height * this.dpr / (2 * Math.tan(this.camera.fov * Math.PI / 360));
+    // Cap effective DPR at 1.5 for LOD distance so Retina keeps crisp near models without
+    // pushing high-poly LOD0 out twice as far as needed (sub-pixel at 40 m).
+    const focalPx = this.height * Math.min(this.dpr, 1.5) / (2 * Math.tan(this.camera.fov * Math.PI / 360));
     this.vehicles.lodDistance = focalPx / this.vehicles.lodPixels;
-    world.updateLod(this.camera.position, this.vehicles.lodDistance);
+    world.cull(this.camera.position, this.vehicles.lodDistance, this.frustum, this.env.shadowCenter, this.env.shadowReach);
     const near = (s: number) => s > focus.s - VIEW_BEHIND && s < focus.s + VIEW_AHEAD;
     const blinkLit = true;
     for (const a of sim.agents) {
@@ -398,10 +395,7 @@ export class GLRaceRenderer {
     }
     this.vehicles.end();
     this.updateEffects(frame, sim);
-    this.env.update(this.camera, dt, inside, focus.speed);
 
-    // The HUD projects through the camera, so bring its matrices up to date first.
-    this.camera.updateMatrixWorld();
     const hud = this.drawHud(sim, peers, focus, own, focusKind, bike, fpv, touchRace, nowMs, inside, watched);
     this.present(hud);
     if (this.ready && this.models.state === 'idle') this.loadModels();
@@ -651,7 +645,12 @@ export class GLRaceRenderer {
       this.skids.setMatrixAt(k++, m);
     }
     this.skids.count = k;
-    this.skids.instanceMatrix.needsUpdate = true;
+    this.skids.visible = k > 0;
+    if (k > 0) {
+      this.skids.instanceMatrix.clearUpdateRanges();
+      this.skids.instanceMatrix.addUpdateRange(0, k * 16);
+      this.skids.instanceMatrix.needsUpdate = true;
+    }
   }
 
   // ------------------------------------------------------------------ HUD layer

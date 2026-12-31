@@ -24,6 +24,8 @@ function makeSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
+  private ownsCtx = false;
+  private suspendTimer: number | null = null;
   private highway?: HighwayAudio;
   private engine: EngineVoice | null = null;
   private limiter: DynamicsCompressorNode | null = null;
@@ -70,22 +72,32 @@ export class SoundEngine {
     }
   }
 
+  private ensureRunning(): void {
+    if (this.suspendTimer !== null) {
+      window.clearTimeout(this.suspendTimer);
+      this.suspendTimer = null;
+    }
+    if (this.ownsCtx && this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
   init(sharedCtx?: AudioContext | null): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
-      }
+      this.ensureRunning();
       return;
     }
 
     if (sharedCtx) {
       this.ctx = sharedCtx;
+      this.ownsCtx = false;
     } else {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
+      this.ownsCtx = true;
     }
 
     const ctx = this.ctx;
@@ -256,10 +268,19 @@ export class SoundEngine {
     this.engine?.silence();
     this.windGain?.gain.setTargetAtTime(0, now, 0.08);
     this.scrubGain?.gain.setTargetAtTime(0, now, 0.06);
+    if (this.ownsCtx && this.suspendTimer === null) {
+      this.suspendTimer = window.setTimeout(() => {
+        this.suspendTimer = null;
+        if (this.ownsCtx && this.ctx && this.ctx.state === 'running') {
+          void this.ctx.suspend();
+        }
+      }, 450);
+    }
   }
 
   updateEngine(revs: number, speedKmh: number, gear: number, throttle: boolean, shifting: boolean, tireScrub: number): void {
     if (!this.ctx) return;
+    this.ensureRunning();
     const now = this.ctx.currentTime;
     this.engine?.update(revs, speedKmh, gear, throttle, shifting);
 
@@ -277,6 +298,7 @@ export class SoundEngine {
 
   setHorn(pressed: boolean): void {
     if (!this.ctx || !this.hornGain || !this.hornOsc1 || !this.hornOsc2 || pressed === this.isHornActive) return;
+    if (pressed) this.ensureRunning();
     this.isHornActive = pressed;
     const now = this.ctx.currentTime;
     if (pressed) {
